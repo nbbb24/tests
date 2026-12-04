@@ -1,74 +1,56 @@
-# A5 单机两卡 MemCache HOST PUT 超时排查
+# MemFabric 1.3.0 单机两卡 HOST 注册失败排查
 
 ## 背景
 
-复现用例在同一台 Ascend950DT 上启动 MemCache 客户端和远端内存池，各用一张卡。数据协议是 `device_urma`，设备侧实际选择 `UBC_CTP`。原始命令设置 `TEST_MF_TRANSPORT_FULL_MESH=1`。客户端的本地池大小为 0，PUT 目标是另一张卡对应的 8 GiB HOST DRAM 池。
+本次在 Ascend950DT 上用两张卡启动 MemCache 客户端和远端内存池。客户端使用卡 0，远端池使用卡 1。配置为 `device_urma`，日志确认设备协议为 `UBC_CTP`。两轮均设置 `TEST_MF_TRANSPORT_FULL_MESH=1`，只有 HOST 源缓冲区的分配方式不同。
 
-| 组件 | 复现环境 |
+| 组件 | 此次复跑实际版本 |
 | --- | --- |
-| CANN | 9.2.1 |
-| 容器默认 MemFabric Python 包与 CANN 目录中的 AICPU 算子包 | 1.3.0，算子包提交 `9dc22e2a` |
-| 复现脚本显式加载的 MemFabric 用户态 SDK | 1.5.0，提交 `e898e431` |
-| 复现脚本显式加载的 MemCache SDK | Python 包 1.5.0.dev20261130，原生库启动日志为 1.5.0 |
+| MemFabric Python 包和原生库 | 1.3.0，原生库提交 `9dc22e2a` |
+| MemCache Python 包 | 1.3.0 |
+| CANN 和已安装的 AICPU 算子包 | CANN 9.2.1，MemFabric AICPU 算子包 1.3.0 |
 
-两个进程的 `/proc/<pid>/maps` 都指向复现脚本通过 `LD_LIBRARY_PATH` 选中的 SDK。所有 DEBUG 对照沿用容器原装的 1.3.0 AICPU 算子包。
+原复现入口通过 `REPLAY_SDK_DIR` 覆盖了容器默认库目录。此前记录的 `107020 / NOTIFY_WAIT` 来自该入口加载另一套 SDK 的诊断运行。本文的环境、失败位置和对照结果均来自重新指定容器默认 1.3.0 安装后的复跑。
 
 ## 问题
 
-两端建链完成，客户端导入远端内存键和完成标记，64 MiB HOST 源缓冲区注册成功。首批 PUT 一共 4 MiB，包含 4 条 1 MiB 写请求。提交后 NPU Runtime 的 stream 59 等待完成通知 60 秒，返回 `107020`。四个键全部失败，该轮未执行 GET。
+客户端和内存池均成功启动并选择 `UBC_CTP`。Offload 共享 VMM 池分配和映射完成，客户端拿到 64 MiB HOST 源缓冲区，其 HVA 和 DVA 都是 `0x340000000000`。
+
+在 `backend.register_buffer()` 期间，驱动拒绝注册这段地址，HAL 返回 `8`，最终探针以 `1` 退出。该轮在进入 PUT/GET 循环之前终止。
 
 ```text
-device_urma registerMem success, addr: 0x340000000000 len: 67108864
-HcommBatchTransferOnThread ... transferDescNum[4]
-HybmBatchTransfer success, rankNum=1 totalListNum=4
-Task run timeout ... stream_id=59 ... task_type=14(NOTIFY_WAIT)
-wait timeout occurred during task execution ... timeout=60s
-device_urma batch notify synchronize failed, rankNum: 1 waitRet: 0 syncRet: 107020
-RuntimeError: HOST PUT result=[False, False, False, False]
+MEMFABRIC_HOST hva=0x340000000000 dva=0x340000000000
+[halHostRegister] HostRegister enter ... size=67108864; flag=0x3; devid=0
+[svm_register_svm_to_peer_para_check] <errno:22, 8> Addr cap is not support register.
+[halHostRegister] HostRegister exit. (ret=8; ... dst_ptr=0x0; ...)
+[RegisterMemCommon] RegisterMemory failed, size: 67108864 addr: 0x340000000000 ret: 8
+RuntimeError: HiSparse MemCache buffer registration failed: size=67108864, result=-1.
 ```
 
-`waitRet=0` 表示等待任务已入队。AICPU DEBUG 日志确认四条 WRITE、channel fence 和 marker READ 均已提交，`HybmBatchTransfer success` 表示提交阶段完成。
+## 原因
 
-## 原因与证据
+**1.3.0 的外部 HOST 注册路径对这块已经由 Offload 映射的共享 VMM 地址调用了 `halHostRegister(..., HOST_MEM_MAP_DEV)`。驱动的地址能力检查拒绝该地址，未返回可供本次注册使用的设备映射。** DEBUG plog 同时记录了之前成功的 `halMemMap`、`halMemSetAccess`，以及稍后失败的 `halHostRegister`。
 
-**故障收敛到 MemFabric Offload 共享 VMM HOST 缓冲区在当前 UBC_CTP 数据路径上的完成阶段。** 原始缓冲区的 HVA 和 DVA 都是 `0x340000000000`。将同一块 VMM 内存在建链前注册后，64 MiB 的 MR 已出现在 AICPU 的 `locBufferMap` 中，首批 PUT 仍超时。按原顺序只将分配方式换成普通 HOST DDR 后，传输与校验通过。设备日志仍缺少能与首批 WQE 对应的 UB 硬件 CQE 错误码，具体是地址转换、访问检查还是后续完成链路的问题仍待判定。
+1. [probe-vmm.py](probe-vmm.py) 调用 vLLM Ascend 的 `allocate_mapped_host(..., memfabric=True)`。
+2. `vllm_ascend/hisparse/host_pool.py` 选择 Offload `Scene.SHARED`，用 `arena.initialize()` 建池，用 `arena.empty()` 取缓冲区，用 `arena.get_dva()` 查询设备地址。这里的 `arena.empty` 从 Offload 池取内存并用 `torch.frombuffer()` 包装。
+3. 随后探针通过 `MemcacheBackend.register_buffer()` 把同一地址交给 MemCache。1.3.0 的 `HybmConnBasedSegment::RegisterMemory()` 调用 `MemSegment::RegisterMemCommon()`。该函数为使用 `DEVICE_URMA` 的 HOST 地址调用 `DlHalApi::HalHostRegister(..., HOST_MEM_MAP_DEV, ...)`，收到 `8` 后返回。
 
-| 对照 | 实测结果 |
-| --- | --- |
-| 原始 VMM HOST，full mesh 开启与未设置 | 两组均在首批 PUT 报 `107020` |
-| 原始 VMM HOST，私有挂载中加载与用户态 SDK 同提交的 1.5.0 AICPU 包 | 两张卡装载成功，HOST PUT 仍报 `107020` |
-| 原始 VMM HOST，建链后调用 `HcommChannelUpdateMemInfo` | 两端返回 0，AICPU 表仍使用原来的两条记录，HOST PUT 超时 |
-| 原始 VMM HOST，建链前注册 | AICPU 表已有该 64 MiB MR，HOST PUT 仍超时 |
-| 同时注册 HOST 和 HBM，只测试 HBM 源 | 4 MiB、64 MiB PUT/GET 与数据校验各通过 6 轮 |
-| 原启动顺序，只换 `halMemAlloc` 普通 HOST DDR | HOST 和 HBM 的 4 MiB、64 MiB PUT/GET 与数据校验均各通过 6 轮，`probe_exit=0`，`halMemFree` 返回 0 |
+以 1.3.0 提交 `9dc22e2a` 为准，相关代码在 `src/hybm/csrc/mm/hybm_conn_based_segment.cpp:517` 和 `src/hybm/csrc/mm/hybm_mem_segment.cpp:133`。驱动首错在客户端 DEBUG plog 的 `svm_register.c:886`。
 
-原始 DEBUG 跑次中，HCOMM 找不到源地址时回退到一个 4 字节的通道条目。通过的普通 HOST DDR 对照也出现了同样的回退告警。建链前注册让 VMM 路径消除了该告警，故障仍能复现。
+## 方案与验证
 
-## 方案
+**复现用例可用普通 HOST DDR。** [probe-hal.py](probe-hal.py) 使用 `halMemAlloc(MEM_HOST | MEM_TYPE_DDR | MEM_PAGE_NORMAL)`，再用 `torch.frombuffer()` 创建 CPU tensor。注册、`MemoryLocation.HOST`、PUT/GET 和协议设置沿用原测试。关闭 MemCache backend 后调用 `halMemFree`。
 
-1. **复现探针已验证的绕行**。用驱动 `halMemAlloc(MEM_HOST | MEM_TYPE_DDR | MEM_PAGE_NORMAL)` 分配 64 MiB 普通 HOST DDR，再用 `torch.frombuffer()` 创建 CPU tensor。保留 `MemoryLocation.HOST`、`backend.register_buffer()`、`device_urma` 和 PUT/GET 逻辑。先关闭 backend，再调用 `halMemFree`。
-2. **正式 HiSparse 仍需验证共享池语义**。HiSparse 依赖 Offload 的共享池和设备地址。若要保留共享池，可验证传输前暂存到 HBM 再走 DEVICE PUT 的集成路径。上述实验已经验证 HBM PUT/GET，暂存集成和性能尚未验证。
-3. **永久修复的定位点**。使用本地 HOST WQE 的源 VA、jetty 和任务编号关联 HCOMM/HCCP 的硬件完成记录，确认共享 VMM 地址所需的 UBC_CTP 注册和映射条件。当前证据支持该路径的兼容性问题，尚未落实到具体驱动检查或 MemFabric 代码缺陷。
+| MemFabric / MemCache 均为 1.3.0 | HOST 源 | HBM 源 | 退出码 |
+| --- | --- | --- | --- |
+| Offload 共享 VMM HOST | 注册返回 8，未进入 PUT/GET | 未进入测试 | 1 |
+| `halMemAlloc` 普通 HOST DDR | 4 MiB、64 MiB 的 PUT、GET 和逐字节校验各通过 6 轮 | 两种大小各通过 6 轮 | 0 |
 
-`memfabric=False` 会走另一条分支，调用 `torch.empty(..., pin_memory=True)` 和 `aclrtHostRegister(..., MAPPED)`。这条分支在原环境的历史实验里于 MemCache 注册阶段返回 12。此次通过的代码使用的是 `halMemAlloc`。
-
-## 代码与调用链
-
-| 层次 | 代码位置与行为 |
-| --- | --- |
-| 原始调用者 | [probe-vmm.py](probe-vmm.py) 的 `run()` 调用 `allocate_mapped_host(..., memfabric=True)`，随后将 HOST 以及 DEVICE 缓冲区传给 `backend.register_buffer()` |
-| vLLM Ascend HiSparse | `vllm_ascend/hisparse/host_pool.py` 的 `allocate_mapped_host()` 配置 `OffloadConfig.scene = Scene.SHARED`，调用 `arena.initialize()` 建 1 GiB 池，再用 `arena.empty()` 取 64 MiB，用 `arena.get_dva()` 取 NPU 虚拟地址 |
-| MemFabric Offload Python | `src/smem/python/memfabric_hybrid/memfabric_hybrid/mf_acc_offload.py` 的 `_empty()` 通过 `allocator.malloc()` 取池内存，用 `torch.frombuffer()` 包装。这里的 `pin_memory` 参数只出现在接口签名中 |
-| MemFabric HYBM 内存 | `src/acc_offload/csrc/acc_offload_shared_dram_entry.cpp` 的 `AllocAndExportHostSlices()` 调用 `hybm_alloc_local_memory(..., HYBM_MEM_TYPE_HOST, ...)`。在 `src/hybm/csrc/mm/hybm_vmm_based_segment.cpp` 中，`AllocLocalMemory()` 和 `MapMemBySetAccess()` 负责 `halMemAddressReserve`、`halMemCreate`、`halMemMap` 与 `halMemSetAccess` 所在路径 |
-| MemCache PUT | `vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/memcache_backend.py` 的 `put()` 将 HOST 源转换成 `COPY_H2G`，调用 `batch_put_from_layers()` |
-| MemFabric Device URMA | `src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp` 中的 `RegisterMemoryRegionLocked()` 注册 MR，`ResolveMultiRankIoLocked()` 生成描述符，`LaunchDeviceKernelBatch()` 提交 AICPU 算子，`SynchronizePreSubmittedNotifiesLocked()` 等待完成。AICPU 提交逻辑位于 `src/hybm/ops/hybm_kernel/hybm_batch_transfer.cc` |
-| 通过的对照 | [probe-hal.py](probe-hal.py) 保留注册和传输调用，仅替换 HOST 分配、释放以及地址日志 |
-
-Pinned host 描述主机页锁定。上述 VMM HOST 描述 MemFabric Offload 的 Host DRAM 分配与映射方式。两者的名称本身都不能推出缓冲区可用于当前 UBC_CTP 路径。
+普通 HOST DDR 验证的是 MemCache 传输。正式 HiSparse 还依赖共享池、跨进程共享和 NPU 虚拟地址，替换分配器前需要验证这些用途。若要让 1.3.0 继续使用原共享池，代码修复应检查如何在注册层复用已有的 VMM 映射及其所有权，并验证该映射能用于 UBC_CTP。本文未修改 MemFabric 实现。
 
 ## 复跑
 
-[run-comparison.sh](run-comparison.sh) 复用原实验环境里的启动脚本和已准备好的 MemFabric、MemCache 与 vLLM SDK。传入原始复现目录，它应包含 `run.sh` 和 `reproduce-host-put.sh`。启动脚本所需的 SDK、CANN 环境和源代码目录应已按原实验配置。两组命令使用同一对 NPU 和同一套端口，依次运行。
+[run-comparison.sh](run-comparison.sh) 复用原实验目录中的 `run.sh` 和 `reproduce-host-put.sh`。它先检查容器默认安装的 MemFabric、MemCache 都为 1.3.0，再在临时入口中把 `REPLAY_SDK_DIR` 指向这套安装的 site-packages。两轮需串行使用同一对卡和端口。
 
 ```bash
 CASE_DIR=/path/to/original-reproducer
@@ -77,6 +59,6 @@ bash run-comparison.sh "$CASE_DIR" hal
 git diff --no-index probe-vmm.py probe-hal.py
 ```
 
-入口会创建临时探针目录并默认开启 `ASCEND_GLOBAL_LOG_LEVEL=0`。原启动脚本会打印新的结果目录。对照成功以 `client.log` 中四组 `checked_samples=6` 及 `probe_exit=0` 为准。失败时结合客户端日志、`debug/plog/` 和客户端对应的 `debug/device-0/`。关键对照记录为原始 DEBUG `7YjNu0`、建链前注册 `ITeBMi`、普通 HOST DDR `0mjDJi`。
+入口默认设置 `ASCEND_GLOBAL_LOG_LEVEL=0`。核对客户端和池侧的 `PROBE_ENV` 与原生库启动日志，预期均为 1.3.0。VMM 失败跑次看 `client.log` 和客户端的 `debug/plog/`。HAL 跑次看四组 `checked_samples=6`、`HAL_HOST_FREE ret=0` 和 `probe_exit=0`。
 
-相关的独立部署双机 FABRIC 实验见 [A5 独立部署性能定位与复测](../A5独立部署性能定位与复测.md)。
+相关的独立部署双机实验见 [A5 独立部署性能定位与复测](../A5独立部署性能定位与复测.md)。
