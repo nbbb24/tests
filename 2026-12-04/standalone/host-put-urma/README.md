@@ -10,8 +10,6 @@
 | MemCache Python 包 | 1.3.0 |
 | CANN 和已安装的 AICPU 算子包 | CANN 9.2.1，MemFabric AICPU 算子包 1.3.0 |
 
-原复现入口通过 `REPLAY_SDK_DIR` 覆盖了容器默认库目录。此前记录的 `107020 / NOTIFY_WAIT` 来自该入口加载另一套 SDK 的诊断运行。本文的环境、失败位置和对照结果均来自重新指定容器默认 1.3.0 安装后的复跑。
-
 ## 问题
 
 客户端和内存池均成功启动并选择 `UBC_CTP`。Offload 共享 VMM 池分配和映射完成，客户端拿到 64 MiB HOST 源缓冲区，其 HVA 和 DVA 都是 `0x340000000000`。
@@ -60,5 +58,3 @@ git diff --no-index probe-vmm.py probe-hal.py
 ```
 
 入口默认设置 `ASCEND_GLOBAL_LOG_LEVEL=0`。核对客户端和池侧的 `PROBE_ENV` 与原生库启动日志，预期均为 1.3.0。VMM 失败跑次看 `client.log` 和客户端的 `debug/plog/`。HAL 跑次看四组 `checked_samples=6`、`HAL_HOST_FREE ret=0` 和 `probe_exit=0`。
-
-相关的独立部署双机实验见 [A5 独立部署性能定位与复测](../A5独立部署性能定位与复测.md)。
