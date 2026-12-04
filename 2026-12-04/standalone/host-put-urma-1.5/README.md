@@ -6,6 +6,19 @@
 
 原脚本中的 `HcommMemReg` 和 AICPU 任务提交均返回成功，随后 Runtime 的 `NOTIFY_WAIT` 达到 60 秒上限，PUT 返回 `107020`。使用 HIXL 绕开 MemFabric 传输实现后，独立试验在 WRITE 下发约 12 ms 后捕获到设备侧 STARS CQE 异常 `0x50102`。这是对数据传输阶段的独立验证。
 
+## 单文件复现
+
+[bm_offload_host_put.py](bm_offload_host_put.py) 直接使用 MemFabric 1.5 的 Offload 和 BM Python API。卡 0 通过 Offload 分配 64 MiB 的源缓冲区，卡 1 建 BM Host DRAM 池。脚本调用一次 `copy_data_batch(..., H2G)`，提交四段各 1 MiB 的 WRITE，然后在接收端逐段比对字节。
+
+在已配置 MemFabric 1.5 SDK、CANN、`torch_npu` 和两张可用 NPU 的环境中，从本目录运行：
+
+```bash
+python bm_offload_host_put.py
+python bm_offload_host_put.py --source ddr
+```
+
+第一条默认使用 Offload VMM，复现环境中预期打印 `BM_PUT_END rc=107020` 和 `unchanged=True`，退出码为 `1`。第二条使用普通 HAL Host DDR 作为通过对照，预期返回 `0`，四段字节均相同。
+
 ## 复现环境与调用链
 
 两张 Ascend 950DT 上分别启动 MemCache 客户端和内存池。客户端在卡 0，目标池在卡 1。原脚本配置 `device_urma` 和 `TEST_MF_TRANSPORT_FULL_MESH=1`，设备日志确认实际协议为 `UBC_CTP`。取证时设置 `ASCEND_GLOBAL_LOG_LEVEL=0` 和 `HCCL_DEBUG_CONFIG=task,resource`。
