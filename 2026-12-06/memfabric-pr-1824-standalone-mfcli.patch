@@ -1,0 +1,97 @@
+--- a/cli.py
++++ b/cli.py
+@@ -237 +237,2 @@
+-        choices=("auto", "sdma", "device_rdma", "device_urma", "host_rdma", "host_urma", "host_tcp"),
++        choices=("auto", "sdma", "device_rdma", "device_urma", "host_rdma", "host_urma", "host_tcp",
++                 "host_shm:device_rdma"),
+--- a/benchmark/common/params.py
++++ b/benchmark/common/params.py
+@@ -38,0 +39 @@
++    standalone: bool = False
+@@ -43 +44 @@
+-        return 0 if self.op == "write" else 1
++        return 0 if self.standalone or self.op == "write" else 1
+@@ -236,0 +238,4 @@
++    if args.protocol == "host_shm:device_rdma":
++        if backend != "bm" or any(phase.peer_mem != "host" for phase in phases):
++            raise ValueError("standalone requires BM with a Provider DRAM slot")
++        phases = tuple(dataclasses.replace(phase, standalone=True) for phase in phases)
+--- a/benchmark/common/pairwise.py
++++ b/benchmark/common/pairwise.py
+@@ -52,0 +53,5 @@
++        standalone_write = self.params.backend == "bm" and phase.standalone and phase.op == "write"
++        if standalone_write:
++            self.sync.barrier(f"{stage}/warmed")
++            if not initiator:
++                case.poison_provider_slot()
+@@ -56 +61,4 @@
+-        if initiator:
++        if standalone_write:
++            if not initiator:
++                case.verify_provider_slot()
++        elif initiator:
+--- a/benchmark/bm/pairwise.py
++++ b/benchmark/bm/pairwise.py
+@@ -12,0 +13 @@
++import ctypes
+@@ -80,0 +82,4 @@
++        if self.phase.standalone:
++            ctypes.memmove(self.provider_host_va(), self.expected.data_ptr(), self.length)
++            LOGGER.info("Provider seeded %s bytes before standalone read", self.length)
++            return
+@@ -87,0 +93,17 @@
++    def provider_host_va(self):
++        own = self.rank.slot(self.rank.rank_id, self.phase.peer_mem)
++        address = self.rank.handle.gva_to_va(own)
++        if not address:
++            raise RuntimeError(f"no provider host VA for GVA {own:#x}")
++        return address
++
++    def poison_provider_slot(self):
++        ctypes.memset(self.provider_host_va(), _POISON, self.length)
++
++    def verify_provider_slot(self):
++        raw = (ctypes.c_uint8 * self.length).from_address(self.provider_host_va())
++        wrong = wrong_bytes(self.expected, torch.frombuffer(raw, dtype=torch.uint8))
++        if wrong:
++            raise RuntimeError(f"provider CPU verification failed: rank={self.rank.rank_id} wrong_bytes={wrong}")
++        LOGGER.info("Provider CPU verified %s bytes written by standalone Proxy", self.length)
++
+@@ -100,0 +123,2 @@
++        if self.phase.standalone and self.phase.op == "write":
++            return
+@@ -124,0 +149,2 @@
++        elif self.phase.standalone and self.phase.local_mem == "device":
++            local.copy_(torch.full((self.length,), value, dtype=torch.uint8, device="cpu"))
+--- a/benchmark/bm/rank.py
++++ b/benchmark/bm/rank.py
+@@ -14,0 +15 @@
++import os
+@@ -50,0 +52,2 @@
++        if self.params.protocol == "host_shm:device_rdma" and self.params.group_of(self.rank_id) == 1:
++            os.environ.pop("MF_A2_SPIKE_AICPU_SDMA", None)
+@@ -56 +59,3 @@
+-        if self.params.protocol == "device_rdma":
++        if self.params.protocol == "device_rdma" or (
++            self.params.protocol == "host_shm:device_rdma" and self.params.group_of(self.rank_id) == 0
++        ):
+@@ -81 +86 @@
+-                raw = torch.zeros(mr_size + _ALIGNMENT, dtype=torch.uint8, device="npu")
++                raw = torch.empty(mr_size + _ALIGNMENT, dtype=torch.uint8, device="npu")
+@@ -88 +93 @@
+-            if self.params.protocol != "sdma":
++            if self.params.protocol != "sdma" and os.getenv("MF_A2_SPIKE_LOCAL_ONLY") is None:
+@@ -113,0 +119,7 @@
++        standalone = self.params.protocol == "host_shm:device_rdma"
++        provider = self.params.group_of(self.rank_id) == 1
++        if standalone:
++            dram = -(-self.params.payload_size // _GIB) * _GIB
++            data_op = bm.BmDataOpType(int(bm.BmDataOpType.HOST_SHM) | int(bm.BmDataOpType.DEVICE_RDMA))
++        else:
++            data_op = _PROTOCOL_TO_DATA_OP[self.params.protocol]
+@@ -116 +128 @@
+-            local_dram_size=dram,
++            local_dram_size=dram if not standalone or provider else 0,
+@@ -120 +132 @@
+-            data_op_type=_PROTOCOL_TO_DATA_OP[self.params.protocol],
++            data_op_type=data_op,
