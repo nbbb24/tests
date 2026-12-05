@@ -1,10 +1,12 @@
 # MemFabric Hybrid PR 1824 · A2 VMM Provider 验证报告
 
-验证日期为 2026-12-06。上游基线为 `6cf7c51b1`，原 PR head 为 `5abeecada`。修复提交为 `b4e322595`，验证用例提交为 `cf6fd9fd3`。实机包来自修复提交，后一提交增加测试。 [PR 1824](https://gitcode.com/Ascend/memfabric_hybrid/pull/1824)
+验证日期为 2026-12-06。上游基线为 `6cf7c51b1`，原 PR head 为 `5abeecada`，最终 PR head 为 `a38350dd7`。下方性能表使用 `b4e322595` 的原始测量值。 [PR 1824](https://gitcode.com/Ascend/memfabric_hybrid/pull/1824)
 
 ## PR 实现
 
 Provider 的数据池由 `HalMemCreate(MEM_HOST_SIDE, MEM_DDR_TYPE)` 分配，经 `HalMemMap` 映射和共享句柄导出。实体识别、VMM 分配和 Proxy 建链继续使用原 PR 的入口。A2 的分支改在 Host VMM 导入、Host SHM 拷贝和独立 Device RDMA 的 MR 与传输处理。其他芯片继续使用现有直接注册路径。这次实机验证的硬件是 A2。
+
+原 PR 与该 `master` 对齐后已有 17 个文件变更。最终 PR 相较该基线涉及 23 个文件，其中 18 个源码文件、5 个测试文件。此次 A2 修复在原 PR 的基础上改了 11 个源码文件和 1 个测试文件。最终提交复用了 `SubmitAicpuBatch` 内部已有的完成等待，移除了中转路径的重复调用。
 
 | 路径 | 动作 |
 | --- | --- |
@@ -48,6 +50,8 @@ Provider 的数据池由 `HalMemCreate(MEM_HOST_SIDE, MEM_DDR_TYPE)` 分配，�
 原始 stdout/stderr、JSON、退出码、打包与安装日志、运行前后卡况分别在两台机器的原始日志包中保留。公开 CSV 来自四组 JSON 的性能字段。
 
 AArch64 DEBUG UT 共通过 72 个用例。Provider/RDMA 组 8 个，Host SHM、连接型内存段、Provider NUMA 和 HAL 组 64 个。新增用例覆盖 A2 中转读写的逻辑偏移与不同 Proxy rank 的中转区隔离。
+
+最终提交 `a38350dd7` 重新打包、安装并安装 A2 kernel 后，复测同机独立 ACL 四个方向与同机强制独立 Device RDMA 两个方向，均通过 `256B:64M` 全部 19 档。72 个相关 UT 也在该提交上全部通过。
 
 ## 复现独立部署
 
