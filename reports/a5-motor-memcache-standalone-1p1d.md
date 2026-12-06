@@ -2,7 +2,7 @@
 
 ## 结论
 
-- **跨机 `PEER2NET` 已在一套环境通过标准 Docker 入口完成首轮 KV 回读。** 在两台 A5 的 Device UB 环境中，P、D 各用一张物理卡、各自启动一个独立 LocalService，并以纯 `device_urma` 加入同一个池。首次 417-token 请求完成推理，三个完整 KV 块已提交并留存，从目标池所在节点的对端 NPU 按原 key 回读，字节 SHA-256 全部相符。本轮复现需要准备实际可用的 A5 容器设备、Motor 原生库和 A5 kernel。跨机的 P0 单独重启持久性仍是证据不足。
+- **跨机 `PEER2NET` 已在一套环境通过标准 Docker 入口完成首轮 KV 回读。** 在两台 A5 的 Device UB 环境中，P、D 各有一个独立 LocalService，以纯 `device_urma` 加入同一个池。原生日志显示，每台机器的引擎 proxy 与本机 LocalService 实际打开了不同的物理卡。首次 417-token 请求完成推理，三个完整 KV 块已提交并留存，从目标池所在节点的对端 NPU 按原 key 回读，字节 SHA-256 全部相符。本轮复现需要准备实际可用的 A5 容器设备、Motor 原生库和 A5 kernel。跨机的 P0 单独重启持久性仍是证据不足。
 - **跨机 `PEER2PEER` 的 1.5.0 复测在 KV 池就绪阶段失败。** 独立 HIXL 数据探针正常，两端的 MemFabric proxy 导入各自同卡 provider 的端点描述符时都返回 `match count=0`。417 和 170 两个独立冷池均未送出推理请求。
 - **单机 P、D 各占一张卡时，P0 的 proxy 仍可能和同卡的独立 provider 建 UB 通道。** Motor 按文档启动 standalone LocalService。纯 `device_urma` 为不同 MemFabric rank 建链，即使它们绑定同一张卡。失败样本里的同卡通道已经建成，首个可证实故障出现在 KV 写入后的设备同步阶段，返回 `107020`，对应块未提交。
 - **单机部署已通过一套实测配置。** P、D 分别绑卡，共用一个独立 LocalService，缓存使用 `host_shm:device_urma`，P/D 引擎的 Mooncake/HIXL 使用显式互配的 `PEER2PEER` EID。独立空池的 417 和 170 token 均完成推理，且只重启 P0 后，D0 在再次推理前按原 key 回读到同样的 KV。该配置通过手动编排验证。当前锁定版 Motor 的标准 standalone 入口需要增加对应配置和生命周期支持。
@@ -23,7 +23,7 @@
 
 ## 跨机怎样沿用原命令
 
-在实测 A/B 上，P 位于 A 的物理卡 1，D 位于 B 的物理卡 6。使用同一个 MetaService 和配置存储。Motor 用 `mode=combined`、`backend=memcache`、`local_service_mode=standalone`。worker 和 provider 的 `ock.mmc.local_service.protocol` 都是 `device_urma`。worker DRAM 为 0，每个 provider DRAM 为 1 GiB，HBM 为 0，关闭 storage。NodeManager 侧保留 `ASCEND_LOCAL_COMM_RES='{"version":"1.3"}'`。这个配置选择 Device UB 传输，校验检查协议、资源描述与池配置，单机和跨机走同一个校验入口。跨机 HIXL 的实际端点类型是 `PEER2NET`。 [Motor standalone 校验](https://gitcode.com/Ascend/MindIE-Motor/blob/460b09b744740c2df980c47e20ec1583a2f045cd/motor/node_manager/core/services/memcache/standalone.py#L42)
+实测 A/B 的部署参数为 P 卡 1、D 卡 6。原生 `OpenDevice` 显示，A 上 P0 proxy 打开物理卡 0（拓扑 ID 8），provider 打开卡 1（ID 9）。B 上 D0 proxy 打开卡 0（ID 0），provider 打开卡 6（ID 6）。拓扑分别有 8↔9 和 0↔6 的物理边。普通 UB 日志记录 P0 和 D0 均成功连上本机 provider。这组证据覆盖实际分卡运行的首轮请求。使用同一个 MetaService 和配置存储。Motor 用 `mode=combined`、`backend=memcache`、`local_service_mode=standalone`。worker 和 provider 的 `ock.mmc.local_service.protocol` 都是 `device_urma`。worker DRAM 为 0，每个 provider DRAM 为 1 GiB，HBM 为 0，关闭 storage。NodeManager 侧保留 `ASCEND_LOCAL_COMM_RES='{"version":"1.3"}'`。这个配置选择 Device UB 传输，校验检查协议、资源描述与池配置，单机和跨机走同一个校验入口。跨机 HIXL 的实际端点类型是 `PEER2NET`。 [Motor standalone 校验](https://gitcode.com/Ascend/MindIE-Motor/blob/460b09b744740c2df980c47e20ec1583a2f045cd/motor/node_manager/core/services/memcache/standalone.py#L42)
 
 先通过同一个部署入口启动协调、控制和 KV store 角色，再在所选节点上各运行一份命令，`ROLE` 分别是 `prefill` 和 `decode`。设备、IP、接口和端口来自实测环境。普通 UB 的环境项应同时落实到实际容器进程。
 
@@ -63,14 +63,14 @@ Motor 的 P0 重启操作成功更换引擎进程，EngineCore PID 从 534 变�
 
 在另一套 CANN 9.3.0 环境中，按实机 `atlas_850_2.json` 显式双向配置 P/D 的 HIXL `PEER2PEER` 端点。独立探针从对端 NPU 读回 64 KiB，SHA-256 与写端一致。基础镜像中的 MemFabric 和 MemCache 1.3.0 仅用于启动对照，正式冷池使用同表所列提交构建的 MemFabric `1.5.0+b657` 和 MemCache `1.5.0+b131`，并核验了容器内 A5 kernel 和进程的动态库映射。
 
-运行时 Motor 3.3.0 在 950DT 上将标准入口的 standalone 强制切换为 inprocess。为复测指定拓扑，直接使用这个版本的 Motor LocalService worker，在两个节点各起一个 provider，并以独立的 vLLM proxy 使用纯 `device_urma`。两个 provider 均为 ACTIVE，共 4 GiB 容量、实际占用为零，池中没有模型 key。两次冷启动均出现以下顺序。
+运行时 Motor 3.3.0 在 950DT 上将标准入口的 standalone 强制切换为 inprocess。为复测指定拓扑，直接使用这个版本的 Motor LocalService worker，在两个节点各起一个 provider，并以独立的 vLLM proxy 使用纯 `device_urma`。每台机器的 proxy 与 provider **实际打开同一张物理卡**，两轮的 MemFabric 都选择 `UBC_CTP`。两个 provider 均为 ACTIVE，共 4 GiB 容量、实际占用为零，池中没有模型 key。两次冷启动均出现以下顺序。
 
 | 角色 | MemFabric proxy → 本机 provider | 首个可证实中断 |
 | --- | --- | --- |
 | P0 | rank 3 → rank 0 | 导入本机 provider 的端点时返回 `ParsePrivateDataToEndpointDesc match count=0`，随即撤销此前已为跨机 provider rank 1 创建的通道 |
 | D0 | rank 2 → rank 1 | 导入本机 provider 的端点时返回 `ParsePrivateDataToEndpointDesc match count=0` |
 
-锁定版 Device URMA 在 UBC CTP 路径按物理对端 ID 导出端点。在 standalone 解析端点时要求 `remoteId` 匹配本机卡拓扑 ID 或通配值，并且只命中一个候选。本组已经发起同卡 provider 的端点交换，失败发生在匹配阶段。由于控制面条件未满足，417 和 170 两个独立空池都没有进入推理、写入和重启回读。该故障点与上面的 `PEER2NET` 成功样本以及下面单机已建链后才发生的写同步错误均可区分。 [MemFabric Device URMA 端点匹配](https://gitcode.com/Ascend/memfabric_hybrid/blob/6cf7c51b116f8f797ed21af49afe41467d75f600/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L293)
+锁定版 Device URMA 在 UBC CTP 路径按物理对端 ID 导出端点。在 standalone 解析端点时要求 `remoteId` 匹配本机卡拓扑 ID 或通配值，并且只命中一个候选。成功样本中，拓扑按 8↔9 和 0↔6 为分卡的 proxy/provider 提供匹配端点。这个复测的实机拓扑缺少同一拓扑 ID 到自身的边，同卡的两个进程未匹配到端点。D 侧的 provider 日志也先于 D proxy 记录了同一检查失败。由于控制面条件未满足，417 和 170 两个独立空池都没有进入推理、写入和重启回读。该故障点与上面的 `PEER2NET` 成功样本以及下面单机已建链后才发生的写同步错误均可区分。 [MemFabric Device URMA 端点匹配](https://gitcode.com/Ascend/memfabric_hybrid/blob/6cf7c51b116f8f797ed21af49afe41467d75f600/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L293)
 
 ## 单机为什么会出现同卡建链
 
@@ -136,7 +136,7 @@ Motor 的 standalone 让有 DRAM 的 LocalService 由 NodeManager 作为独立�
 
 | 场景 | 417 token | 170 token | 最早可证实的故障或取证缺口 |
 | --- | --- | --- | --- |
-| 跨机 A/B，Motor 标准入口，纯 `device_urma` | 证据不足 | 阻塞 | 417 首轮端到端推理和对端三块摘要已通过。P 引擎独立重启后，Docker 停止角色容器，丢失 LocalService 存活前提。170 冷池未送请求 |
+| 跨机 A/B，Motor 标准入口，纯 `device_urma`，本机 proxy/provider 实际分卡 | 证据不足 | 阻塞 | 417 首轮端到端推理和对端三块摘要已通过。P 引擎独立重启后，Docker 停止角色容器，丢失 LocalService 存活前提。170 冷池未送请求 |
 | 跨机 `PEER2PEER`，独立 LocalService，MemFabric 和 MemCache 1.5.0 | 失败 | 失败 | 两个冷池都在 proxy 导入各自同卡 provider 端点时命中 0 项，未发送请求 |
 | 原始跨机节点对，纯 `device_urma` | 失败 | 证据不足 | 417 在 P0 rank 2 写回执同步时返回 `107020`。170 写入并推理成功，缺少原 key 字节回读及重启后的验证 |
 | 跨机 C/D，Motor 标准入口，纯 `device_urma` | 失败 | 阻塞 | D 侧 `HcommChannelCreate` 同卡监听端点冲突，P 侧引擎初始化退出。170 未获得所需空闲卡 |
