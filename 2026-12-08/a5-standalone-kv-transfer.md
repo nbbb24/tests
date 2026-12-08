@@ -6,6 +6,8 @@
 
 **A5 standalone Provider 间临时 URMA 链路上的 G2G 拷贝通过。** Proxy 向 A 写入并读回一组 64 KiB 数据，随后 A→B 建立临时链路，A 发起同步 G2G 拷贝。关链前，B 从本地 DRAM 独立读出目标，65,536 字节全部匹配，FNV-1a 64 位校验值为 `8fd32149804bc567`。三个 rank 正常退出，实验总退出码为 0。
 
+**同版本补测**。关链后立即发起的 A→B 返回 `SMEM_NOT_CONNECTED (-2014)`，B 目标块保持全量哨兵。A→B 重新建链后完整写入一组新数据。临时迁移链按源、目标方向建立，B 在仅有 A→B 链时发起的反向拷贝也返回 `-2014`。单独建立 B→A 链后，B→A 写入成功，A 逐字节校验通过。
+
 | 验证项 | 上一提交 `a99428c9` | 本轮 `f0c247b1` |
 | --- | --- | --- |
 | Proxy 写 A、读回，A 本地独立检查 | 写、读返回 0，逐字节一致 | 写、读返回 0，逐字节一致 |
@@ -67,8 +69,28 @@
 
 复测日志仍有两端的 `provider does not create a data operator.`，同时 G2G 与数据校验已经通过。这与新增的迁移专用派发路径一致。
 
-## 本轮留存与覆盖范围
+## 补测：关链后拷贝、重连与反向拷贝
+
+19:00:49 启动容器前检查宿主机设备，19:00:53 放行探针前用 `npu-smi info` 复查。两次均确认 NPU 0、1、2 为 `OK` 且无运行进程。本轮沿用前文拓扑及完成构建、安装和 A5 算子部署的 `f0c247b1` SDK。测试前读取 `version.info`，执行 `mfcli kernel info`，并通过 `ldd` 确认探针加载同一 SDK 的 SMEM 与 HYBM 库。远端分支与安装包的提交一致。
+
+每次拷贝均为同步 `smem_bm_copy(bm, &args, SMEMB_COPY_G2G, 0)`，长度 65,536 字节。首次 A→B 使用 Proxy 写入 A slot 0 的基线数据。断链与重连使用相同的源和目标，源为 A slot 1（`0x100000000010000`），目标为 B slot 8（`0x100000004080000`）。两次 B→A 尝试共用 B slot 2（`0x100000004020000`）与 A slot 8（`0x100000000080000`）。新负载字节 `i` 取 `(17*i+3*(i>>8)+59+29*k)%251`，重连时 `k=1`，反向拷贝时 `k=2`。探针在各自源端校验写入的数据，在接收端通过本进程的本地映射比较每个字节。
+
+| 时间 | 操作和方向 | 返回值及接收端证据 |
+| --- | --- | --- |
+| 19:01:03.447–19:01:04.354 | A→B 链 `1` 上完成首次拷贝，然后关闭该链 | 拷贝、关链均返回 0，B 逐字节校验 0 差异，FNV-1a 64 位为 `8fd32149804bc567` |
+| 19:01:04.354–19:01:04.808 | B 重新填充目标；A 在关链返回后发起拷贝 | `SMEM_NOT_CONNECTED (-2014)`；B 的 65,536 字节均为 `0xA5`，校验值前后均为 `fc760f1799472325` |
+| 19:01:04.808–19:01:06.321 | config store 再次用 `create_link(store, 0, 1, 30000, &link)` 建链，A 用与断链测试相同的地址重试 | 新链 `6`，建链与拷贝均返回 0；B 逐字节校验 0 差异，FNV-1a 64 位为 `0759cb18ef02ee02` |
+| 19:01:06.321–19:01:06.777 | 链 `6` 仍开着；A 预填目标后由 B 发起 B→A 拷贝 | `SMEM_NOT_CONNECTED (-2014)`；A 的目标仍全部为 `0xA5`，前后校验值均为 `fc760f1799472325` |
+| 19:01:06.777–19:01:09.351 | 关闭链 `6`，以 `create_link(store, 1, 0, 30000, &link)` 新建 B→A。B 使用同一组地址重试，A 校验后关闭反向链 | 新链 `11`，两次关链、反向建链及拷贝均返回 0；A 逐字节校验 0 差异，FNV-1a 64 位为 `195085dcffa3192f` |
+
+双端日志解释了两个 `-2014`。A→B 链 `1` 在两端调用 `HcommChannelDestroy` 后，A 的 `CopyMigration` 于 19:01:04.505624 记录 `URMA migration source has no active link, rank=0`。链 `6` 就绪时，B 的反向调用于 19:01:06.473884 记录同样的错误，`rank=1`。配置存储在 `dstRank` 上执行 `ARM`，在 `srcRank` 上执行 `CONNECT`；后者创建发起写入所用的 `migrationClient_`。因此 A→B 只给 A 配置出站写入路径。最后一条出站链关闭时，源端回收客户端；源端缺少客户端时，`CopyMigration` 返回 `BM_NOT_CONNECTED`，由 `SmemBmEntry::DataCopy` 映射为公开的 `SMEM_NOT_CONNECTED`。两种拒绝均符合当前实现，两个接收端的哨兵校验也确认失败调用没有改写目标。[控制命令和关链顺序](https://gitcode.com/nbbb24/memfabric_hybrid/blob/f0c247b10436275112dbc67243c4dd5e2d841204/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2188) · [源端建链、拷贝和回收](https://gitcode.com/nbbb24/memfabric_hybrid/blob/f0c247b10436275112dbc67243c4dd5e2d841204/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L406) · [公开返回码映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/f0c247b10436275112dbc67243c4dd5e2d841204/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L533)
+
+三条链均成功关闭，三个 rank 均以 0 退出，19:01:39.848 记录 `EXPERIMENT_STATUS 0`。测试容器停止后，19:01:50 复查 NPU 0、1、2，均为 `OK` 且无运行进程。
+
+本轮新增日志相对于实验目录分别为 `logs/run-f0c247b1-lifecycle-console.log`、`logs/run-f0c247b1-lifecycle/rank{0,1,2}.log`、`logs/probe-link-run-f0c247b1-lifecycle.log`，以及 `logs/npu-{before-container,pre,post}-run-f0c247b1-lifecycle.log`。探针源和运行入口为 `probe-lifecycle.cc`、`run-probe-lifecycle.py` 和 `run-probe-lifecycle.sh`。
+
+## 日志与覆盖范围
 
 在实验目录下，构建、安装与动态库检查记录为 `logs/build-f0c247b1.log`、`logs/deploy-f0c247b1.log`、`logs/probe-link-f0c247b1.log`。实验总日志为 `logs/run-f0c247b1-console.log`，分 rank 日志为 `logs/run-f0c247b1/rank{0,1,2}.log`。对应设备快照为 `logs/npu-pre-run-f0c247b1.log` 与 `logs/npu-post-run-f0c247b1.log`。安装及探针脚本为 `deploy-f0c247b1.sh`、`run-probe-f0c247b1.sh`、`run-probe.py` 和 `probe.cc`。
 
-测试容器已停止。18:50:03 宿主机复查 NPU 0、1、2 均无运行进程。MemFabric 源码工作区保持干净。本轮验证范围是单物理主机、双网络命名空间、单向迁移和一个 64 KiB 数据块。没有执行双物理机、vLLM 服务联调、边界输入、并发迁移、吞吐测试或 UT。
+测试容器已停止。18:50:03 宿主机复查 NPU 0、1、2 均无运行进程。MemFabric 源码工作区保持干净。验证范围为单物理主机、双网络命名空间，同一进程生命周期内按顺序切换迁移链，每次拷贝一个 64 KiB 数据块。双物理机、正反两条链同时打开、并发迁移、vLLM 服务联调、边界输入、吞吐与 UT 均未包含在本次实测中。
