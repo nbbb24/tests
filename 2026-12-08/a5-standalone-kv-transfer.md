@@ -1,75 +1,134 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-测试时间为 2026-12-08 20:07–20:09（UTC+8）。测试分支为 `kv_trans`，提交为 `9333c225e8e51c5e2e8c9ee55171e9cce7574c5c`，标题为 `feat(transport): batch standalone provider G2G migration writes`。测试前以远端 `refs/heads/kv_trans` 核对完整提交号。
+## 结果
 
-## 结论
+在同一台 Ascend950DT 主机上，用两个私有网络命名空间模拟节点 A、B。每个节点运行 **1 个 provider 和 2 个 proxy**，六个 rank 全程设置 `TEST_MF_TRANSPORT_FULL_MESH=1`。在指定提交 `60900c34cc8b532b244fda296858b86b58fe4088` 上依次执行了以下三步。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/60900c34cc8b532b244fda296858b86b58fe4088?ref=kv_trans)
 
-两个逻辑节点各运行 1 个 Provider 和 2 个 Proxy，共 6 个进程。四个 Proxy 完成本节点 Provider 的基线读写后，A→B 与 B→A 两条临时链路并发建立并同时保持有效。两个 Provider 并发发起 G2G 批量拷贝，每方向 32,761 项，两个目的端逐字节检查均为 0 错误。
-
-关掉 A→B 后，A→B 返回 `SMEM_NOT_CONNECTED (-2014)`，B 的目标区没有被写入。B→A 沿用原链路拷贝，数据正确。重建 A→B 后再次拷贝，B 校验通过。随后关闭 B→A、保留重建的 A→B，B→A 同样返回 `-2014`，A 的目标区保持原样。单条 Provider 临时链只授予一个方向的拷贝能力。双向拷贝需要分别建立两条链。
-
-## 环境与拓扑
-
-| 项目 | 实测配置 |
+| 阶段 | 结果 |
 | --- | --- |
-| 主机 | `server-191`（`141.61.133.129`），aarch64，Ascend950PR，驱动及 `npu-smi` 为 `26.3.0.b060` |
-| 测试容器 | `sxy-a5-kv-bidi-9333c225-129-topology`，宿主网络，宿主驱动和固件只读挂载 |
-| vLLM Ascend 镜像 | 该主机缓存中较新的 A5 镜像 `nightly-ci-main-a5-openeuler-cann9.3.0_20261203200000-20261207-r246` |
-| 镜像 ID | `sha256:8ef3ed64eede4930c5c6ac47c298551278aa97030aba537f2c701dc2de675f12` |
-| 工具链 | openEuler 24.03 LTS-SP4，CANN 9.3.0.P253，GCC 12.3.1，CMake 4.5.1，Python 3.12.13 |
-| SDK 与数据面 | MemFabric Hybrid 1.5.0，RELEASE/NPU/Python ON，A5 AICPU 算子已安装。Provider 使用 `HOST_SHM` 和 `DEVICE_URMA`，64 MiB DRAM 池，设备传输日志显示 `UBC_CTP` |
+| 本节点两个 proxy 经本地 provider 池交换数据 | **4/4 通过**。两节点各测两个方向，写入返回 0，provider 本地读和接收 proxy 读逐字节一致。 |
+| proxy 跨模拟节点写入对侧 provider | **4/4 通过**。A → B、B → A 各两组，四条 proxy → 异节点 provider 的 UBC_CTP 会话均建链成功。四次设备侧写入返回 0，目标 provider 与接收 proxy 均逐字节校验通过。 |
+| Provider A → B 临时建链、搬运、关链 | **通过**。单次 64 KiB 和一批 3 × 64 KiB 均返回 0，目标逐字节一致。关链后再写按预期返回 -2014，目标保持 `0xA5`。 |
+| Provider 双向并发、方向隔离与重建 | **通过**。A → B 和 B → A 并发建链，各发起 32,761 项批量写，两个目的区均为 0 个不匹配字节。关闭单侧后另一侧继续通过，A → B 重建后可恢复写入。 |
 
-| 节点 | Provider | Proxy 1 | Proxy 2 | 节点身份及配置存储入口 |
-| --- | --- | --- | --- | --- |
-| A | rank 0，物理 NPU 2 | rank 2，物理 NPU 4 | rank 3，物理 NPU 5 | IPv4 回环 `127.0.0.1`，`tcp://127.0.0.1:48742` |
-| B | rank 1，物理 NPU 3 | rank 4，物理 NPU 6 | rank 5，物理 NPU 7 | IPv6 回环 `::1`，`tcp://[::1]:48746` |
+## 环境与部署顺序
 
-两个逻辑节点共用一台物理机。B 的 IPv6 回环转发让它接入同一个 TCP 配置存储，保留独立节点身份。节点 A 和 B 的共享内存标识后缀分别为 `9e4424324790fc25` 和 `bdaacd7fe0b2c0e5`。rank 2、3 将 A 识别为本地、B 识别为远端，rank 4、5 的识别相反。转发只用于配置存储，Provider 迁移走实际设备 URMA。本轮使用该镜像中的 C++ SDK 探针，覆盖单物理机上两个逻辑节点的 MemFabric 数据面。独立物理节点互联和 vLLM 推理端到端尚未覆盖。
+执行时间为 2026-12-08 晚间，以下时间均为 UTC+8。
 
-建容器前于 20:07:58、探针启动前于 20:08:04 两次核对 `npu-smi info`，物理 NPU 2–7 均无运行进程。这六张卡显示电压传感器读数告警，设备初始化和传输均成功。卡 0 为 Critical、卡 1 有 UB 链路告警，两张均未分配给探针。每个进程仅可见 1 张逻辑卡，且 ACL 查询返回的物理卡号与分配一致。六个进程退出、测试容器停止后再次查询，所有卡均无运行进程。
+- 单台 aarch64 主机，openEuler 24.03 LTS-SP3，glibc 2.38，Ascend950DT，`npu-smi info` 头部版本 26.3.0.b070，CANN 9.2.1。构建使用 GCC 12.3.1、CMake 3.27.9、Python 3.11.6、pybind11 2.13.6，wrapper 默认 RELEASE、NPU、Python ON。
+- 切换 `kv_trans` 后验证完整 SHA，再以隔离的构建依赖运行仓库 wrapper。22:52:56 构建成功，包名 `memfabric_hybrid-1.5.0_linux_aarch64.run`，大小 10,876,346 字节，SHA-256 为 `ccc06a1d05f5f36f0d252c996e030ec5f01cfdfa3998d72778dc7dc0c12ed33a`。
+- 22:53:44 用本次 .run 安装到实验目录，已安装的 `version.info` 再次核对完整提交号。22:53:46 运行 `mfcli kernel install --soc-version A5`，其后的 `mfcli kernel info` 确认 HYBM AICPU 状态为 `installed`，Copy Extend 已安装。AccOffload 扩展因私有 venv 没有 torch/torch_npu 被安装器跳过。本探针调用 BM C API。
+- 私有 SDK、CANN overlay 写层、探针和日志均在 `/home/sxy/a5-kv-transfer-87eee5963` 下。临时目录、共享内存和系统日志路径通过私有 mount namespace 重定向。原提交的源码文件在实验后仍无已跟踪修改。
+- 六张卡先一起通过 `npu-smi info` 检查。启动每个 rank 之前都重新运行 `npu-smi info`，只在该卡报无运行进程时启动。使用物理卡 2–7，未对卡 0、1 运行测试进程。22:53:54 启动实验，22:55:27 结束。探针总退出码和六个 rank 的退出码均为 0。退出后重新确认卡 2–7 均无运行进程。实验期间卡 0 有其他 Python 进程，测试设备仍为卡 2–7。
 
-## 构建与部署
+~~~bash
+git switch kv_trans
+git rev-parse HEAD
+export TEST_MF_TRANSPORT_FULL_MESH=1
+bash script/build_and_pack_run.sh
+bash output/memfabric_hybrid-1.5.0_linux_aarch64.run --install \
+  --install-path=/home/sxy/a5-kv-transfer-87eee5963/sdk
+mfcli kernel install --soc-version A5
+mfcli kernel info
+# 然后编译探针、复查目标卡并启动隔离拓扑。
+~~~
 
-1. 从默认 TLS 校验下确认的远端引用准备 Git bundle。测试主机直连 GitCode 超时，由 bundle 导入相同提交。19:53:59 先执行 `git switch -c kv_trans --track origin/kv_trans`，核对分支和 SHA 后才开始构建。
-2. 执行 `MF_BUILD_JOBS=12 bash script/build_and_pack_run.sh`。使用默认 RELEASE、NPU、Python ON。产物为 `output/memfabric_hybrid-1.5.0_linux_aarch64.run`，大小 10,927,546 字节，SHA-256 为 `af3a2967b5d03a223343757ed2f1e2cff4c723b438b57b5a3cb0c5fc1aba3444`。
-3. 19:55:12 执行 `bash output/memfabric_hybrid-1.5.0_linux_aarch64.run`，将 SDK 安装到 `/mnt/share/sxy/a5-standalone-kv-bidi-20261208/sdk`，核对安装目录的 `version.info`。
-4. 执行 `mfcli kernel install --soc-version A5` 和 `mfcli kernel info`。最终测试容器挂载同一份已验明的 SDK，在容器私有 CANN overlay 中重新安装 A5 算子，20:07:12 确认 `state: installed`。`ldd` 确认探针加载本轮 SDK 的 `libmf_smem.so`、`libmf_hybm_core.so` 和镜像 CANN 的 `libascendcl.so`。Python venv 未安装 torch/torch_npu，AccOffload 跳过，本轮 C++ SMEM 设备拷贝不调用它。
-5. 20:08:09 启动探针。6 个进程均完成初始化、创建与 join 后，再做 Proxy 基线和 Provider 临时链验证。测试用宿主机文件位于 `/mnt/share/sxy/a5-standalone-kv-bidi-20261208`。
+## 六进程拓扑
 
-## 四个 Proxy 的基线读写
+| 模拟节点 | 控制面 IP | 角色 | Rank | 物理卡 | 本地 BM DRAM |
+| --- | --- | --- | ---: | ---: | ---: |
+| A | 192.0.2.1 | Provider A、TCP store 所在进程 | 0 | 2 | 64 MiB |
+| A | 192.0.2.1 | Proxy A0 | 2 | 3 | 0 |
+| A | 192.0.2.1 | Proxy A1 | 3 | 4 | 0 |
+| B | 192.0.2.2 | Provider B | 1 | 5 | 64 MiB |
+| B | 192.0.2.2 | Proxy B0 | 4 | 6 | 0 |
+| B | 192.0.2.2 | Proxy B1 | 5 | 7 | 0 |
 
-每个 Proxy 在临时链建立前向本节点 Provider 写入一份 64 KiB 数据，再读回逐字节校验。调用方向分别为 `SMEMB_COPY_H2GH` 和 `SMEMB_COPY_GH2H`。Provider 另从本地池中的相应区间读取并逐字节核对。两端 FNV-1a 64 位摘要一致。
+两个命名空间通过私有 veth 互通。使用 `tcp://192.0.2.1:18742`、固定 rank、world size 6、动态加入。provider 控制面在各自地址的 18743 端口监听。每个进程的 `ASCEND_RT_VISIBLE_DEVICES` 只含表中自己的卡，进程内 logic device 为 0。所有 rank 的 BM 类型为 `HOST_SHM | DEVICE_URMA`，不贡献 HBM。启动日志逐个确认六个进程收到 `full_mesh=1`、识别为 UBC_CTP、OpenDevice 成功并完成 join。节点 A 和 B 分别建立并注册各自的 DRAM 池，GVA 分别为 `0x360000000000` 和 `0x360004000000`。
 
-| Proxy → Provider | 写返回 / 读返回 | Proxy 不匹配字节 / Provider 不匹配字节 | 两端摘要 |
-| --- | --- | --- | --- |
-| rank 2 → rank 0 | 0 / 0 | 0 / 0 | `99ee8817ec09cc9d` |
-| rank 3 → rank 0 | 0 / 0 | 0 / 0 | `32226c786c4cc3ee` |
-| rank 4 → rank 1 | 0 / 0 | 0 / 0 | `548a60e8d0ad64ca` |
-| rank 5 → rank 1 | 0 / 0 | 0 / 0 | `510982f9b524383e` |
+`device_urma_transport_manager.cpp:743` 在默认 BM 场景的 UBC_CTP 路径读取该开关；开启后走 `BuildLocalEndpointsDescLocked`，调用 `GetPeer2PeerEids` 生成端点。普通跨节点传输的四组成功结果是在这套配置下测得。跨节点指两个模拟节点，物理设备仍在同一台主机。
 
-## 方向互相独立的并发建链与批量拷贝
+## 数据校验
 
-rank 0 的两个线程等待同一个 `CLOCK_MONOTONIC` 启动时刻后，从同一个配置存储句柄分别发起 `smem_config_store_create_link(0, 1, …)` 和 `smem_config_store_create_link(1, 0, …)`。两次调用的入口差为 11.970 µs，重叠 561.352 ms。两个调用均返回 0，分别得到 A→B 的 ID 3 和 B→A 的 ID 1。两条链在首批迁移前均已建成。
+每组传 65,536 字节，使用不同 slot 和 seed。偏移 i 的字节为 `(17*i + 3*(i>>8) + seed) % 251`。provider 以本地 CPU 地址独立检查全部字节，接收 proxy 再调用 `SMEMB_COPY_GH2H` 读取同一 slot，逐字节检查结果。FNV-1a 64 用于对应日志。
 
-让两个 Provider 以相同的单调时钟期限各发起一次 `smem_bm_copy_batch`（`SMEMB_COPY_G2G`）。两次调用的入口差为 7.830 µs，重叠 781.487 ms。A→B 调用耗时 782.418 ms，B→A 为 781.487 ms。这些时间来自同机 host API 的进入及返回点，用于证明调用并发。
+同节点用 `SMEMB_COPY_H2GH`，发送 proxy 从本地 Host 缓冲区写自己的 provider 池，再由该节点另一 proxy 读回。跨节点从发送 proxy 的 HBM 写对端 provider 的 DRAM，源 HBM 由 `aclrtMalloc` 分配，先填入 payload，再由 `smem_bm_register_user_mem` 注册，调用 `SMEMB_COPY_L2GH`，然后注销并释放。远端节点的 proxy 通过本地共享池读回。四组跨节点写入中，分配、填充、注册、拷贝、注销、释放均返回 0。
 
-每方向 32,761 个描述符，按 512 B 步距放置，长度以 128/256/384/512 B 循环，共拷贝 10,483,328 B。源区和目标区起始偏移各为 1 MiB 和 24 MiB。每次测试先用 `0xa5` 初始化目标区，再由目的 Provider 核对整个 16,773,632 B，包括应写入的载荷和应保持的槽内尾部。两个方向使用不同数据模式，关链后的成功拷贝与重建后的拷贝再次生成数据。32,761 项覆盖源码中分片逻辑的 4 个完整 8,190 项分片和 1 项尾片。 [迁移批处理实现](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L471) [HCOMM 描述符上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h#L48)
+| 阶段 | 写入 rank → 池 rank → 读回 rank | Slot | Seed | 两次读回的 FNV-1a 64 |
+| --- | --- | ---: | ---: | --- |
+| 同节点 A | 2 → 0 → 3 | 0 | 59 | `8fd32149804bc567` |
+| 同节点 A | 3 → 0 → 2 | 1 | 63 | `20f06d77cd5b0521` |
+| 同节点 B | 4 → 1 → 5 | 0 | 67 | `92045440b26844a1` |
+| 同节点 B | 5 → 1 → 4 | 1 | 71 | `14fe1c4b738afda5` |
+| A → B | 2 → 1 → 4 | 2 | 79 | `5b7101502168a1be` |
+| A → B | 3 → 1 → 5 | 3 | 83 | `8f3b74a748647243` |
+| B → A | 4 → 0 → 2 | 2 | 89 | `53a07cc9a4aed219` |
+| B → A | 5 → 0 → 3 | 3 | 97 | `3963414ca0f657ec` |
 
-| 阶段 | 迁移方向或操作 | 返回码 | 目的区不匹配字节 | 目的区摘要及状态 |
-| --- | --- | --- | --- | --- |
-| 双链并发拷贝 | A→B，ID 3 | 0 | 0 | `4c61e8c1c7797be8` |
-| 双链并发拷贝 | B→A，ID 1 | 0 | 0 | `b178597e3699f794` |
-| 仅关闭 A→B | 关 ID 3，再发起 A→B | 关链 0，拷贝 -2014 | 0 | `726d487114a21d25`，B 全区仍为 `0xa5` |
-| 验证反向保留 | B→A，沿用原 ID 1 | 0 | 0 | `2cfa236e61f9485b`，A 收到新数据 |
-| 重建 A→B | 新 ID 9，原反向 ID 1 仍在 | 建链 0，拷贝 0 | 0 | `6437ffac018417fb`，B 收到新数据 |
-| 仅关闭 B→A | 关 ID 1，保留 ID 9，再发起 B→A | 关链 0，拷贝 -2014 | 0 | `726d487114a21d25`，A 全区仍为 `0xa5` |
-| 清理 | 关闭 ID 9 | 0 | — | rank 0–5 全部退出码 0，`EXPERIMENT_STATUS 0` |
+22:54:38.597–22:54:40.996，provider 和 proxy 两端分别记录了 rank 2 → 1、3 → 1、4 → 0、5 → 0 的 `URMA ... link established`。接下来的探针输出以 `phase=same_node failed=0`、`phase=cross_node failed=0`、`phase=provider_migration` 明确标记三阶段顺序。
 
-## 源码分析与故障定位
+## Provider 临时链路与 G2G
 
-- **为什么单条链只支持单方向。** TCP 配置存储 `CreateLink` 用有序的 `(srcRank, dstRank)` 去重，为每条迁移分配独立 ID，随后向目的端发 `ARM`、向源端发 `CONNECT`。`CloseLink` 按该 ID 向对应源和目的端下发 `CLOSE_SOURCE` 与 `CLOSE_TARGET`。因此同一对 Provider 有两条独立的发起能力，关闭一个 ID 不会回收反向的 ID。 [建链与关链实现](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2188)
-- **关链后为何返回 -2014。** Provider 的 `CopyMigration` 检查本端发起迁移所需的 `migrationClient_`。关掉对应方向后，复测命中 `URMA migration source has no active link, rank=0 count=32761`，返回 `BM_NOT_CONNECTED`，由 SMEM 批量接口映射为 `SMEM_NOT_CONNECTED`。另一方向继续正常传输，并且重建得到新 ID 后正向恢复。最终复测在这些路径上没有发现代码缺陷。 [Provider 迁移检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L406) [SMEM 批量返回值映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L565) [公共返回码定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/include/host/smem.h#L49)
-- **复测准备阶段的设备初始化问题。** 独立网络命名空间里枚举到 0 个 URMA endpoint，宿主网络能枚举 26 个。故障日志先出现 `dms_get_ub_dev_info ret=14 num=0`，再出现 CANN `507033` 和 ACL 默认上下文创建失败，流程停在设备和 Provider DRAM 初始化。新容器使用宿主网络后设备初始化恢复。
-- **同机节点身份冲突。** 两个 Provider 最初选择同一个回环身份，推导出相同的共享内存标识，`flock` 报错 `errno=11`。B 改用独立 IPv6 回环入口后获得不同的共享内存标识，四个 Proxy 均按预期识别本地和远端 Provider。另一次六进程启动时，早先自建测试容器仍在运行且设备映射重叠，ACL 报 `507899`、可见卡数量为 0。停止该自建容器后，最终测试容器六个进程均通过物理卡号核对。这些错误均发生在临时建链前。
+八组 proxy 拷贝通过后，六个 rank 保持在线。Provider B 先检查 slot 8–12 的每个字节均为 0xA5，FNV-1a 64 为 `fc760f1799472325`。Rank 0 调用 `smem_config_store_create_link(store, 0, 1, 30000, &link)`，获得临时链路 ID 1。
 
-最终日志位于 `/mnt/share/sxy/a5-standalone-kv-bidi-20261208/logs/run129-bidi-two-nodes-four-proxies-exclusive-console.log`。同名前缀的 `npu-pre-start.log`、`npu-pre-probe.log` 和 `npu-after.log` 记录了卡占用核对。
+22:54:41.475866，目标 B 的 `UrmaProviderControlServer::HandleClient` 记录 `providerRank=1 proxyRank=0 selectedPhy=5`。22:54:41.476099，源 A 的 `UrmaProxyTransportManager::ConnectRank` 记录同一对端。日志的 `proxyRank=0` 字段描述主动连接的一端，角色与初始化日志确认 rank 0 是 provider A。随后调用方得到建链返回 0。
+
+| 调用 | A 的源 slot → B 的目标 slot | 返回值 | B 逐字节校验及 FNV-1a 64 |
+| --- | --- | ---: | --- |
+| `smem_bm_copy`，G2G，flags=0 | 0 → 8 | 0 | 64 KiB 一致，`8fd32149804bc567` |
+| `smem_bm_copy_batch`，G2G，flags=0 | 0 → 10 | 0 | 64 KiB 一致，`8fd32149804bc567` |
+| 同一次 batch 的第二项 | 1 → 11 | 0 | 64 KiB 一致，`20f06d77cd5b0521` |
+| 同一次 batch 的第三项 | 2 → 12 | 0 | 64 KiB 一致，`53a07cc9a4aed219` |
+| `smem_config_store_close_link(store, 1, 30000)` | 关闭链路 1 | 0 | 关链后另选预填的 slot 9 检查 |
+| 关链后再次 `smem_bm_copy`，G2G，flags=0 | 0 → 9 | -2014 | 全量 0xA5，`fc760f1799472325` |
+
+batch 一次调用提交三条，共 192 KiB。表中三行共享同一个 API 返回值，数据由 B 分别读取校验。源地址均使用 rank 0 DRAM 池的 slot GVA，目的地址使用 rank 1 DRAM 池的 slot GVA。整个迁移方向为 A → B，普通跨节点 proxy 拷贝覆盖两个方向。
+
+~~~text
+MF_TEST open rc=0 rank=0 id=1
+MF_TEST migrate rc=0 rank=0
+MF_TEST migrate_batch rc=0 rank=0
+MF_TEST close rc=0 rank=0 id=1
+MF_TEST migrate_after_close rc=-2014 rank=0
+MF_TEST verify rc=0 rank=1 pool=1 slot=9 matches=0 sentinel=1
+MF_TEST complete PASS
+~~~
+
+### 与上轮故障的对应关系
+
+- 上轮 `87eee5963` 的 `MemEntityDefault::HandleProviderLink` 依赖 provider 初始化路径会跳过的 `localShmUrmaEnabled_`。`a99428c9` 移除了该条件。本轮两端建立临时链路且返回有效句柄，覆盖了上轮在目标 ARM 被拒绝的路径。
+- 本轮的 `SmemBmEntry::DataCopy` 和 `BatchDataCopy` 将 standalone provider 的同步 `SMEMB_COPY_G2G` 交给 `CopyViaTemporaryLink`。实际写入和目标读回覆盖了 `f0c247b1` 与 `9333c225` 引入的单次和批量入口。
+- 关链成功后，22:54:41.525795 源端在 `urma_provider_control_server.cpp:412` 打印 `URMA temporary link source has no active link, rank=0 count=1`，对应探针的预期负对照 `SMEM_NOT_CONNECTED`。目标 slot 9 的逐字节检查确认未写入。此次覆盖了正常关链路径。
+
+## 双向并发与独立关链
+
+补测复用同一构建产物及同一张卡到 rank 的映射，重新安装 .run、执行 `mfcli kernel` 并再次完成六进程入组和两组 proxy 基线。22:59:43 启动，23:00:49 结束，整轮及六个 rank 退出码均为 0，事后卡 2–7 均无运行进程。紧接单向临时链测试，再在 rank 0 的两个线程并发发起 0→1 和 1→0 的建链调用。两次调用重叠 372.661 ms，分别返回 ID 8 和 ID 6。
+
+两台逻辑节点的 Provider 以共用的单调时钟期限发起各自的 `smem_bm_copy_batch`。A → B 调用耗时 631.592 ms，B → A 为 624.327 ms，两个 host API 调用重叠 624.327 ms。测试用该时序确认并发。
+
+每方向 32,761 个描述符，槽间隔 512 B，长度循环使用 128、256、384、512 B。每方向实际搬运 10,483,328 B。源区从池内偏移 1 MiB 开始，目的区从 24 MiB 开始。接收侧检查整个 16,773,632 B，包括载荷和槽尾部未写区域。每次关链验证前重填目标区，保证可以识别残留数据。批量条目数覆盖 4 个完整的 8,190 条分片及 1 条尾片。
+
+| 顺序 | 操作 | 实测结果 |
+| --- | --- | --- |
+| 1 | 并发写 A → B（ID 8）与 B → A（ID 6） | 两方向均返回 0，目标逐字节检查均为 0 个不匹配字节 |
+| 2 | 关闭 A → B 后向 B 重新写 | 关链 0，写 -2014，B 的对应区域保持全量 0xA5 |
+| 3 | B → A 沿用 ID 6 再写 | 返回 0，A 逐字节检查为 0 个不匹配字节 |
+| 4 | 重建 A → B 并再次写入 | 获得新 ID 14，写返回 0，B 逐字节检查为 0 个不匹配字节 |
+| 5 | 关闭 B → A 后向 A 重新写 | 关链 0，写 -2014，A 的对应区域保持全量 0xA5 |
+| 6 | A → B 沿用 ID 14 再写并关闭 | 写和关链均返回 0，B 逐字节检查为 0 个不匹配字节 |
+
+## 复现与日志
+
+在 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-60900c34` 下保留本轮文件。双向补测的同名文件位于 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-60900c34-bidi`。GitHub 更新本报告。
+
+| 文件 | 内容 |
+| --- | --- |
+| `build-console.log`、`install-exp.log` | 构建、包 SHA、安装版本、AICPU 状态和时间线 |
+| `npu-pre.log`、`npu-pre-rank0.log` 至 `npu-pre-rank5.log`、`npu-post.log` | 全组启动前、逐 rank 启动前、实验收尾后的设备占用 |
+| `experiment.log`、`rank0.log` 至 `rank5.log` | 六进程阶段、数据校验、双端建链、关链负对照和进程退出 |
+| `build.sh`、`install-exp.sh`、`topology.sh`、`probe.cc`、`probe.py` | 构建、安装、拓扑和探针 |
+
+可在已完成构建的实验目录下运行 `unshare --mount --propagation private bash install-exp.sh 2 5 3 4 6 7`。脚本在私有 mount namespace 内安装 .run、运行 mfcli kernel，然后检查目标卡并在两个私有 network namespace 内运行探针。重新运行前需确认每张卡的可用性。
+
+常规复测 `experiment.log` 的 SHA-256 为 `5365d24ae92bdf644e4030dde3b7f8a3a50b29daa1d6a11d05aa1afa6a34e848`。
+双向补测 `experiment.log` 的 SHA-256 为 `f3900a0a558e0e1dd30cb236596377c6bb382b8151d10c5d14231b5942873064`。
