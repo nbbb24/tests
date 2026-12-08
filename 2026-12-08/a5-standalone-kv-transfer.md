@@ -1,6 +1,60 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-## 最新补测 一次 G2G batch 写两个目标 Provider
+## 2026-12-09 最新复测｜OCI 容器内一次 batch 写 B 和 C
+
+**通过。** 在一台 Ascend 950DT 实机上模拟三个 A5 standalone 节点，共 3 个 provider 和 4 个 proxy，分布为 A/B/C 各 2/1/1 个 proxy。启用 `TEST_MF_TRANSPORT_FULL_MESH=1`。从 GitCode 拉取并快进到 `kv_trans` 的 `893f4645c4bb9c3580f504aa672be6ce74cc0dea`。构建时核对了本地 HEAD、远端跟踪引用及 GitCode 实时引用。测试前后再次核对 GitCode 实时引用，提交一致。SDK `version.info` 与运行时日志均报告这个提交。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/893f4645c4bb9c3580f504aa672be6ce74cc0dea?ref=kv_trans)
+
+### 容器环境
+
+- 宿主 Docker 数据目录为 `/home/docker`。这次用 `runc` 启动 OCI 容器，将状态目录、SDK、CANN 可写覆盖层和测试日志都放在 `/home/sxy`。CANN 9.2.1 在容器内以 `/opt/cann` 加载。构建容器无 NPU 映射。
+- 构建容器中按以下顺序部署：切换 `kv_trans` 并快进 → `bash script/build_and_pack_run.sh` → 用 `bash output/memfabric_hybrid-1.5.0_linux_aarch64.run --install --install-path=/work/sdk` 安装 → `mfcli kernel install --soc-version A5` → `mfcli kernel info` 确认 HYBM AICPU 为 `state: installed` → 启动测试。安装包 SHA-256 为 `065f5845f6204eed4dd6f3e6adf9d0035d06307343f0a32f01859b888f98ee02`。
+- 每个 rank 在单独的 OCI 容器内运行，容器的 capabilities 集为空。设备 cgroup 允许该 rank 独占使用的一个测试卡和所需驱动节点。三组 rank 加入各自的网络 namespace，连接同一个 TCP Store。运行前及各 rank 启动前用 `npu-smi info` 核对选中卡为空闲。
+
+| 逻辑节点 | Provider rank / 物理卡 | Proxy rank / 物理卡 |
+|---|---|---|
+| A | 0 / 2 | 3 / 3，4 / 4 |
+| B | 1 / 5 | 5 / 6 |
+| C | 2 / 7 | 6 / 1 |
+
+### 实测步骤与结果
+
+| 阶段 | 操作和观测 |
+|---|---|
+| 正常业务 | 两个 A proxy 互相发送 64 KiB，经 A provider 写入和读回。两个方向的 provider 检查和接收 proxy 逐字节检查均通过。 |
+| 临时建链 | A → B 和 A → C 各调用一次 `smem_config_store_create_link`，均返回 0，得到不同句柄 1 和 4。目标缓冲区提前确认仍为哨兵值。 |
+| 一次 batch 写两个目的地 | 在 A provider 只调用一次 `smem_bm_copy_batch(..., SMEMB_COPY_G2G, 0)`。两项源地址均为 `0x360000000000`，B 和 C 的目标地址分别为 `0x3600040c0000`、`0x3600080c0000`，每项 64 KiB。调用返回 0。B、C 的 provider 直接逐字节检查，两个本地 proxy 再分别读回并逐字节检查，四次均通过。SHA-256 均为 `92b41e1b0bbadd3802c48ca63c91ff2d75d56ce77c6632fa353c3818bb331b4d`。 |
+| 单目标对照 | 分别向 B 和 C 另做单目标双项 batch，两条链路均返回 0，四块目标区域逐字节校验通过。 |
+| 单边关闭 | 关闭句柄 1 后，A → B 返回 `-2014`，目标保留哨兵值。A → C 继续通过句柄 4 拷贝，C provider 和本地 proxy 校验通过。 |
+| 全部关闭 | 关闭句柄 4 后，A → B、A → C 都返回 `-2014`，两个新目标区域均保留哨兵值。 |
+| 退场 | 七个 rank 都返回 0。01:34:56（UTC+8）输出 `PASS`。测试后 `npu-smi info` 显示八张卡均无运行进程，`runc list` 为空。 |
+
+### 容器启动与一键运行
+
+在同一台 A5 主机上执行。启动器将现有构建依赖挂载到构建容器，Python 脚本按六阶段输出，并在卡不足时中止。
+
+```bash
+BASE=/home/sxy/a5-kv-transfer-87eee5963
+RUN="$BASE/a5-oci-893f4645"
+
+# 启动构建容器，拉取最新版并配置 CANN、SDK 和 AICPU。
+bash "$RUN/launch_a5_kv_container.sh" "$RUN/runtime" "$BASE" "$RUN/a5_kv_three_nodes.py" setup
+
+# 一键验证已安装的最新版本。若远端已经变化，则提示先运行 setup。
+bash "$RUN/launch_a5_kv_container.sh" "$RUN/runtime" "$BASE" "$RUN/a5_kv_three_nodes.py" test-only
+
+# 合并以上两步，从拉取最新代码开始运行。
+bash "$RUN/launch_a5_kv_container.sh" "$RUN/runtime" "$BASE" "$RUN/a5_kv_three_nodes.py" test
+```
+
+### 初次失败的根因与日志
+
+1. 构建容器的 GCC 链接器通过 `/etc/alternatives` 解析。初次容器缺少该目录的映射，补加只读映射后构建成功。
+2. 首次初始化时 `strace` 发现 `openat("/dev/davinci_manager", O_RDWR)` 返回 `EPERM`，导致 DCMI 枚举失败、`rtSetDevice` 返回 `507899`。仅挂载设备节点不足以授予访问，显式添加每 rank 的设备 cgroup 白名单后，设备节点访问与枚举恢复。
+3. 第二次初始化时驱动枚举出一张卡。CANN 日志明确显示 `ASCEND_RT_VISIBLE_DEVICES:[2]` 超出容器内逻辑编号范围 `[0,1)`，导致 `rtSetDevice` 返回 `107001`。按容器逻辑编号设置为 `0` 后，七个 rank 完成初始化及后续数据验证。
+
+运行根目录为 `/home/sxy/a5-kv-transfer-87eee5963/a5-oci-893f4645/runtime`。构建控制台位于 `container-setup.log`，测试控制台位于 `container-test.log`。通过那轮的逐 rank 日志和选卡快照位于 `work/a5-kv-three-14mig5zx/`。设备访问和逻辑编号两次失败的日志分别位于 `work/a5-kv-three-2uoilupj/` 与 `work/a5-kv-three-uvzyj6d9/`。本次启动器 SHA-256 为 `ed7b46007e22e8a3ea982c096311d1d173cc11bb43baa98e99dc65fbcf398afa`，Python 脚本 SHA-256 为 `59e904fcbf0c783c93ce78b113274c92b2fab84d2f3e428ca9384121d82bef45`。
+
+## 前一轮宿主机补测 一次 G2G batch 写两个目标 Provider
 
 测试前重新执行 `git fetch`，核对 `HEAD`、`origin/kv_trans` 与 GitCode 实时远端引用均为 `b651e527f2226bd193df54d7b14f6e1bc5acdb3a`。2026-12-09（UTC+8）00:26:34 完成重新构建，00:27:04 安装 .run，00:27:06 运行 `mfcli kernel install --soc-version A5`，00:27:12 启动更新的 Python 探针。本轮安装包 SHA-256 为 `d0a6b7f210e601ef48936e50e323cf9021c849cb104246303087b4a5dd29d6e9`。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b651e527f2226bd193df54d7b14f6e1bc5acdb3a?ref=kv_trans)
 
