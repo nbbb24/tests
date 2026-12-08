@@ -1,6 +1,25 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-## 结果
+## 最新补测 B → A 关闭后重新建链
+
+2026-12-08 23:12:50（UTC+8）在远端 `kv_trans` 新提交 `7c6df11292b75c1d184f96bdd5cb169f24be1ae2` 上启动。此提交调整了 URMA 上下文恢复。先拉取并核对提交，再执行构建、安装 .run 和 `mfcli kernel`，HYBM AICPU 确认为 `installed`。仍使用 `TEST_MF_TRANSPORT_FULL_MESH=1`、两个逻辑节点、两个 provider 和四个 proxy。六个 rank 的最终物理卡映射为 2、5、3、4、6、7。前两次安装后的空闲复查发现目标卡上有其他进程，实验未启动。正式运行按当时的空闲快照选卡，逐 rank 再次查验。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/7c6df11292b75c1d184f96bdd5cb169f24be1ae2?ref=kv_trans)
+
+本轮同节点、跨模拟节点的 proxy 基线均为 4/4 通过。Provider A（rank 0，卡 2）和 B（rank 1，卡 5）并发建立 A → B（ID 8）和 B → A（ID 6），双方向各完成 32,761 项 G2G 写入，两个目的区逐字节检查均为 0 个不匹配。A → B 后续重建为 ID 14。接着保持 ID 14 打开，单独验证反向链路。
+
+| 操作 | 返回值与数据校验 |
+| --- | --- |
+| 停用旧 B → A 句柄 ID 6，由 B 写 A | 关链返回 0。B 的 G2G 返回 `SMEM_NOT_CONNECTED`（-2014），A 的目标区全部保持预填的 0xA5。 |
+| 调用 `smem_config_store_create_link(store, 1, 0, 30000, &link)` | 返回 0，得到新的反向句柄 ID 19。 |
+| 由 B 使用新数据发起 G2G 批量写入 A | 32,761 项，搬运 10,483,328 B，API 返回 0。A 校验整个 16,773,632 B 目的区，含每个槽中应保持原样的尾部，结果为 0 个不匹配字节。 |
+| 关闭反向 ID 19，再由 B 写 A | 关链返回 0，B 再写返回 -2014，A 的目标区仍全部为 0xA5。 |
+| 继续使用 A → B 的 ID 14 | A 写 B 返回 0，B 逐字节校验一致。ID 14 最后关闭成功。 |
+
+本轮新建反向 ID 19 后使用 seed 131，旧反向使用 seed 103。重建前后校验的字节模式不同。两次反向关链后的负对照都先复位目的区，再验证整区哨兵。
+
+23:14:27 结束。整轮退出码及六个 rank 的进程退出码均为 0。最终 `npu-smi info` 确认六张测试卡无运行进程。
+构建产物 `memfabric_hybrid-1.5.0_linux_aarch64.run` 的 SHA-256 为 `fbba4f3f8b96790ce115d0d69e7f60abd205a0c1f8ba517f0129cba46051c626`。日志位于 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-7c6df112-reverse`。`experiment.log` 的 SHA-256 为 `b39bf2f842d64cef063ab892f9f545814a7553569194c21001dbd37db07a4998`。
+
+## 上轮结果（60900c34）
 
 在同一台 Ascend950DT 主机上，用两个私有网络命名空间模拟节点 A、B。每个节点运行 **1 个 provider 和 2 个 proxy**，六个 rank 全程设置 `TEST_MF_TRANSPORT_FULL_MESH=1`。在指定提交 `60900c34cc8b532b244fda296858b86b58fe4088` 上依次执行了以下三步。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/60900c34cc8b532b244fda296858b86b58fe4088?ref=kv_trans)
 
