@@ -1,6 +1,29 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-## 最新三节点补测 单个 Provider 同时连接两个目标
+## 最新复测 单文件 Python 入口
+
+2026-12-09 在原 Ascend950DT 主机重新拉取远端 `kv_trans`，核对完整提交 `b651e527f2226bd193df54d7b14f6e1bc5acdb3a`。先切分支和快进，再按 `bash script/build_and_pack_run.sh`、安装生成的 .run、`mfcli kernel install --soc-version A5` 的顺序部署。AICPU 算子状态为 `installed`。构建于 00:08:56 完成，.run 于 00:11:28 安装，kernel 于 00:11:30 安装，00:11:36 启动 Python 入口。本轮 .run 的 SHA-256 为 `d667b4d1561d6336d841f5e93d99c2c90d7a81967bd55ae9e2e463250af2a179`。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b651e527f2226bd193df54d7b14f6e1bc5acdb3a?ref=kv_trans)
+
+| 脚本阶段 | 实测 |
+| --- | --- |
+| 1. 启动七进程 | A、B、C 共三个 provider 和四个 proxy，A 有两个，B、C 各一个。rank 0–6 的物理卡为 2、5、7、3、4、6、1。七个 rank 均完成 join。 |
+| 2. A 的两个 proxy 双向读写 | 两次 64 KiB 拷贝和读回均返回 0，provider 与接收 proxy 的逐字节检查一致。 |
+| 3. 建立两条 A 的出向链路 | A → B 返回 0 和 ID 1，A → C 返回 0 和 ID 4。 |
+| 4. 两条链路都有效时写入 | 每个目标各提交一批 2 × 64 KiB。两个调用返回 0，B、C 的 provider 与本地 proxy 均逐字节校验通过。 |
+| 5. 关闭 A → B | 关链返回 0。再写 B 返回 -2014，目标仍全为 `0xA5`。A → C 沿用 ID 4 继续写入并验证通过。 |
+| 6. 关闭 A → C | 关链返回 0。再写 B 和 C 均返回 -2014，对应目标区仍全为 `0xA5`。 |
+
+00:12:58 脚本打印 `PASS` 并退出 0，七个 rank 的退出码均为 0。试验后 `npu-smi info` 确认七张测试卡均无运行进程。
+
+已部署 CANN、MemFabric SDK 和 AICPU 算子的 Linux A5 环境可以直接运行下面的命令。脚本只依赖 Python 标准库、SDK C API、`npu-smi` 和 Linux namespace 工具。它自动选七张空闲卡并在每个 rank 启动前复核，同时设置 `TEST_MF_TRANSPORT_FULL_MESH=1`。可通过 `--cards` 指定按 rank 排列的物理卡号。运行用户需要私有挂载和网络命名空间的权限。
+
+~~~bash
+python3 a5_kv_three_nodes.py --sdk "$MEMFABRIC_HYBRID_HOME_PATH" --work-dir /home/sxy
+~~~
+
+脚本已放在实验机 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-b651e527-python/a5_kv_three_nodes.py`。本次控制台输出为同目录的 `install-exp.log`，各 rank 日志与选卡快照位于 `a5-kv-three-wzw_a_0j/`。脚本 SHA-256 为 `304f1dc6f993435a429fcbcb1bb25fc0ea892a7a60d56e88cce5ab3ca8e9124c`。
+
+## 前一轮三节点补测 单个 Provider 同时连接两个目标
 
 2026-12-08（UTC+8），从远端 `kv_trans` 重新拉取并核对完整提交 `7c6df11292b75c1d184f96bdd5cb169f24be1ae2`，然后按构建、安装 .run、执行 `mfcli kernel` 的顺序部署。复测启用 `TEST_MF_TRANSPORT_FULL_MESH=1`。一台 Ascend950DT 主机用三个私有网络命名空间模拟三个节点，共有 3 个 provider、4 个 proxy。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/7c6df11292b75c1d184f96bdd5cb169f24be1ae2?ref=kv_trans)
 
