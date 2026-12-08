@@ -1,156 +1,128 @@
-# A5 standalone Provider 迁移实现说明
+# A5 standalone Provider 临时链路与拷贝实现
 
-- **日期** 2026-12-08
-- **实现版本** GitCode `nbbb24/memfabric_hybrid` 的 `kv_trans`，提交 [`9333c225`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c?ref=kv_trans)
-- **代码基线** Ascend/memfabric_hybrid `master`，`892a9b6fd0deac9d182b9e3e01239bad1cfa7565`
-- **关联设计** [A5 standalone Provider 间按需建链与数据迁移](a5-standalone-provider-migration-design.md)
+- **代码版本** `kv_trans` [`7c6df1129`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/7c6df11292b75c1d184f96bdd5cb169f24be1ae2?ref=kv_trans)，已包含关链重试优化、临时链路改名和批量 ACL context 恢复。
+- **代码基线** Ascend/memfabric_hybrid `master`，`892a9b6fd0deac9d182b9e3e01239bad1cfa7565`。
+- **关联设计** [A5 standalone Provider 间按需建链与数据迁移](a5-standalone-provider-migration-design.md)。
 
-## 1. 迁移范围和调用方式
+## 1. 调用方式与使用范围
 
-应用使用 TCP Config Store 为两个活跃的 A5 standalone DRAM Provider 建立一条有方向的临时链路。以下以源 Provider A 向目标 Provider B 写入为例。Store 协调会话的创建和回收，A 的 BM 实体通过 URMA 把数据写进 B 的 DRAM 池。单笔和批量拷贝都同步返回。
+这套接口提供 **按需建链、通过链路拷贝、用完关链**。KV 迁移是使用场景之一。当前实现要求两个 rank 都是活跃的 A5 standalone DRAM Provider，BM 侧使用 `HOST_SHM + DEVICE_URMA`。以下用 A 表示源 Provider，B 表示目标 Provider。
 
-```c
-typedef uint64_t smem_migration_link_t;
+| 谁调用 | 公开接口 | 传什么 |
+| --- | --- | --- |
+| 持有本地 TCP Config Store 服务端句柄的代码 | `smem_config_store_create_link(store, A, B, timeout_ms, &link)` | 两个不同的 rank、毫秒超时和输出指针。Store 等目的端准入和源端握手均成功后返回 `SMEM_OK`，并写出非零句柄。失败时输出为 `0`。 |
+| 源 Provider A | `smem_bm_copy(src_bm, &params, SMEMB_COPY_G2G, 0)` | A 的 BM handle、A 池内的源 GVA、B 池内的目标 GVA 和字节数。 |
+| 源 Provider A | `smem_bm_copy_batch(src_bm, &params, SMEMB_COPY_G2G, 0)` | A 的 BM handle 和一组 `sources[]`、`destinations[]`、`dataSizes[]`，用 `batchSize` 指定条目数。同一下标对应一次写入。 |
+| 持有同一 Store 句柄的代码 | `smem_config_store_close_link(store, link, timeout_ms)` | 创建时返回的句柄和毫秒超时。两端清理成功后句柄失效。关链失败且句柄仍有效时可重试。 |
 
-int32_t smem_config_store_create_link(smem_config_store_t store, uint32_t src_rank,
-                                    uint32_t dst_rank, uint32_t timeout_ms,
-                                    smem_migration_link_t *link);
+`smem_temporary_link_t` 是 `uint64_t`，旧名 `smem_migration_link_t` 是兼容别名。句柄由 Store 的实例内递增计数器分配，`0` 用于无效句柄或普通会话。调用方应将句柄和该 Store 实例绑定保存，Store 重启后丢弃旧句柄。拷贝使用 A 的 BM handle 和目标 GVA 选链，`link` 留给关链。 [公开声明](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/include/host/smem_config_store_api.h#L102) · [类型定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/include/host/smem_config_store_def.h#L20) · [ID 计数器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.h#L171)
 
-int32_t smem_bm_copy(smem_bm_t handle, smem_copy_params_t *params,
-                     smem_bm_copy_type_t t, uint32_t flags);
+仓库提供的是这些独立入口。Store 收到 `CONNECT` 成功回执后返回句柄，MemCache 侧的业务调度随后要在 **A 上显式调用拷贝**，传入实际要搬的数据范围。Store 和 A 分进程时，由业务调度通知 A。单笔和批量接口均同步返回。实测探针把 Store 放在 A 的进程，跨方向拷贝由各自的源 Provider 发起。 [建链完成点](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2218) · [BM C API](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/docs/zh/wiki/user_guide/api/bm_c_api.md#L426)
 
-int32_t smem_bm_copy_batch(smem_bm_t handle, smem_batch_copy_params_t *params,
-                           smem_bm_copy_type_t t, uint32_t flags);
+## 2. 两端初始化和入组
 
-int32_t smem_config_store_close_link(smem_config_store_t store, smem_migration_link_t link,
-                                   uint32_t timeout_ms);
-```
+1. `SmemBmEntry::Initialize()` 根据本地池配置推导 Provider 角色并安装组回调。`MemEntityDefault::InitTransManager()` 创建 `UrmaProviderControlServer`。DRAM 池地址就绪后，`RegisterMemory()` 登记本地 Host VA、GVA 基址和大小，随后启动控制服务。 [BM 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L140) · [Provider 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/entity/hybm_entity_default.cpp#L1839) · [注册池](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L77)
+2. `ExportEntityExchangeInfo()` 把本端 Provider 控制地址写进实体描述的 `nic` 字段。入组时，`Join()` 将实体描述作为 `baseInfo`、内存 slice 作为 `externalInfo` 一起上报，并设置 `supportsTemporaryLinks`。该能力也随链路状态响应上报，供重连后恢复。 [导出实体](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/entity/hybm_entity_default.cpp#L603) · [BM 入组](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L282) · [链路状态上报](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L528)
+3. Store 记录 rank 的实体描述和能力。`GetTemporaryLinkTarget()` 确认两端已进入 `ACTIVE`、都有 DRAM Provider slice、都有实体描述并声明临时链路能力，然后复制 B 的 `rankBase_`。这就是后面 `CONNECT` 携带的 `destination`。 [目标查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L191)
 
-| 调用 | 参数和结果 |
-| --- | --- |
-| `smem_config_store_create_link` | 传入本地运行的 TCP Store 服务端句柄、不同的源和目标 rank、非零毫秒超时及输出指针。目标准入和 URMA 握手都成功后，返回 `SMEM_OK` 和非零句柄。失败时输出保持为 `0`。 |
-| `smem_bm_copy` | 传 A 的 BM handle。`params` 包含 A 的源池 GVA、B 的目标池 GVA 和字节数。迁移调用使用 `SMEMB_COPY_G2G`、`flags = 0`，`stream` 可置空。 |
-| `smem_bm_copy_batch` | 同样传 A 的 BM handle、`SMEMB_COPY_G2G` 和 `flags = 0`。`params` 提供 `sources[]`、`destinations[]`、`dataSizes[]` 及 `batchSize`，同一下标组成一个写入条目。调用方提供两端池内的地址和范围。 |
-| `smem_config_store_close_link` | 传创建时的 Store 句柄、迁移句柄和非零毫秒超时。两端关闭成功后句柄失效。关闭失败或超时后，仍有效的句柄可重试。rank 离组或其控制连接断开会取消关联迁移。 |
-
-拷贝按目标 GVA 选链，迁移句柄用于 Store 关链。当前公开建链入口要求直接持有 `TcpConfigStore` 的服务端句柄。两端必须处于 `RANK_ACTIVE`、具有 DRAM Provider slice，并声明支持迁移。 [Store C API](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/include/host/smem_config_store_api.h#L102) · [BM C API](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/docs/zh/wiki/user_guide/api/bm_c_api.md#L426)
-
-## 2. 初始化与入组
-
-1. `SmemBmEntry::Initialize()` 按本 rank 的池配置推导角色，注册组回调并创建 HYBM 实体。`MemEntityDefault::InitTransManager()` 为 HOST_SHM + DEVICE_URMA 的 Provider 建立 `UrmaProviderControlServer`。预留 DRAM 地址空间时，Provider 通过 `RegisterMemory()` 注册池的 Host VA、GVA 基址和大小，再启动控制监听。 [BM 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L140) · [HYBM 传输初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/entity/hybm_entity_default.cpp#L1838) · [Provider 注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L77)
-2. `ExportEntityExchangeInfo()` 把本 rank 的 `GetControlUrl()` 写入实体描述的 `nic` 字段。对于 B，这个字段是 B 对外公布的控制服务 IP 和端口。`SmemBmEntry::Join()` 把实体描述放进 `baseInfo`，把内存 slice 放进 `externalInfo`，同时上报角色和 `supportsProviderMigration`。 [实体描述导出](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/entity/hybm_entity_default.cpp#L602) · [BM 入组](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L282)
-3. Store 在 `CheckIn()` 保存 `rankBase_`、slice 和迁移能力。能力字段随 JOIN 和链路状态响应携带，恢复时可以由端点状态上报补回。`GetMigrationTarget()` 在创建迁移前读取两端状态和能力，返回 B 的 `rankBase_`。 [能力编码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L363) · [Store 目标查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L191)
-
-## 3. Store 发命令，Provider 执行
+## 3. 从 `create_link()` 跟到 URMA 握手
 
 ```mermaid
 sequenceDiagram
     participant S as TCP Config Store
     participant A as 源 Provider A
     participant B as 目标 Provider B
-    S->>B: ARM，登记源 rank 和迁移 ID
+    S->>B: ARM，登记 A 和临时链路 ID
     B-->>S: ARM 回执
     S->>A: CONNECT，携带 B 的实体描述
-    A->>B: MIGRATION_HELLO
-    B-->>A: OFFER，返回池 GVA、大小和内存 key
+    A->>B: TEMPORARY_LINK_HELLO
+    B-->>A: OFFER，提供池 GVA、大小和内存 key
     A->>B: READY
     B-->>A: URMA 握手 ACK
-    A-->>S: CONNECT 回执
+    A-->>S: CONNECT 成功回执
+    Note over S,A: create_link 返回后，业务显式调用 A 的 BM 拷贝接口
     A->>B: G2G URMA 写入
-    S->>A: CLOSE_SOURCE
-    A-->>S: 源端关闭回执
-    S->>B: CLOSE_TARGET
-    B-->>S: 目标端关闭回执
 ```
 
-### 3.1 Store 两阶段编排
+### 3.1 Store 先等 B 准入，再让 A 主动连接
 
-`smem_config_store_create_link() → TcpConfigStore::CreateLink() → AccStoreServer::CreateLink()`。Store 检查 TCP 控制连接和同方向的迁移是否已存在，然后查询目标描述，创建 `migrationLinks_` 记录并绑定两个 rank 的原始连接 ID。`RunMigrationCommand()` 先向 B 发 `ARM`，等回执成功后再向 A 发 `CONNECT`。每步分配独立请求 ID，两步共享一个调用截止时刻。条件变量等待期间释放 `storeMutex_`。
+`smem_config_store_create_link() → TcpConfigStore::CreateLink() → AccStoreServer::CreateLink()`。Store 检查两端控制连接及同方向重复建链，随后创建 `temporaryLinks_` 记录，保存两端的原 TCP 连接 ID。`RunTemporaryLinkCommand()` 先发 `ARM` 给 B，成功后再发 `CONNECT` 给 A。两步共用调用的截止时刻，每步分配独立的请求 ID。等待 ACK 时通过条件变量释放 Store 锁。 [Store 建链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2188) · [发送和等待](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2263)
 
-消息使用 `CONTROL_MIGRATION_LINK`。`TargetRank()` 把 `ARM` 和 `CLOSE_TARGET` 发给 B，把 `CONNECT` 和 `CLOSE_SOURCE` 发给 A。命令固定字段包括迁移 ID、源和目标 rank、剩余时间及失败标记。`CONNECT` 额外附上 B 的实体描述。Store 只接受与当前迁移 ID、源和目标 rank、TCP 连接 ID、请求 ID及操作相符的回执。 [状态机](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2188) · [消息编码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L457) · [回执匹配](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2309)
+TCP Store 的控制消息使用 `CONTROL_TEMPORARY_LINK` 和 `CONTROL_TEMPORARY_LINK_ACK`，编号仍为 `13` 和 `14`。`TemporaryLinkCommand` 保存操作、链路 ID、两个 rank、超时与结果标记。只有 `CONNECT` 命令携带 B 的实体描述。 [操作和消息编号](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/smem_group_manager_def.h#L137) · [编码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L457)
 
-### 3.2 端点收包、执行和回执
+### 3.2 两端用同一个回调进入本地 Provider
 
 ```text
 TcpConfigStore::ReceiveResponseHandler()
-  → TcpConfigStore::HandleMigrationLink()
-  → EnqueueMigrationLink()
+  → TcpConfigStore::HandleTemporaryLink()
+  → EnqueueTemporaryLink()
 
-SmemGroupCommandAsyncDispatcher::RunMigrationJobs()
-  → SmemBmEntry::RegisterAsyncCallbacks() 注册的迁移回调
+RunTemporaryLinkJobs()
+  → SmemBmEntry 注册的回调
   → HybmHandleProviderLink()
   → MemEntityDefault::HandleProviderLink()
-  → UrmaProviderControlServer::HandleMigrationLink()
+  → UrmaProviderControlServer::HandleTemporaryLink()
 ```
 
-接收线程先校验命令格式与目标 rank，再排到独立 worker。worker 检查原连接是否仍建立，随后执行 BM 注册的回调。回调将 `destination` 字节包装成 `hybm_exchange_info`，根据收件人计算对端 rank，因此 B 执行 `ARM` 时的 `peer` 是 A，A 执行 `CONNECT` 时的 `peer` 是 B。`HybmHandleProviderLink()` 用句柄找到本地 HYBM 实体。
+接收线程校验目标 rank 后交给独立 worker。worker 检查原连接是否仍建立，然后执行本端回调。B 执行 `ARM` 时，回调参数 `peer` 是 A。A 执行 `CONNECT` 时，`peer` 是 B。`HybmHandleProviderLink()` 根据本地 `entity` 句柄找到实体。 [收包和回执](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1106) · [工作线程](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L144) · [BM 回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L799) · [HYBM 入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/hybm_big_mem_entry.cpp#L270)
 
-`MemEntityDefault::HandleProviderLink()` 校验本地确有 URMA Provider 控制服务，并检查迁移参数。仅在 `CONNECT` 时，复用已有的 `ReadEntityExportInfo()` 反序列化目标描述，核对 `magic`、目标 rank 及 `nic` 的有效字符串边界，再取 `url = info.nic`。最后一行 `return provider->HandleMigrationLink(...)` 调的就是**当前进程本地**的 Provider 控制对象。返回值沿栈回到 `RunMigrationJobs()`，再由 `job.reply(ret)` 沿原 Store 连接发出 `CONTROL_MIGRATION_LINK_ACK`。当前 ACK 把端点状态编码为成功或失败。 [收包和回执](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1106) · [工作线程](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L144) · [BM 回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L798) · [HYBM 解析与分派](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/entity/hybm_entity_default.cpp#L562)
+- **B 的 `ARM`。** 控制服务检查接入状态、期限和占用情况，再把 `{id, deadline}` 放到 `temporaryLinkAdmissions_[A]`。这一步给后续 HELLO 留下准入记录。
+- **A 的 `CONNECT`。** `ReadEntityExportInfo()` 解码 B 的实体描述。调用方验证格式、目标 rank 和 `nic` 的字符串边界，再从 `info.nic` 取得 B 对外公布的 IP 和端口。`return provider->HandleTemporaryLink(...)` 调用的是 A 本地的 Provider 控制对象。 [实体解析与分派](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/entity/hybm_entity_default.cpp#L562) · [Provider 命令分派](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L379)
 
-### 3.3 B 准入，A 拨号并导入 B 的池
+### 3.3 A 拨号，B 给出 DRAM 池和访问 key
 
-1. B 的 `HandleMigrationLink(ARM)` 把 `{id, deadline}` 存入 `migrationAdmissions_[A]`。如果 B 已有该 peer 的会话、已有有效准入、服务停止接收或预算已到，则返回失败。B 登记成功并回 Store 后，Store 才通知 A。
-2. A 的 `ConnectMigrationPeer()` 在第一张 Provider 设备上按需打开 `UrmaProxyTransportManager`。主动端复用第一张卡已有的 Host DRAM 映射，将 A 的源池注册到自己的传输实例。`Prepare()` 记录 B 的控制 URL，`ConnectRank(B, id, deadline)` 拨 B 的地址并发送 `MIGRATION_HELLO`。
-3. B 的 `HandleClient()` 按 A 的 rank 查准入，核对迁移 ID 和有效期，选择兼容设备并消费准入。它发送 `OFFER`，内容含目标池 GVA、大小、内存 key、设备描述和通道端口。
-4. A 校验 `OFFER`，按 B 的池 GVA 导入远端 key，准备并等待 URMA 通道就绪，然后发 `READY`。B 确认后回握手 `ACK`。A 将 B 的池基址和大小记在该链路上并置为 ready。随后 A 用独立的 Store 控制连接回 `CONNECT` 的 ACK。Store 收到它才写出迁移句柄。 [两端迁移操作](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L371) · [B 接入与握手](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L147) · [A 发起握手](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L208)
+1. A 的 `ConnectTemporaryPeer()` 在第一张配置给 Provider 的卡上按需打开主动 `UrmaProxyTransportManager`。它借用该卡的既有 Host DRAM 设备映射，再把 A 的源池注册到这个主动 manager。
+2. `ConnectRank()` 连接 B 的控制地址，发 `TEMPORARY_LINK_HELLO`。B 用 A 的 rank 找准入，匹配链路 ID 和期限，选择兼容设备后消费准入。
+3. B 的 `OFFER` 是握手中的资源描述，包含 B 的 **DRAM 池 GVA、大小、MR key 和 URMA 端点描述**。A 用这些信息准备远端内存和通道。A 等本端通道就绪后发 `READY(status=BM_OK)`。B 确认本端通道和 A 的 `READY` 都成功，再回握手 `ACK`。A 得到成功 ACK 后保存 B 的池范围，标记本地链路 ready。
+4. A 的握手结果沿 HYBM 栈返回给 SMEM worker。`job.reply(ret)` 把结果编码为 `CONTROL_TEMPORARY_LINK_ACK`，通过接收命令的 Store TCP 连接回送。Store 按链路 ID、请求 ID、操作、两端 rank 和原连接 ID 匹配回执，最后写出句柄。**B 到 A 的 ACK 对应 URMA 握手，A 到 Store 的 ACK 对应 CONNECT 命令。** [A 创建主动端](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L441) · [A 拨号](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L208) · [B 接入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L147) · [Store 匹配回执](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2317)
 
-## 4. 源 Provider 执行 G2G 搬运
+## 4. 拷贝如何走到临时链路
 
 ```text
 smem_bm_copy() 或 smem_bm_copy_batch()
   → SmemBmEntry::DataCopy() 或 DataCopyBatch()
-  → SmemBmEntry::CopyProviderMigration()
-  → HybmCopyProviderMigration()
-  → MemEntityDefault::CopyProviderMigration()
-  → UrmaProviderControlServer::CopyMigration()
-  → UrmaProxyTransportManager::WriteMigration()
-    → DeviceUrmaTransportManager::WriteMigrationBatchAsync()
+  → SmemBmEntry::CopyViaTemporaryLink()
+  → HybmCopyViaTemporaryLink()
+  → MemEntityDefault::CopyViaTemporaryLink()
+  → UrmaProviderControlServer::CopyViaTemporaryLink()
+  → UrmaProxyTransportManager::WriteViaTemporaryLink()
+    → DeviceUrmaTransportManager::WriteBatchViaTemporaryLinkAsync()
     → DeviceUrmaTransportManager::SynchronizeRanks()
 ```
 
-- **入口分流。** 对声明支持迁移的 Provider，显式 `SMEMB_COPY_G2G` 走这条迁移路径，并校验 `flags == 0`。单笔拷贝包装成一个条目的批量参数，复用批量实现。 [BM 拷贝分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L523) · [BM 批量入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L642)
-- **源地址转换。** `CopyMigration()` 检查整批源地址和长度都在 A 的 DRAM 池内，按 `hostAddr_ + (srcGva - gvaBase_)` 算出 A 进程的 Host VA。设备提交时再用源池的注册信息把 Host VA 转成设备映射地址。 [源池检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L406) · [设备地址解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2555)
-- **目标选路与校验。** `ResolveMigrationRanks()` 根据每条目标 GVA 在 ready 的迁移链里找覆盖该地址的目标池，按长度复核完整范围。`WriteMigration()` 再检查涉及的 peer 都可用，设备侧用该 rank 的已导入内存视图解析远端写地址。目标没有可用链路时返回 `SMEM_NOT_CONNECTED`，跨出已定位池的范围返回参数错误。 [目标解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L515) · [远端地址转换](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2592)
-- **批量提交与完成。** 每批最多 `HCOMM_BATCH_TRANSFER_MAX_DESC_NUM`（8190）条。设备侧按目标 rank 组织 HCOMM WRITE 描述符，加入各 rank 的完成通知并提交设备 kernel。每批用 `SynchronizeRanks()` 等待已提交的 rank，再推进到下一批。全部完成后 C API 返回成功。后续批次失败时，已完成的写入可能已对目标可见。 [分批及同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L471) · [WRITE 描述符和提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3026)
+**分流条件。** 调用必须显式指定 `SMEMB_COPY_G2G`，且发起方的 BM 实体符合 Provider 和 `HOST_SHM + DEVICE_URMA` 条件。临时链路分支要求 `flags = 0`。单笔拷贝包装成一个条目的批量参数。 [单笔分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L523) · [批量分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L643)
 
-### 4.1 为什么保留 `WriteMigrationBatchAsync()`
+**地址与选链。** Provider 控制层先验证整批源地址都在 A 的本地池内，按 `本地池 Host VA 基址 + (源 GVA - 本地池 GVA 基址)` 得到源 Host VA。主动 manager 再用每条目标 GVA 匹配 ready 的临时链，校验完整范围和涉及的 peer。设备侧通过 `ResolveLocalAddressLocked()` 将源 Host VA 换算成已注册的设备地址，通过 `ResolveRemoteAddressLocked()` 将目标 GVA 换算成导入视图里的地址。 [源池检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L415) · [选链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L515) · [两端设备地址解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2555)
 
-普通批量拷贝和迁移写入共用 URMA 提交后端。迁移入口保留自己的地址解析和描述符组装，因为临时链的目标池由 URMA 握手导入，而且迁移要求本批所有源地址已注册。
+**提交与同步。** `WriteViaTemporaryLink()` 按上限 **8190** 条拆批。每批用转换后的地址组装 HCOMM WRITE 描述符，按目标 rank 提交，调用 `SynchronizeRanks()` 等本批完成后再推进下一批。所有批次完成才返回成功。中途报错时，已完成的数据可能对 B 可见。 [分批和同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L471) · [设备提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3026) · [描述符上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h#L48)
 
-| 信息 | 谁提供，存在哪里 |
-| --- | --- |
-| A 的本地池地址映射 | A 初始化 DRAM 时，通过 `HybmVaManager::AddVaInfo()` 登记自己的池。A 创建迁移主动端时，还会把本地池注册到 `migrationClient_` 的传输实例，用于把源 Host VA 解析成设备地址。 |
-| B 的实体描述 | Store 随 `CONNECT` 发来 B 入组时的描述。`ReadEntityExportInfo()` 解码这份描述，`HandleProviderLink()` 校验格式和目标 rank，再取 `info.nic` 作为 B 的 TCP 控制地址。 |
-| B 的远端 MR 和访问地址 | A 连上 B 后，从 `OFFER` 拿到 B 的池 GVA、大小和内存 key。A 通过 `Prepare()` 导入远端内存，形成当前 URMA manager 的 `RemoteRegistration` 记录。记录关联对端 rank、池的地址范围及导入视图，后续用它将目标 GVA 换算成 URMA 写入地址。 |
+### 4.1 为什么保留 `WriteBatchViaTemporaryLinkAsync()`
 
-A 侧的 `HybmVaManager` 有本地池记录。standalone Provider 在普通入组的 `HybmConnBasedSegment::Import()` 和 `Mmap()` 会跳过远端池导入。迁移握手建立的是独立的 URMA 导入记录，它的有效期随迁移链。 [本地池地址登记](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L191) · [Provider 普通导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L341) · [CONNECT 实体描述解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/entity/hybm_entity_default.cpp#L562) · [OFFER 和 URMA 导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L253) · [远端注册记录](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1941)
+A 的 `HybmVaManager` 记录 A 自己的池。standalone Provider 在普通组导入和映射时会跳过对端池。`CONNECT` 负责取得 B 的控制地址，随后 URMA 握手才从 `OFFER` 得到 B 的 GVA 和 MR key，并把 B 的池导入**当前 URMA manager 的 `RemoteRegistration`**。普通 VA 表和这份导入记录分别由不同路径维护。 [本地 VA 注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L191) · [Provider 的普通导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L341) · [URMA 导入记录](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1941)
 
-直接调用原有 `TransferRemoteBatchAsync()` 有两处行为差异。
+直接走原 `TransferRemoteBatchAsync()` 有两处需要适配：
 
-1. **目标 GVA 校验。** 普通批量路径遇到全局远端地址时，先通过 `HybmVaManager::TransformVa()` 检查目标 GVA，再查 URMA 导入表。只存在迁移链的导入记录时，普通路径会在前一步返回 `BM_GVA_NOT_FOUND`。为适配原入口而把临时池加入普通 VA 表，还需要维护关链、失败回滚和断线时的映射回收。
-2. **源未注册时的处理。** 普通批量路径把该条目放进 `unregisteredGroups`，供上层 fallback，并可继续提交同一分片里已注册的条目。迁移入口要求源池已注册。发现未注册条目时，它在提交该分片前返回 `BM_INVALID_PARAM`。把这个检查放在普通批量调用返回之后，可能已经有同一分片的其他写入下发。 [普通批量地址解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2669) · [普通批量提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2996)
+1. 普通路径遇到远端 GVA 会先查 `HybmVaManager`。如果 B 的池只有临时链的 URMA 导入记录，会先返回 `BM_GVA_NOT_FOUND`。临时链路写入可以直接用已选链路的 MR 解析目标。
+2. 普通路径把本地未注册条目放进 `unregisteredGroups` 供上层 fallback，并可先提交同一分片里的其他条目。临时链路路径要求所有源条目已注册，发现未注册会在提交该分片前返回 `BM_INVALID_PARAM`。 [普通地址解析](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2669) · [普通批量入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2996)
 
-`WriteMigrationBatchAsync()` 在选链完成后，复用 `ResolveLocalAddressLocked()` 和 `ResolveRemoteAddressLocked()` 解析地址，按目标 rank 用 `BuildTransferDesc()` 组装 WRITE 描述符。随后复用 `FlattenMultiRankDescriptorsLocked()` 和 `LaunchMultiRankBatchLocked()` 展开按 rank 分组的描述符、准备完成通知并提交 kernel，调用方仍通过 `SynchronizeRanks()` 等待完成。保留这个入口的成本是迁移专用的描述符准备代码，收益是 URMA 注册和临时链生命周期可以一起维护，普通 batch copy 的 VA 查表和 fallback 语义也完整保留。 [迁移批量入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3026) · [共享提交与完成通知](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2939) · [逐批同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L493)
+保留的专用代码负责**按临时链的规则准备已注册的写入**。实际复用了 `ResolveLocalAddressLocked()`、`ResolveRemoteAddressLocked()`、`BuildTransferDesc()`、`FlattenMultiRankDescriptorsLocked()`、`LaunchMultiRankBatchLocked()` 和 `SynchronizeRanks()`。描述符展开、设备 kernel 提交和完成通知继续走原批量后端。 [专用入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3026) · [共用提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2939) · [共用同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3440)
 
-## 5. 关闭、超时与异常回收
+## 5. 关闭、重试和 context 管理
 
-1. **正常关闭。** `AccStoreServer::CloseLink()` 先发 `CLOSE_SOURCE`。A 按 peer 和迁移 ID 找到出站链，排空该 rank 的 I/O、送出 `QUIESCED` 并释放通道。最后一条出站链接关闭时一并释放主动 manager。随后 Store 发 `CLOSE_TARGET`，B 移除匹配的准入或会话。对仍在运行的会话，B 可发 `DRAIN` 并等到 `QUIESCED` 或会话结束，再释放传输资源。目标会话 worker 也会在连接结束后清理，后到的关闭命令可处理已经回收的会话。 [Store 关链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2234) · [源端关闭](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L478) · [目标端关闭](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L319)
-2. **超时与重试。** Store 对两步关闭使用同一个截止时刻，并把每步剩余时间送到端点。端点将它用于限制排空等待。Store 收到两端成功回执才从 `migrationLinks_` 删除句柄。返回超时时，已下发的关闭仍可能正在执行，原句柄有效时可重试。 [命令发送和等待](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2260) · [源端排空](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L341)
-3. **创建失败或断链。** `AbortMigrationLocked()` 标记取消，并向可能仍持有资源的端点发关闭命令。巡检线程对未确认的一侧安排重试，确认两端完成后回收 Store 记录。rank 离组和控制连接断开会取消关联迁移。端点检测到 Store 断线时清除待执行的迁移命令，排入本地 `RESET`，用于清空准入和关闭迁移资源。 [Store 回滚](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2347) · [端点队列重置](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L133)
-4. **与普通链路共存。** Store 的迁移状态保存在 `migrationLinks_`。Provider 按 `(peer, migrationId)` 处理迁移清理，普通组链路查询和普通 `RemoveRanks()` 只处理常驻会话。在源端主动实例借用网卡的 DRAM 映射期间，停机清理保留该映射所依赖的设备资源。 [普通会话筛选](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L534) · [Provider 停机](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L578)
+1. **先源后目标。** `CloseLink()` 先给 A 发 `CLOSE_SOURCE`，A 按 peer 和链路 ID 找到出站链，排空并关闭。还有其他出站链时只移除这个 peer，最后一条关闭后释放主动 manager。然后 Store 给 B 发 `CLOSE_TARGET`，B 用 `RemoveTemporaryRank()` 清理匹配的准入或会话。两端 ACK 成功后删除 Store 记录。 [Store 关链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2234) · [源端清理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L483)
+2. **成功进度可复用。** Store 收到匹配的成功 ACK 就记录 `sourceClosed` 或 `targetClosed`。若源端已确认、目标端失败或超时，重试只向目标发令。若源端的 ACK 未得到确认，也会继续重试源端。关链命令的剩余时间用于端点排空等待。 [发令及进度记录](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2263) · [重试用例](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/smem/store/test_tcp_config_store_server.cpp#L360)
+3. **批量和单会话共用 `RemoveSimpleRank()`。** 普通 `RemoveRanks()` 继续更新 rank 移除代次、按列表依次处理，并用 ID `0` 匹配普通会话。它在循环外保存 ACL context，整批结束后恢复。临时入口 `RemoveTemporaryRank()` 管理单次调用的 context，再调用同一个 `RemoveSimpleRank()`。清理时仍需切换到该会话所属设备的 context。 [普通和临时入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L300)
+4. **会话存活与匹配分别校验。** `RemoveSimpleRank()` 从表里复制 `shared_ptr<Session>`，释放表锁后仍能持有会话。拿到单会话 `cleanupMutex` 后再检查表中是否还是同一个对象。随后按需要发送 `DRAIN`，等待 `QUIESCED` 或会话结束，再释放设备传输资源并关闭 socket。会话线程退出时也可调用临时入口，双方共用清理锁。 [单会话实现](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L327)
+5. **失败和断链回收。** 创建失败、rank 离组或断开控制连接时，Store 标记取消，向仍可能持有资源的端点发关闭命令，并由巡检补发待确认的清理。客户端检测到 Store 断线时丢弃待执行的旧命令，并排入本地 `RESET`。普通 peer 枚举和移除按 ID `0` 筛选。Provider 停机先关闭借用第一张卡映射的主动 manager，清理成功后才释放设备。 [Store 回滚](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2355) · [端点 RESET](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L133) · [Provider 停机](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L580)
 
-## 6. 验证记录与 A5 验收
+扩容的 `ADD_SLICES` 广播会在 Group Manager 锁内记录目标列表，释放锁后再走 Store 发送路径，避免与 `CreateLink()` 查询组状态时形成相反的锁顺序。 [锁外广播](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L298) · [建链查组状态](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2188)
 
-| 检查 | 结果 |
-| --- | --- |
-| 源码与差异检查 | 按 `9333c225` 核对控制路径、拷贝路径及相关用例。相对基线 `892a9b6f` 的 `git diff --check` 通过。 |
-| 首版历史验证 | 原文记录在 Windows 临时环境通过控制消息编解码冒烟测试，并通过修改涉及的生产 C++ 文件与 TCP Store UT 的 Linux 目标交叉编译。URMA UT 的既有 GCC 专用 mock 写法未通过 Clang 交叉编译。仓库 UT 在 Windows 缺少 Linux `libboundscheck.so` 时停止，未进入用例执行。 |
-| 当前版本 UT 与 A5 实机 | 本次文档更新未执行。 |
+## 6. 验证范围
 
-当前源码包含以下回归用例。
+- 当前源码差异通过 `git diff --check`。改名涉及的生产 C++ 文件通过 Linux 目标交叉编译，并验证了旧类型和公开函数声明的兼容性。Store 的消息和建拆链单测文件通过交叉编译。URMA 和 BM 的三个单测文件受原有 GCC 专用 mock 转换限制，未通过 Clang 交叉编译。
+- 关链进度的本地模拟 ACK 冒烟覆盖源端失败、目标端失败和目标端超时。最新 Provider 清理文件通过 Linux 目标交叉编译。清理冒烟使用当前函数和模拟设备，验证普通列表仅保存一次 context、临时会话隔离和失败后继续清理后续 rank。
+- [A5 实测报告](a5-standalone-kv-transfer.md)记录了 `7c6df1129` 在单台 Ascend950DT 主机、两个逻辑节点、两个 Provider 和四个 Proxy 上的验证。本地与跨逻辑节点的 Proxy 基线各为 4/4 通过。Provider 双方向并发各写入 32,761 项，两个目标区逐字节检查均为零差异。
+- 同一轮实测单独关闭并重建 B → A，重建后再次完成 32,761 项写入且逐字节一致。关链后的反向写入返回 `SMEM_NOT_CONNECTED`，目标预填字节保持原值。A → B 同期持续可写。实测拓扑、构建产物和日志入口详见 [A5 测试报告](a5-standalone-kv-transfer.md)。
+- 原首版记录了控制消息编解码冒烟和部分交叉编译通过。本次文档更新沿用已记录的 A5 实测与本地检查结果，完整仓库 UT 尚无执行记录。
 
-- `MigrationCreateAndCloseUseControlLinksWithoutChangingMembership` 覆盖 ACK 匹配、重复创建、超时回收和普通组状态隔离。 [Store UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/test/ut/testcase/smem/store/test_tcp_config_store_server.cpp#L288)
-- `MigrationRequiresMatchingAdmissionAndLeavesProxyConnected` 覆盖迁移 ID 校验、实际迁移写路径的 mock 验证、关链后重建及普通 Proxy 共存。`MigrationBatchSplitsAtKernelLimit` 覆盖按描述符上限拆批。 [Provider UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L389)
-- `MigrationBatchUsesImportedPoolAndSingleKernel` 覆盖注册源地址、导入目标地址与 WRITE 描述符。`ProviderMigrationG2GBatchUsesOneDispatch` 覆盖已有批量 BM API 的迁移路由。 [设备传输 UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L4460) · [BM UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/test/ut/testcase/smem/smem_bm_entry_test.cpp#L655)
-
-在仓库支持的 Linux 环境，可运行 `bash script/run_ut.sh --fast Migration`。aarch64 按仓库说明设置 `MF_UT_BUILD_TYPE=DEBUG`。A5 实机验收覆盖同机和跨机建链、单笔和跨批边界写入后的目标数据校验、普通 Proxy 并行读写、重复建拆，以及握手超时、Provider 退出和 Store 连接断开后的资源回收。
+当前的回归入口包括 [Store 建拆与重试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/smem/store/test_tcp_config_store_server.cpp#L288)、[Provider 临时链路与普通 Proxy 共存](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L389)、[拆批上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L457)、[设备批量写入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L4460) 和 [BM 入口分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/7c6df11292b75c1d184f96bdd5cb169f24be1ae2/test/ut/testcase/smem/smem_bm_entry_test.cpp#L655)。Linux 环境可用 `bash script/run_ut.sh --fast TemporaryLink` 执行相关用例，aarch64 按仓库说明设置 `MF_UT_BUILD_TYPE=DEBUG`。
