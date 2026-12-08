@@ -40,3 +40,22 @@ MF_UT_BUILD_TYPE=DEBUG bash script/run_ut.sh --fast 'Migration*:*ProviderUrmaPat
 - 用修复后的 SDK 运行原三 rank 探针，检查 SDK 提交号、`G2G=0`、B 在关链前对 64 KiB 逐字节比对零差异，以及 FNV-1a 为 `8fd32149804bc567`。
 - 核对 A 在主动端注册源 DRAM、写入使用正确的源及目的池偏移，并且同步返回后 B 的目标数据可见。原报告中 B 的目标偏移为 `0x80000`。
 - 检查关链及同方向重建链，确认临时 channel 和主动端 MR 被回收，关链后的同一 GVA 复制返回 `SMEM_NOT_CONNECTED`。在建链前和关链后复跑 Proxy 的 `H2GH/GH2H` 基线并逐字节核对。
+
+## 批量 G2G 迁移
+
+`9333c225` 接入现有 `smem_bm_copy_batch`。应用可在一条临时链存续期间，把多个 KV 块的源 GVA、目标 GVA 和长度一次传入。原来的单条调用按一个描述符进入同一迁移路径。Proxy 的单次与批量调用继续使用标准复制路径。 [批量提交代码](https://gitcode.com/nbbb24/memfabric_hybrid/commit/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c) · [前一版本单条 A5 实测](a5-standalone-kv-transfer.md)
+
+```c
+smem_batch_copy_params_t params = {
+    .sources = src_gvas,
+    .destinations = dst_gvas,
+    .dataSizes = sizes,
+    .batchSize = count,
+};
+int32_t ret = smem_bm_copy_batch(src_handle, &params, SMEMB_COPY_G2G, 0);
+```
+
+- 提交前校验整批条目，计算源池的本地地址，并按目标 GVA 选取已就绪的临时链。设备侧使用该链已导入的内存描述解析远端地址。 [临时链选路](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L471) · [URMA 设备端批量写](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3026)
+- 按目标 rank 组织写描述符。每 8,190 个描述符最多一次 AICPU 提交和一次批次同步，超出上限时继续提交下一批。若传输中途失败，已完成批次的数据可能已对目标可见。
+- 6 项带传输桩的 GoogleTest 通过，覆盖多条合并、8,191 条分成两批、多目标分组、越界或断链时拒绝提交，以及同步失败时停止后续批次。变更生产源文件通过 Linux 目标交叉编译。仓库 UT 构建因缺少 HCOM 的 `libboundscheck.so` 中止，测试程序未启动。 [仓库分批用例](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L457)
+- 批量版本的 A5 待复测项包括不同偏移的多块数据校验、8,190 和 8,191 条的设备提交次数，以及原有单条探针、关链和 Proxy 基线。关联实测报告中的通过结果对应前一版本 `f0c247b1`。
