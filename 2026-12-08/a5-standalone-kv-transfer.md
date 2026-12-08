@@ -1,6 +1,23 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-## 最新复测 单文件 Python 入口
+## 最新补测 一次 G2G batch 写两个目标 Provider
+
+测试前重新执行 `git fetch`，核对 `HEAD`、`origin/kv_trans` 与 GitCode 实时远端引用均为 `b651e527f2226bd193df54d7b14f6e1bc5acdb3a`。2026-12-09（UTC+8）00:26:34 完成重新构建，00:27:04 安装 .run，00:27:06 运行 `mfcli kernel install --soc-version A5`，00:27:12 启动更新的 Python 探针。本轮安装包 SHA-256 为 `d0a6b7f210e601ef48936e50e323cf9021c849cb104246303087b4a5dd29d6e9`。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b651e527f2226bd193df54d7b14f6e1bc5acdb3a?ref=kv_trans)
+
+沿用三个模拟节点、三个 provider、四个 proxy，脚本设置 `TEST_MF_TRANSPORT_FULL_MESH=1`。A 的两个 proxy 完成双向正常拷贝后，A → B 建链返回 ID 1，A → C 返回 ID 4。两条链路都有效时，rank 0 只调用一次 `smem_bm_copy_batch(bm_a, &params, SMEMB_COPY_G2G, 0)`。对照用例之后再按目标各调用一次，使用不同的目的槽。
+
+| 单次调用的条目 | 源 GVA | 目标 GVA | 长度 |
+| --- | --- | --- | ---: |
+| A → B（rank 1，slot 12） | `0x360000000000` | `0x3600040c0000` | 65,536 B |
+| A → C（rank 2，slot 12） | `0x360000000000` | `0x3600080c0000` | 65,536 B |
+
+两个目的槽提交前均为全量 `0xA5`。该调用返回 **0**。B、C 的 provider 和本地 proxy 各自读取目标区，四次逐字节校验均通过，SHA-256 均为 `92b41e1b0bbadd3802c48ca63c91ff2d75d56ce77c6632fa353c3818bb331b4d`。校验先于后续的按目标分开拷贝。阶段 `[4/6]` 打印 `mixed_batch` 的目标 rank、链路 ID、源和目标 GVA。
+
+关掉 A → B 后，写 B 返回 -2014，A → C 沿用 ID 4 仍能写入。关闭第二条链路后，重试两个目标均返回 -2014，目标区保持全量 0xA5。00:28:34 脚本以 0 退出，七个 rank 均正常退出，设备占用复查为空。结束时远端分支头的 SHA 与开跑时相同。
+
+更新后的同名脚本位于 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-b651e527-mixed/a5_kv_three_nodes.py`，运行方式见下节。控制台输出在该目录的 `install-exp.log`，各 rank 日志和选卡快照位于 `a5-kv-three-jl8fc4y5/`。脚本 SHA-256 为 `d6e2bd85bdbefee098a663c358c82c491a54561f75ece70ba3bc30d4d2e57a25`。
+
+## 前一轮复测 单文件 Python 入口
 
 2026-12-09 在原 Ascend950DT 主机重新拉取远端 `kv_trans`，核对完整提交 `b651e527f2226bd193df54d7b14f6e1bc5acdb3a`。先切分支和快进，再按 `bash script/build_and_pack_run.sh`、安装生成的 .run、`mfcli kernel install --soc-version A5` 的顺序部署。AICPU 算子状态为 `installed`。构建于 00:08:56 完成，.run 于 00:11:28 安装，kernel 于 00:11:30 安装，00:11:36 启动 Python 入口。本轮 .run 的 SHA-256 为 `d667b4d1561d6336d841f5e93d99c2c90d7a81967bd55ae9e2e463250af2a179`。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b651e527f2226bd193df54d7b14f6e1bc5acdb3a?ref=kv_trans)
 
