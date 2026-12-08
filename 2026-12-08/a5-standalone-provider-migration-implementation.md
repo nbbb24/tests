@@ -1,8 +1,18 @@
 # A5 standalone Provider 临时链路与拷贝实现
 
-- **代码版本** `kv_trans` [`893f4645c`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/893f4645c4bb9c3580f504aa672be6ce74cc0dea?ref=kv_trans)，2026-12-09（UTC+8）核对。Provider 和主动客户端的临时链路入口统一为 `WriteViaTemporaryLink()`。
+- **代码版本** `kv_trans` [`e6a92aeeb`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/e6a92aeeb7fd986a0e0e77d86a5f6b6b9062df40?ref=kv_trans)，2026-12-09（UTC+8）核对。该提交对 `893f4645c` 做格式整理，本文源码行号沿用这一功能快照。
 - **代码基线** Ascend/memfabric_hybrid `master`，`892a9b6fd0deac9d182b9e3e01239bad1cfa7565`。
 - **关联设计** [A5 standalone Provider 临时链路设计](a5-standalone-provider-migration-design.md)。
+
+## 总体流程
+
+![临时链路时序图。Store 先给 B 发 ARM，再给 A 发 CONNECT。A 和 B 握手完成后，业务在 A 显式调用 BM 拷贝，最后由 Store 依次关闭 A 的出站侧和 B 的入站侧。](./a5-standalone-provider-temporary-link-flow.png)
+
+1. **建链。** 业务提交 `create_link(A, B)`。Store 先等 B 的 `ARM` 回执，再给 A 发 `CONNECT`。A 用 B 的控制地址连接，收到 B 的 `OFFER` 后导入目标内存描述并准备通道。A、B 完成 `READY/ACK` 后，A 向 Store 回报 `CONNECT` 成功，Store 返回临时链 ID。
+2. **拷贝。** 业务在 A 上显式调用 `smem_bm_copy()` 或 `smem_bm_copy_batch()`，传 `SMEMB_COPY_G2G` 和 `flags=0`。A 按目标 GVA 找到临时链，复用设备层 `TransferRemoteBatchAsync()` 提交 URMA 写入，再等待本次提交完成。B 的 DRAM 池接收写入。
+3. **关链。** 业务将临时链 ID 传给 `close_link()`。Store 先等 A 执行 `CLOSE_SOURCE` 排空并关闭出站侧，再让 B 执行 `CLOSE_TARGET` 清理入站侧。两侧成功后，Store 删除记录。常规关链超时后可以用同一 ID 重试尚未完成的一侧。
+
+图中蓝色是业务与 Store 控制阶段，绿色是 A 和 B 之间的 Provider 控制握手，橙色是 BM 调用与 URMA 写入。其中 **B → A 的握手 `ACK`** 确认通道可用，**A → Store 的 `CONNECT` 回执** 决定建链接口何时返回。
 
 ## 1. 调用方式与使用范围
 
@@ -29,19 +39,22 @@
 
 ```mermaid
 sequenceDiagram
+    participant U as 业务调用方
     participant S as TCP Config Store
     participant A as 源 Provider A
     participant B as 目标 Provider B
-    S->>B: ARM，登记 A 和临时链路 ID
-    B-->>S: ARM 回执
+    U->>S: create_link(A, B, timeout)
+    S->>B: ARM，登记 A 和临时链 ID
+    B-->>S: CONTROL_TEMPORARY_LINK_ACK，ARM 成功
     S->>A: CONNECT，携带 B 的实体描述
-    A->>B: TEMPORARY_LINK_HELLO
-    B-->>A: OFFER，提供池 GVA、大小和内存 key
-    A->>B: READY
-    B-->>A: URMA 握手 ACK
-    A-->>S: CONNECT 成功回执
-    Note over S,A: create_link 返回后，业务显式调用 A 的 BM 拷贝接口
-    A->>B: G2G URMA 写入
+    A->>B: TCP 连接与 TEMPORARY_LINK_HELLO
+    Note right of B: 匹配 rank 和 ID，选兼容卡，准备通道
+    B-->>A: OFFER，包含 B 的端点、GVA、大小、内存 key
+    Note over A: 创建 A 侧通道，导入 B 的内存描述
+    A->>B: READY，A 通道就绪
+    B-->>A: Provider 握手 ACK，B 通道就绪
+    A-->>S: CONTROL_TEMPORARY_LINK_ACK，CONNECT 成功
+    S-->>U: 返回临时链 ID
 ```
 
 ### 3.1 Store 先等 B 准入，再让 A 主动连接
@@ -149,6 +162,7 @@ smem_bm_copy() 或 smem_bm_copy_batch()
 | `b651e527f` 的 A5 Python 复测 | [Python 复测报告](a5-standalone-kv-transfer.md#前一轮复测-单文件-python-入口)记录同一台 Ascend950DT 上的 3 个 Provider、4 个 Proxy，7 个 rank join 成功。A 的两个 Proxy 双向各拷贝 64 KiB 成功；A → B 和 A → C 同时就绪时，每个目标各写一批 `2 × 64 KiB`，由对应 Provider 和本地 Proxy 逐字节校验。 | 关闭 A → B 后再写 B 返回 `-2014`（`SMEM_NOT_CONNECTED`）且目标仍为预填的 `0xA5`，A → C 继续可写。再关闭 A → C 后两端都拒绝写入，两块目标区均保持预填值，脚本打印 `PASS`。这轮分别向 B、C 发两批，混合目标的单批及反向 B → A 未纳入本轮。 |
 | `b651e527f` 的 A5 混合目标补测 | [混合目标补测报告](a5-standalone-kv-transfer.md#最新补测-一次-g2g-batch-写两个目标-provider)记录 A 在一次 `smem_bm_copy_batch()` 中分别向 B、C 写一项 64 KiB。调用返回 0，两个目标的 Provider 和本地 Proxy 均逐字节校验通过。 | 验证同一批按目标 GVA 正确分组。关 A → B 后，A → C 仍能写入。 |
 | `893f4645c` 的改名检查 | `git diff --check` 通过，Provider 声明、定义、HYBM 调用和现有 UT 调用各更新一处。 | 执行 `bash script/run_ut.sh --fast TemporaryLink` 时，环境缺少 `cmake`，未运行到测试。A5 实测对应上面的 `b651e527f`。 |
+| `e6a92aeeb` 的格式整理 | 核对这笔提交相对 `893f4645c` 只涉及格式和注释，`git diff --check` 通过。 | 本次更新范围是流程图与说明。A5 真机结果对应上面的 `b651e527f`。 |
 
 当前回归入口包括 [Store 建拆与重试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/smem/store/test_tcp_config_store_server.cpp#L288)、[能力位编解码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/smem/store/test_message_packer.cpp#L256)、[统一 HYBM 入口和普通 Proxy 共存](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L403)、[分批上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L482)、[导入视图和提交前拒绝](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L4460) 和 [SMEM 单笔与批量分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/893f4645c4bb9c3580f504aa672be6ce74cc0dea/test/ut/testcase/smem/smem_bm_entry_test.cpp#L631)。Linux 环境可用 `bash script/run_ut.sh --fast TemporaryLink` 执行相关用例，aarch64 按仓库说明设置 `MF_UT_BUILD_TYPE=DEBUG`。
 
@@ -170,6 +184,7 @@ smem_bm_copy() 或 smem_bm_copy_batch()
 | [`965648f1b`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/965648f1bd4c24e6f270895c737bf0dead94b63e?ref=kv_trans) | 普通 `RemoveRanks` 使用 ID 0，只需回收普通 session，所以在 `RemoveSimpleRank` 跳过临时准入表查询。临时关闭仍按 rank 和非零 ID 匹配后才清除准入，保留代际隔离。 |
 | [`b651e527f`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b651e527f2226bd193df54d7b14f6e1bc5acdb3a?ref=kv_trans) | 清理主仓通用 BM C API 指南中为本场景加入的两段说明。此提交只改文档；本文保留 standalone 的条件和调用链。该指南相对分支基线无净变化，所以未计入下面 35 个文件。 |
 | [`893f4645c`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/893f4645c4bb9c3580f504aa672be6ce74cc0dea?ref=kv_trans) | Provider 的临时链路入口统一为 `WriteViaTemporaryLink()`，与主动客户端一致，用函数名明确源端主动写。同步更新声明、定义、HYBM 分流调用和现有单测。 |
+| [`e6a92aeeb`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/e6a92aeeb7fd986a0e0e77d86a5f6b6b9062df40?ref=kv_trans) | 整理 URMA、BM、Store 声明和已有 UT 的格式。临时链的接口和执行顺序保持一致。 |
 
 ## 8. 逐文件说明
 
