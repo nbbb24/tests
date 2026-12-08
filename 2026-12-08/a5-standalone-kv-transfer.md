@@ -1,8 +1,50 @@
 # A5 standalone KV transfer 实测报告
 
-复测日期为 2026-12-08，时间均为北京时间（UTC+8）。GitCode `nbbb24/memfabric_hybrid` 的 `kv_trans` 分支在复测前后均指向 `f0c247b10436275112dbc67243c4dd5e2d841204`（`fix(transport): route standalone provider G2G over migration links`）。[实测提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/f0c247b10436275112dbc67243c4dd5e2d841204)
+复测日期为 2026-12-08，时间均为北京时间（UTC+8）。
 
-## 结果
+## 最新远端提交复测（`9333c225`）
+
+2026-12-08 复测前后，远端 `kv_trans` 均指向 `9333c225e8e51c5e2e8c9ee55171e9cce7574c5c`，提交标题为 `feat(transport): batch standalone provider G2G migration writes`。**原有单条 G2G 关链、重连和反向行为复测通过，新增批量 G2G 路径通过 3 项和跨分批上限的 8191 项数据校验。** 两个 API 在没有对应方向的链时均返回 `SMEM_NOT_CONNECTED (-2014)`，接收端哨兵数据保持原值。[本轮实测提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c)
+
+### 构建与实测环境
+
+沿用下文的 Ascend950DT 单机双网络命名空间拓扑、vLLM Ascend A5 容器及 rank 0/A、rank 1/B、rank 2/Proxy 的卡绑定。19:34:19 启动容器前、19:36:14 编译探针前、19:36:17 放行实测前，宿主机 `npu-smi info` 均显示 NPU 0、1、2 健康且没有运行进程。NPU 4 为 `Critical`，本轮使用的设备为 NPU 0、1、2。
+
+| 时间 | 操作 |
+| --- | --- |
+| 19:34:20 | `kv_trans` 已快进到远端 SHA。在容器内核对分支和完整 SHA 后，以 `MF_BUILD_JOBS=8` 执行 `bash script/build_and_pack_run.sh`。 |
+| 19:35:23 | RELEASE/aarch64/NPU 构建打包完成，`BUILD_PYTHON=ON`、`BUILD_TEST=OFF`。安装包大小 10,927,546 字节，SHA-256 为 `c1447cea0c0c483568f47fae1e49406cc27add076a8fffa991e3f7c2fd708079`。 |
+| 19:35:25 | 执行 `bash output/memfabric_hybrid-1.5.0_linux_aarch64.run --install --install-path="$p/sdk-9333c225"`（`p` 为实验目录）。安装后 `version.info` 匹配实测 SHA。 |
+| 19:35:27–19:35:34 | 执行 `mfcli kernel install --soc-version A5`，再执行 `mfcli kernel info`。确认 A5 HYBM AICPU 包、加载配置、版本文件和 Copy Extend。运行时使用相同的私有 CANN overlay。 |
+| 19:36:17 | `ldd` 确认 SMEM 和 HYBM 均加载自新 SDK，最后一次空闲检查通过后才放行探针。 |
+
+### 返回码与数据结果
+
+单条用例沿用前一轮的 65,536 字节校验方式。新增批量用例使用 `smem_bm_copy_batch(bm, &args, SMEMB_COPY_G2G, 0)`。源和目标分别从各自 Provider DRAM 池的 1 MiB 和 8 MiB 偏移起步，每项独占一个 512 字节槽，传输长度按 128、256、384、512 字节循环。目标在发送前整片填为 `0xA5`。每个数据字节的预期值为 `(19*entry+23*offset+(offset>>5)+31*sourceRank+43)%251`，接收端逐字节校验数据和每项未写入的槽尾。下表批量 FNV-1a 64 位值覆盖整个目标槽区间。
+
+| 时间 | 操作 | 返回值及接收端证据 |
+| --- | --- | --- |
+| 19:36:25.118–19:36:27.688 | Proxy 写 A、读回并由 A 独立检查。建立 A→B 链 `1`，首次单条拷贝并关链 | 写、读、迁移、关链均返回 0。接收端 0 差异，FNV-1a 为 `8fd32149804bc567`。 |
+| 19:36:27.991–19:36:28.597 | A→B 关链后在同一进程内发起单条和 3 项批量 | 两个调用均返回 `-2014`。B 的单条目标 65,536 字节、批量目标 1536 字节全部仍为 `0xA5`。 |
+| 19:36:29.656–19:36:31.021 | 重建 A→B 链 `6`，连续发起单条、3 项批量及 8191 项批量 | 三次拷贝均返回 0。单条 FNV-1a 为 `0759cb18ef02ee02`。3 项写入 768 字节，FNV-1a 为 `a77b8d95e1f25737`。8191 项写入 2,620,928 字节，覆盖检查 4,193,792 字节，FNV-1a 为 `b5ab522ff4c25b8d`。三次均为 0 差异。 |
+| 19:36:31.324–19:36:31.933 | 仅 A→B 链 `6` 存在时，从 B 发起 B→A 单条和 3 项批量 | 两次均返回 `-2014`。A 的单条和批量目标保持全量哨兵。 |
+| 19:36:32.539–19:36:34.812 | 关闭链 `6`，单独建立 B→A 链 `11`。由 B 发起单条和 3 项批量后关链 | 建链、两次拷贝和关链均返回 0。A 校验均为 0 差异。单条 FNV-1a 为 `195085dcffa3192f`，3 项批量为 `30fc2fa33bf58042`。 |
+
+新版 `SmemBmEntry::DataCopy` 将单条迁移包装为一项描述符，`DataCopyBatch` 直接传入描述符数组，两者进入 `CopyProviderMigration`。`WriteMigration` 先解析目标并确认链路可用，再按 `HCOMM_BATCH_TRANSFER_MAX_DESC_NUM=8190` 切分并同步，所以 8191 项用例覆盖 8190＋1 的边界。切分大小依据源码核对，数据结果由 B 的本地逐字节校验确认。[SMEM 派发](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L533) · [URMA 提交和同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L471) · [描述符上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h#L48)
+
+方向规则与前一提交一致。19:36:27.840312 和 19:36:28.294857，A 在关链后分别以 `count=1`、`count=3` 命中 `CopyMigration` 的 `URMA migration source has no active link`。19:36:31.173564 和 19:36:31.629780，B 在只有 A→B 链时命中同一个分支。源 Provider 缺少对应的出站迁移客户端，SMEM 将 `BM_NOT_CONNECTED` 映射为 `-2014`。这四条日志和目标未发生写入的结果符合当前实现。[源端链路检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/9333c225e8e51c5e2e8c9ee55171e9cce7574c5c/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L406)
+
+### 退出、日志和覆盖范围
+
+19:36:59，三个 rank 均已以 0 退出，实验总退出码为 0。测试容器已停止。19:37:09 宿主机复查时，NPU 0、1、2 均为 `OK`，无运行进程。
+
+远端实验目录为 `/home/sxy/a5-kv-transfer-a99428c9-container`。构建、安装和探针链接记录分别为 `logs/build-9333c225.log`、`logs/deploy-9333c225.log`、`logs/probe-link-run-9333c225.log`。完整控制台为 `logs/run-9333c225-console.log`，三端日志为 `logs/run-9333c225/rank0.log`、`rank1.log`、`rank2.log`。启动及释放记录见 `logs/npu-before-build-9333c225.log`、`logs/npu-before-probe-run-9333c225.log`、`logs/npu-pre-run-9333c225.log` 和 `logs/npu-post-run-9333c225.log`。探针源码为 `probe-9333c225.cc`，启动和调度脚本为 `run-probe-9333c225.sh` 和 `run-probe-9333c225.py`。
+
+本轮覆盖单台 A5 主机上的独立 Provider 进程，以及按顺序建立的两条方向链。未测两条链同时建立时的并发传输、跨物理机、批内中途失败、性能或全量 UT。
+
+## 首次修复复测（`f0c247b1`）
+
+首次修复复测和下文同版本补测使用 GitCode `nbbb24/memfabric_hybrid` 的 `kv_trans` 提交 `f0c247b10436275112dbc67243c4dd5e2d841204`（`fix(transport): route standalone provider G2G over migration links`）。[首次修复实测提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/f0c247b10436275112dbc67243c4dd5e2d841204)
 
 **A5 standalone Provider 间临时 URMA 链路上的 G2G 拷贝通过。** Proxy 向 A 写入并读回一组 64 KiB 数据，随后 A→B 建立临时链路，A 发起同步 G2G 拷贝。关链前，B 从本地 DRAM 独立读出目标，65,536 字节全部匹配，FNV-1a 64 位校验值为 `8fd32149804bc567`。三个 rank 正常退出，实验总退出码为 0。
 
