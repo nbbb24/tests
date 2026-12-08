@@ -1,6 +1,31 @@
 # A5 standalone KV transfer 双向临时链路测试报告
 
-## 最新补测 B → A 关闭后重新建链
+## 最新三节点补测 单个 Provider 同时连接两个目标
+
+2026-12-08（UTC+8），从远端 `kv_trans` 重新拉取并核对完整提交 `7c6df11292b75c1d184f96bdd5cb169f24be1ae2`，然后按构建、安装 .run、执行 `mfcli kernel` 的顺序部署。复测启用 `TEST_MF_TRANSPORT_FULL_MESH=1`。一台 Ascend950DT 主机用三个私有网络命名空间模拟三个节点，共有 3 个 provider、4 个 proxy。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/7c6df11292b75c1d184f96bdd5cb169f24be1ae2?ref=kv_trans)
+
+| 节点 | 控制面 IP | Provider rank／物理卡 | Proxy rank／物理卡 |
+| --- | --- | --- | --- |
+| A | 192.0.2.1 | 0／2 | 3／3、4／4 |
+| B | 192.0.2.2 | 1／5 | 5／6 |
+| C | 192.0.2.3 | 2／7 | 6／1 |
+
+三个节点共用 A 上的 TCP store，地址为 `tcp://192.0.2.1:18742`。每个 provider 贡献 64 MiB DRAM，配置为 `HOST_SHM | DEVICE_URMA`。每个进程可见一张卡，启动前逐 rank 用 `npu-smi info` 确认空闲。三端独立的 DRAM GVA 依次为 `0x360000000000`、`0x360004000000`、`0x360008000000`。
+
+| 阶段 | 实测 |
+| --- | --- |
+| A 的两个 proxy 正常业务拷贝 | rank 3 从 Host 写 A 池 slot 0，rank 4 读回。rank 4 写 slot 1，rank 3 读回。两方向每次 64 KiB，写和读均返回 0。A 的 provider 与接收 proxy 逐字节一致。 |
+| A 分别建链到 B、C | `create_link(0, 1)` 返回 0、ID 1。`create_link(0, 2)` 返回 0、ID 4。两条链路均保持打开时才开始迁移。 |
+| A 经两条链路拷贝 | 按目标分别提交两批，每批 2 × 64 KiB，拷贝源为 A 池 slot 0、1，写入目标池 slot 8、9。A → B 和 A → C 的 batch 均返回 0，B、C 的 provider 和本地 proxy 分别读回并逐字节验证通过。 |
+| 只关 A → B | 关闭 ID 1 返回 0。A 再写 B 的 slot 10 返回 `SMEM_NOT_CONNECTED`（-2014），B 校验整段保持 0xA5。A 保持使用原 ID 4 写 C 的 slot 10，返回 0，C 的 provider 和 proxy 校验均通过。 |
+| 再关 A → C | 关闭 ID 4 返回 0。A 再分别写 B、C 的 slot 11，两个调用均返回 -2014；两端均仍为全量 0xA5。 |
+
+两组业务数据的 FNV-1a 64 为 `8fd32149804bc567` 和 `20f06d77cd5b0521`。拷贝前先确认 B、C 的验证槽为 0xA5，其校验值为 `fc760f1799472325`。该用例验证同一源 provider 持有两条不同目标的临时链路，以及按句柄关闭的隔离性。两批拷贝按顺序调用。
+
+23:27:55 启动，23:29:14 结束。HYBM AICPU 状态为 `installed`。探针及七个 rank 的退出码均为 0，结束后复查七张测试卡均无运行进程。
+日志和探针位于 `/home/sxy/a5-kv-transfer-87eee5963/full-mesh-7c6df112-three`。`experiment.log` 的 SHA-256 为 `aed3f91b68ac31f1c0284b2b88d9c9289c946dea134fc9d1b0e8878a8a784142`。本轮 .run 的 SHA-256 为 `e4cdffcd20a77f3ab81298cbe701f6b30c90351ec31d0c1b9d97ffe84e3b0e6a`。
+
+## 双向补测 B → A 关闭后重新建链
 
 2026-12-08 23:12:50（UTC+8）在远端 `kv_trans` 新提交 `7c6df11292b75c1d184f96bdd5cb169f24be1ae2` 上启动。此提交调整了 URMA 上下文恢复。先拉取并核对提交，再执行构建、安装 .run 和 `mfcli kernel`，HYBM AICPU 确认为 `installed`。仍使用 `TEST_MF_TRANSPORT_FULL_MESH=1`、两个逻辑节点、两个 provider 和四个 proxy。六个 rank 的最终物理卡映射为 2、5、3、4、6、7。前两次安装后的空闲复查发现目标卡上有其他进程，实验未启动。正式运行按当时的空闲快照选卡，逐 rank 再次查验。 [GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/7c6df11292b75c1d184f96bdd5cb169f24be1ae2?ref=kv_trans)
 
