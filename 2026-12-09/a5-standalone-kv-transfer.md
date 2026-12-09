@@ -77,6 +77,14 @@ python3 a5_dual_host_proxy_retest.py --hosts 192.168.45.86 192.168.45.87 \
 
 首轮探针把 SMEM 底层的 `H2GH` 方向号直接传给 MemCache Python `put_from`，公共入口拒绝该参数。改用公开 API 默认的 `H2G/G2H` 后迁移通过。通过轮日志在 .87 的 `/home/sxy/a5-motor-migration-20261209/logs/drain-20261209-235208-ec030fd570fd/`，包含 `drain-terminal.json`、迁移前后的 `seed-0.log` 和 `read-1.log`。本轮覆盖 Motor 的 LocalService 与定向 drain 控制路径、MemCache 实际搬运和目的池校验。载荷由探针生成，模型推理中的前缀命中仍需另测。
 
+### .86 → .87 双物理机 drain
+
+2026-12-10 00:06（UTC+8）用上述相同提交和 Motor 测试副本，在 `.86` 和 `.87` **各启动一个** standalone LocalService，分别是源 rank 0 和目标 rank 1，均使用各自主机的 NPU 2。两个进程均加载经 SHA-256 验证的 PR 库。Store 在 `.86`，两个 Provider 的 `localIp` 分别为 `192.168.45.86`、`192.168.45.87`，各自的出向 URMA 链路均建立。节点身份取物理网络地址。
+
+源端把 4 个测试键固定放在 rank 0 并逐字节读回。Motor 提交的 drain ID 为 `e22cbaf0-147a-4065-e5b6-15e38e50e06d`。MetaService 返回 `done` 和 `migration_completed`，记录成功 4/4、迁移 4 个 blob、524,288 字节，失败、OOM、跳过和取消均为 0。随后确认源 LocalService 已停止。目标 Proxy 在启动前发现 `.87` 的 NPU 3 已被 vLLM 占用，按占卡保护中止，因此这一轮的目标读回和逐字节复核待验证。
+
+日志位于两机的 `/home/sxy/a5-motor-migration-20261209` 下。源端为 `logs/dual-drain-0-20261210-000536-ebe137e227cb/`，终态在 `drain-terminal.json`。目标端为 `logs/dual-drain-1-20261210-000603-ebe137e227cb/`。本轮属于定量测试对象迁移，模型推理的真实前缀复用待验证。
+
 ## PR #1867 补测｜单机模拟跨机 Proxy
 
 2026-12-09 在 `192.168.45.87`（Ascend 950DT）检出 PR head `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，与测试前后的 GitCode PR head 一致。按切分支、`MF_BUILD_JOBS=8 bash script/build_and_pack_run.sh`、执行 `.run` 安装 SDK、`mfcli kernel install --soc-version A5` 的顺序部署。CANN 版本为 9.2.1，SDK 的 `version.info` 与 PR head 一致，`mfcli kernel info` 显示 AICPU `state: installed`。CANN 算子写入测试专用的覆盖层。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
