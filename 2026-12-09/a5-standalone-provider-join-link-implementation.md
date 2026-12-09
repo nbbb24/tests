@@ -49,7 +49,12 @@ sequenceDiagram
 | Patch 和远端提交 | `git diff --check` 通过。远端分支提交和父提交已核对。 |
 | Proxy 拷贝静态比对 | `CopyData`、`BatchCopyData`、`InitDataOperator` 和原传输准备代码与基线一致。 |
 | 相关 UT | 本地 Windows 环境缺少 `Unix Makefiles` 所需的工具，CMake 配置失败，测试未运行。 |
-| Ascend 实机 | 双向握手、单向失败重试、离组重入以及 Proxy 单笔和批量拷贝待验证。 |
+| Ascend 950DT 自动建链 | 通过。单机模拟 3 个逻辑节点，3 个 Provider 入组时建立了 6 个方向的 URMA 链路。 |
+| Ascend 950DT Proxy 基线读写 | 通过。4 个 Proxy 各对所属 Provider 执行 64 KiB `H2GH` 写入和 `GH2H` 读回，返回码均为 0，数据逐字节一致。 |
+| Ascend 950DT Provider 跨双目标批量拷贝 | 失败。Provider C 用一次 `smem_bm_copy_batch` 提交 32,761 个交错指向 A、B 的描述符，返回 `-1`（`SMEM_ERROR`），两个接收区均保持预填数据。 |
+| 后续实机验证 | 单向失败后的入组重试、离组重入、跨物理机部署和 Proxy 批量拷贝。 |
+
+实测源码和安装的 SDK 对应本页提交 `d7a60374`。Provider 批量拷贝在 `BatchCopyData` 检查 `dataOperator_` 时提前返回 `BM_ERROR`，描述符未提交。当前 `providerPeerClient_` 用于入组建链、状态查询和清理。 [实测报告](../2026-12-08/a5-standalone-kv-transfer.md) · [Provider 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/d7a603745ab68e6541f8529d1eb433126efb514d/src/hybm/csrc/entity/hybm_entity_default.cpp#L1998) · [批量拷贝错误分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/d7a603745ab68e6541f8529d1eb433126efb514d/src/hybm/csrc/entity/hybm_entity_default.cpp#L1411)
 
 相关 UT 命令
 
