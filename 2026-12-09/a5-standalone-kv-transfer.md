@@ -44,6 +44,39 @@ python3 a5_dual_host_proxy_retest.py --hosts 192.168.45.86 192.168.45.87 \
   --cards-a 2 3 4 --cards-b 2 3 4
 ```
 
+## MindIE Motor 与官方 MemCache 的 A5 standalone 迁移尝试
+
+| 组件 | 提交和环境 |
+| --- | --- |
+| MindIE Motor | 官方 `master` `5d2a14e32e573ee67bb525581873b7ca24734965` |
+| MemCache | 官方 `master` `4555c221255372ebe5343f51cfa8fdf6fbfaeedc`，用固定第三方依赖源码构建，Release、DRAM 路径 |
+| MemFabric | PR #1867 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，A5 CANN 9.2.1 |
+| MemCache 安装包 SHA-256 | `e0d341015451b5e64600fcaf3c14ede6fa08470ebbee988c05cf6da948d052a4` |
+
+### 原版 Motor 实际启动结果
+
+在 .87 的真实 A5 主机直接执行原版 Motor 的 `LocalService.prepare()`，传入 `Ascend950` 和 `local_service_mode=standalone`。2026-12-09 23:37:33（UTC+8）的运行日志显示，Motor 将模式改回 `inprocess`。随后 `should_launch()` 返回 `False`，调用 `pull()` 未拉起独立 LocalService。官方 Motor 的准入规则只保留 A3 的 standalone 模式；MemCache 的迁移需要能够识别独立 LocalService 的存储 rank。日志见 .87 的 `/home/sxy/a5-motor-migration-20261209/logs/motor-official-gate.log`。 [官方 Motor 的模式判断](https://gitcode.com/Ascend/MindIE-Motor/blob/5d2a14e32e573ee67bb525581873b7ca24734965/motor/node_manager/core/services/memcache/lifecycle.py#L175)
+
+为验证底层路径，仅在测试副本中把 `Ascend950` 加到该分支的允许项。在同一台 A5 主机重新运行，Motor 保留了 standalone 并写入 Provider 的 drain 标签。官方 MemCache master 的 MetaService 随后实际启动，REST 容量接口返回 `data_source_ready=true`、`degraded=false`。Python wheel 中的 `libmf_smem.so`、`libmf_hybm_core.so` 与已安装 PR SDK 的 SHA-256 均一致。
+
+### .87 单机两逻辑节点的实际迁移
+
+在 .87 上用 **两个独立 LocalService 进程** 模拟迁移源和目标，各自使用 1 GiB DRAM 池和独占的空闲 NPU。源为 `a5-lab-0`、rank 0、NPU 2，目标为 `a5-lab-1`、rank 1、NPU 4；测试客户端分别使用 NPU 3 和 5。两份 Worker 实际加载的 SMEM/HYBM 库经进程映射和哈希确认，均与 PR SDK 一致。节点身份用 `TEST_MF_STANDALONE_NODE_GROUP=0/1` 区分，使用真实 A5 URMA 数据路径。
+
+1. 用官方 MemCache Python API 写入 4 个确定性测试键，按元数据确认每个键唯一副本位于 rank 0，再逐字节读回。
+2. 通过 Motor 原有的 `MemcacheMigration.submit_directed_drain()` 发起对 `a5-lab-1` 的定向迁移，MetaService 返回 `512fe5ad-8d32-f67c-01ad-383a8d98d1b1`。
+3. drain 进入 `done`，Motor 状态为 `migration_completed`。成功 4/4，迁移 4 个 blob、524,288 字节，失败、跳过、OOM、取消均为 0。
+4. 从目标侧客户端查询四个键，确认唯一副本均在 rank 1。逐字节读回均零失配，对应 SHA-256 与迁移前一致。控制器输出 `MOTOR_MEMCACHE_DRAIN_PASS`，随后关闭两个本轮 LocalService 和 MetaService。
+
+| 测试键尾号 | 字节 | 迁移前后 SHA-256 |
+| ---: | ---: | --- |
+| 0 | 65,536 | `80470cf2be0966f6e43785df2cdc0c7ef242b1232e362b43e1f507c2b4719be4` |
+| 1 | 65,536 | `6287396a7f02b34c065b31fdab1ce13c27fd62a64e2a53b720b54cbf53d4e35d` |
+| 2 | 131,072 | `b3e27e2858abbe804a91559c33ec3900e2a720df7dc9a988d1ce604299f488e7` |
+| 3 | 262,144 | `7585d2a089327764454e0dc8c96fb3f9139830cbcabcd4b7e46013f6a3f1927f` |
+
+首轮探针把 SMEM 底层的 `H2GH` 方向号直接传给 MemCache Python `put_from`，公共入口拒绝该参数。改用公开 API 默认的 `H2G/G2H` 后迁移通过。通过轮日志在 .87 的 `/home/sxy/a5-motor-migration-20261209/logs/drain-20261209-235208-ec030fd570fd/`，包含 `drain-terminal.json`、迁移前后的 `seed-0.log` 和 `read-1.log`。本轮覆盖 Motor 的 LocalService 与定向 drain 控制路径、MemCache 实际搬运和目的池校验。载荷由探针生成，模型推理中的前缀命中仍需另测。
+
 ## PR #1867 补测｜单机模拟跨机 Proxy
 
 2026-12-09 在 `192.168.45.87`（Ascend 950DT）检出 PR head `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，与测试前后的 GitCode PR head 一致。按切分支、`MF_BUILD_JOBS=8 bash script/build_and_pack_run.sh`、执行 `.run` 安装 SDK、`mfcli kernel install --soc-version A5` 的顺序部署。CANN 版本为 9.2.1，SDK 的 `version.info` 与 PR head 一致，`mfcli kernel info` 显示 AICPU `state: installed`。CANN 算子写入测试专用的覆盖层。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
