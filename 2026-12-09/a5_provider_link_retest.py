@@ -1,6 +1,7 @@
-"""Verify A5 standalone Provider copies on the shared Ascend test host."""
+"""Verify A5 standalone Proxy and Provider copies with simulated node groups."""
 
 import argparse
+import os
 import re
 import shlex
 import subprocess
@@ -18,7 +19,7 @@ IMAGE = "sha256:8ef3ed64eede4930c5c6ac47c298551278aa97030aba537f2c701dc2de675f12
 ROOT = Path("/home/sxy")
 CARDS = (2, 3, 4, 5, 6, 7)
 URMA_ENDPOINTS = (2, 3, 4, 5, 6)
-PORTS = {48942, 48946, 48947, *range(48948, 48955)}
+PORTS = {48942, *range(48948, 48955)}
 SHA = re.compile(r"[0-9a-f]{40}")
 SENSOR_WARNING = re.compile(r"8F19A0(?:1[789A-F]|2[01])")
 REPORT_PATH = re.compile(r"/home/sxy/a5-provider-link-[A-Za-z0-9-]+/" + re.escape(REPORT_NAME))
@@ -41,7 +42,6 @@ PROBE_CPP = r"""#include <acl/acl.h>
 constexpr unsigned providerCount = 3;
 constexpr unsigned world = 7;
 constexpr unsigned sourceRank = 2;
-constexpr std::array<unsigned, 4> proxyProvider{0, 1, 2, 2};
 constexpr size_t baselineBytes = 64U << 10;
 constexpr size_t pool = 64UL << 20;
 constexpr uint32_t count = 32761;
@@ -139,10 +139,10 @@ int main(int argc, char **argv)
     };
     unsigned batchCalls = 0;
     for (std::string op; rc == 0 && std::cin >> op && op != "quit";) {
-        if (op == "baseline" || op == "check_baseline") {
-            unsigned proxy;
-            std::cin >> proxy;
-            const unsigned dest = proxyProvider[proxy - providerCount];
+        if (op == "baseline" || op == "read_baseline" || op == "check_baseline") {
+            unsigned proxy = 0, dest = 0;
+            std::cin >> proxy >> dest;
+            if (!std::cin || proxy < providerCount || proxy >= world || dest >= providerCount) return 7;
             const size_t offset = (proxy - providerCount) * baselineBytes;
             std::array<unsigned char, baselineBytes> pattern{}, readback{};
             for (size_t i = 0; i < baselineBytes; ++i) {
@@ -152,8 +152,10 @@ int main(int argc, char **argv)
             auto *data = local == nullptr ? readback.data() : local + offset;
             if (op == "baseline") {
                 smem_copy_params_t write{pattern.data(), global[dest] + offset, baselineBytes, nullptr};
-                smem_copy_params_t read{global[dest] + offset, readback.data(), baselineBytes, nullptr};
                 writeRc = smem_bm_copy(bm, &write, SMEMB_COPY_H2GH, 0);
+            }
+            if (op != "check_baseline") {
+                smem_copy_params_t read{global[dest] + offset, readback.data(), baselineBytes, nullptr};
                 readRc = writeRc == 0 ? smem_bm_copy(bm, &read, SMEMB_COPY_GH2H, 0) : writeRc;
             }
             size_t mismatches = 0;
@@ -275,9 +277,6 @@ CONTROLLER = r"""import datetime
 import os
 import pathlib
 import re
-import selectors
-import socket
-import socketserver
 import subprocess
 import sys
 import threading
@@ -286,9 +285,10 @@ import time
 root = pathlib.Path(__file__).resolve().parent
 logs = root / "logs" / sys.argv[1]
 logs.mkdir()
-cards = (2, 3, 4, 5, 6, 7, 7)
+host_cards = os.environ.get("MF_A5_HOST_DEVICE_IDS") == "1"
+cards = (2, 3, 4, 5, 6, 7, 1) if host_cards else (2, 3, 4, 5, 6, 7, 7)
 nodes = (0, 1, 2, 0, 1, 2, 2)
-urls = ("tcp://127.0.0.1:48942", "tcp://[::1]:48946", "tcp://127.0.0.2:48947")
+store = "tcp://127.0.0.1:48942"
 processes = {}
 files = {}
 
@@ -298,45 +298,26 @@ def mark(message):
     print(f"{now} {message}", flush=True)
 
 
-class RelayHandler(socketserver.BaseRequestHandler):
-    def handle(self):
-        with socket.create_connection(("127.0.0.1", 48942), timeout=4) as endpoint:
-            endpoint.settimeout(None)
-            with selectors.DefaultSelector() as relay:
-                relay.register(self.request, selectors.EVENT_READ, endpoint)
-                relay.register(endpoint, selectors.EVENT_READ, self.request)
-                while relay.get_map():
-                    for event, _ in relay.select():
-                        data = event.fileobj.recv(65536)
-                        if data:
-                            event.data.sendall(data)
-                        else:
-                            relay.unregister(event.fileobj)
-                            event.data.shutdown(socket.SHUT_WR)
-
-
-class RelayV6(socketserver.ThreadingTCPServer):
-    address_family = socket.AF_INET6
-    daemon_threads = True
-
-
-class RelayV4(socketserver.ThreadingTCPServer):
-    daemon_threads = True
-
-
 def launch(rank):
     env = os.environ.copy()
-    env["ASCEND_RT_VISIBLE_DEVICES"] = str(min(rank, 5))
+    if host_cards or rank < 6:
+        snapshot = subprocess.check_output(["npu-smi", "info"], text=True)
+        if not re.search(rf"No running processes found in NPU {cards[rank]}\s+\|", snapshot):
+            raise RuntimeError(f"NPU {cards[rank]} is no longer idle")
+    env["ASCEND_RT_VISIBLE_DEVICES"] = str(cards[rank] if host_cards else min(rank, 5))
+    env["TEST_MF_STANDALONE_NODE_GROUP"] = str(nodes[rank])
+    env["TEST_MF_TRANSPORT_FULL_MESH"] = "1"
+    env["MF_HYBM_URMA_SWAP_SPACE_SIZE"] = "16"
     env["ASCEND_PROCESS_LOG_PATH"] = str(logs / f"cann-rank{rank}")
     pathlib.Path(env["ASCEND_PROCESS_LOG_PATH"]).mkdir()
     files[rank] = (logs / f"rank{rank}.log").open("w")
     control = f"tcp://127.0.0.1:{48948 + rank}"
     processes[rank] = subprocess.Popen(
-        [str(root / "single-probe"), str(rank), str(cards[rank]), urls[nodes[rank]], control],
+        [str(root / "single-probe"), str(rank), str(cards[rank]), store, control],
         stdin=subprocess.PIPE, stdout=files[rank], stderr=subprocess.STDOUT, text=True, env=env,
     )
     mark(f"START rank={rank} pid={processes[rank].pid} card={cards[rank]} "
-         f"node={'ABC'[nodes[rank]]} store={urls[nodes[rank]]} control={control}")
+         f"node={'ABC'[nodes[rank]]} group={nodes[rank]} store={store} control={control}")
 
 
 def wait_line(rank, pattern, timeout=48, start=0):
@@ -376,93 +357,105 @@ def command(rank, command_line, **expected):
 
 
 status = 1
-with RelayV6(("::1", 48946), RelayHandler) as relay_b, RelayV4(("127.0.0.2", 48947), RelayHandler) as relay_c:
-    for relay in (relay_b, relay_c):
-        threading.Thread(target=relay.serve_forever, daemon=True).start()
-    mark("TOPOLOGY providers=0,1,2 proxy_a=3 proxy_b=4 proxy_c=5,6 source=2 automatic_links=true")
-    try:
-        mark("[08.0] 启动各 rank，核对设备与三节点身份")
-        launch(0)
-        ready_phy = wait_line(0, r"^PROBE DEVICE rank=0[^\n]*", timeout=12)
-        require(ready_phy, count=1, card=cards[0], expected=cards[0], rc="0,0")
-        for rank in range(1, len(cards)):
-            launch(rank)
-        for rank, card in enumerate(cards):
-            if rank != 0:
-                line = wait_line(rank, rf"^PROBE DEVICE rank={rank}[^\n]*", timeout=20)
-                require(line, count=1, card=card, expected=card, rc="0,0")
-            require(wait_line(rank, rf"^PROBE READY rank={rank}[^\n]*"), rc=0)
-        identities = {}
-        for rank in range(3):
-            line = wait_line(rank, rf"node identity localIp=\S+ metaIp=\S+ role=provider rank={rank}")
-            identity = require(line, role="provider", rank=rank)
-            identities[rank] = (identity["localIp"], identity["metaIp"])
-        if len(set(identities.values())) != 3:
-            raise RuntimeError(f"not three distinct node identities: {identities}")
-        mark("[08.1] 校验四个 Proxy 与所属 Provider 的 64 KiB 写入及读回")
-        for rank in range(3, 7):
-            for peer in range(3):
-                verdict = "LOCAL" if peer == nodes[rank] else "REMOTE"
-                wait_line(rank, rf"import provider rank={peer} identity=\S+ verdict={verdict}", timeout=15)
-            result = command(rank, f"baseline {rank}", dst=nodes[rank], write=0, read=0, mismatches=0)
-            command(nodes[rank], f"check_baseline {rank}", dst=nodes[rank], mismatches=0, fnv64=result["fnv64"])
-        mark("[08.2] 核对 C→A 与 C→B 的自动 URMA 建链")
-        linked = []
-        for peer in (0, 1):
-            try:
-                wait_line(2, rf"URMA proxy link established, providerRank={peer} proxyRank=2 selectedPhy=\d+", timeout=12)
-                linked.append(peer)
-            except RuntimeError as error:
-                mark(f"LINK_OBSERVATION {error}")
-        mark(f"AUTO_LINKS_OBSERVED source=2 destinations={','.join(map(str, linked))} manual_link_calls=0")
-        if linked != [0, 1]:
-            raise RuntimeError(f"missing expected automatic Provider links: {linked}")
-        mark("[08.3] 准备 A/B 缓冲区并由 C 发起一次双目标批量拷贝")
-        command(2, "prepare", entries=32761)
-        command(0, "seed", entries=16381, mismatches=0)
-        command(1, "seed", entries=16380, mismatches=0)
-        result = command(2, "copy_once", calls=1, entries=32761, a_entries=16381, b_entries=16380)
-        mark("[08.4] 在 A 和 B 分别逐字节校验批量拷贝")
-        check_a = command(0, "verify", entries=16381)
-        check_b = command(1, "verify", entries=16380)
-        batch_ok = result["rc"] == "0" and check_a["mismatches"] == "0" and check_b["mismatches"] == "0"
-        mark(f"BATCH_RESULT source=2 destinations=0,1 api_calls=1 passed={int(batch_ok)}")
-        mark("[08.5] 准备单条用例的独立缓冲区")
-        command(2, "single_prepare", a_bytes=65536, b_bytes=131072)
-        zeros = {"payload_mismatches": 0, "guard_mismatches": 0}
-        command(0, "single_seed", checked_bytes=66560, **zeros)
-        b_seed = command(1, "single_seed", checked_bytes=132096, **zeros)
-        mark("[08.6] C→A 单条拷贝，校验 A 并复核 B 的预填值")
-        result_a = command(2, "single_copy 0", dst=0, peer_calls=1, bytes=65536)
-        a = command(0, "single_verify", checked_bytes=66560)
-        b_fill = command(1, "single_check_fill", checked_bytes=132096)
-        mark("[08.7] C→B 单条拷贝，校验 B 并重新校验 A")
-        result_b = command(2, "single_copy 1", dst=1, peer_calls=1, bytes=131072)
-        b = command(1, "single_verify", checked_bytes=132096)
-        a_after = command(0, "single_verify", checked_bytes=66560)
-        single_ok = (result_a["rc"] == result_b["rc"] == "0"
-                     and all(int(x[key]) == 0 for x in (a, b_fill, b, a_after) for key in zeros)
-                     and b_fill["fnv64"] == b_seed["fnv64"] and a_after["fnv64"] == a["fnv64"])
-        mark(f"SINGLE_RESULT source=2 destinations=0,1 api_calls=2 passed={int(single_ok)}")
-        status = int(not (single_ok and batch_ok))
-    except Exception as e:
-        mark(f"ERROR {type(e).__name__} {e}")
-    finally:
-        mark("[08.8] 关闭七个测试进程并逐一打印退出码")
-        for rank, process in reversed(list(processes.items())):
-            try:
-                if process.poll() is None:
-                    process.stdin.write("quit\n")
-                    process.stdin.flush()
-                rc = process.wait(timeout=22)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                mark(f"CLEANUP_ERROR rank={rank} error={e}")
-                process.kill()
-                rc = process.wait(timeout=5)
-            mark(f"EXIT rank={rank} code={rc}")
-            if rc != 0:
-                status = 1
-            files[rank].close()
+mark("TOPOLOGY providers=0,1,2 proxy_a=3 proxy_b=4 proxy_c=5,6 source=2 automatic_links=true")
+try:
+    mark("[08.0] 启动各 rank，核对设备与三节点身份")
+    launch(0)
+    ready_phy = wait_line(0, r"^PROBE DEVICE rank=0[^\n]*", timeout=12)
+    require(ready_phy, count=1, card=cards[0], expected=cards[0], rc="0,0")
+    for rank in range(1, len(cards)):
+        launch(rank)
+    for rank, card in enumerate(cards):
+        if rank != 0:
+            line = wait_line(rank, rf"^PROBE DEVICE rank={rank}[^\n]*", timeout=20)
+            require(line, count=1, card=card, expected=card, rc="0,0")
+        require(wait_line(rank, rf"^PROBE READY rank={rank}[^\n]*"), rc=0)
+    identities = {}
+    for rank in range(3):
+        line = wait_line(rank, rf"node identity localIp=\S+ metaIp=\S+ role=provider rank={rank}")
+        identity = require(line, role="provider", rank=rank)
+        identities[rank] = (identity["localIp"], identity["metaIp"])
+    if len(set(identities.values())) != 3:
+        raise RuntimeError(f"not three distinct node identities: {identities}")
+    mark("[08.1] 校验四个 Proxy 与所属 Provider 的 64 KiB 写入及读回")
+    for rank in range(3, 7):
+        for peer in range(3):
+            verdict = "LOCAL" if peer == nodes[rank] else "REMOTE"
+            wait_line(rank, rf"import provider rank={peer} identity=\S+ verdict={verdict}", timeout=15)
+        peer = nodes[rank]
+        result = command(rank, f"baseline {rank} {peer}", dst=peer, write=0, read=0, mismatches=0)
+        command(peer, f"check_baseline {rank} {peer}", dst=peer, mismatches=0, fnv64=result["fnv64"])
+    mark("[08.1a] 模拟跨机，四个 Proxy 分别验证另外两个节点")
+    local_proxies = (3, 4, 5)
+    remote_checks = 0
+    for rank in range(3, 7):
+        for peer in range(3):
+            if peer == nodes[rank]:
+                continue
+            wait_line(rank, rf"URMA proxy link established, providerRank={peer} proxyRank={rank}\b", timeout=15)
+            result = command(rank, f"baseline {rank} {peer}", dst=peer, write=0, read=0, mismatches=0)
+            digest = {"dst": peer, "mismatches": 0, "fnv64": result["fnv64"]}
+            command(peer, f"check_baseline {rank} {peer}", **digest)
+            command(local_proxies[peer], f"read_baseline {rank} {peer}", read=0, **digest)
+            remote_checks += 1
+    mark(f"CROSS_PROXY_RESULT passed={remote_checks} bytes_per_transfer=65536")
+    mark("[08.2] 核对 C→A 与 C→B 的自动 URMA 建链")
+    linked = []
+    for peer in (0, 1):
+        try:
+            wait_line(2, rf"URMA proxy link established, providerRank={peer} proxyRank=2 selectedPhy=\d+", timeout=12)
+            linked.append(peer)
+        except RuntimeError as error:
+            mark(f"LINK_OBSERVATION {error}")
+    mark(f"AUTO_LINKS_OBSERVED source=2 destinations={','.join(map(str, linked))} manual_link_calls=0")
+    if linked != [0, 1]:
+        raise RuntimeError(f"missing expected automatic Provider links: {linked}")
+    mark("[08.3] 准备 A/B 缓冲区并由 C 发起一次双目标批量拷贝")
+    command(2, "prepare", entries=32761)
+    command(0, "seed", entries=16381, mismatches=0)
+    command(1, "seed", entries=16380, mismatches=0)
+    result = command(2, "copy_once", calls=1, entries=32761, a_entries=16381, b_entries=16380)
+    mark("[08.4] 在 A 和 B 分别逐字节校验批量拷贝")
+    check_a = command(0, "verify", entries=16381)
+    check_b = command(1, "verify", entries=16380)
+    batch_ok = result["rc"] == "0" and check_a["mismatches"] == "0" and check_b["mismatches"] == "0"
+    mark(f"BATCH_RESULT source=2 destinations=0,1 api_calls=1 passed={int(batch_ok)}")
+    mark("[08.5] 准备单条用例的独立缓冲区")
+    command(2, "single_prepare", a_bytes=65536, b_bytes=131072)
+    zeros = {"payload_mismatches": 0, "guard_mismatches": 0}
+    command(0, "single_seed", checked_bytes=66560, **zeros)
+    b_seed = command(1, "single_seed", checked_bytes=132096, **zeros)
+    mark("[08.6] C→A 单条拷贝，校验 A 并复核 B 的预填值")
+    result_a = command(2, "single_copy 0", dst=0, peer_calls=1, bytes=65536)
+    a = command(0, "single_verify", checked_bytes=66560)
+    b_fill = command(1, "single_check_fill", checked_bytes=132096)
+    mark("[08.7] C→B 单条拷贝，校验 B 并重新校验 A")
+    result_b = command(2, "single_copy 1", dst=1, peer_calls=1, bytes=131072)
+    b = command(1, "single_verify", checked_bytes=132096)
+    a_after = command(0, "single_verify", checked_bytes=66560)
+    single_ok = (result_a["rc"] == result_b["rc"] == "0"
+                 and all(int(x[key]) == 0 for x in (a, b_fill, b, a_after) for key in zeros)
+                 and b_fill["fnv64"] == b_seed["fnv64"] and a_after["fnv64"] == a["fnv64"])
+    mark(f"SINGLE_RESULT source=2 destinations=0,1 api_calls=2 passed={int(single_ok)}")
+    status = int(not (single_ok and batch_ok))
+except Exception as e:
+    mark(f"ERROR {type(e).__name__} {e}")
+finally:
+    mark("[08.8] 关闭七个测试进程并逐一打印退出码")
+    for rank, process in reversed(list(processes.items())):
+        try:
+            if process.poll() is None:
+                process.stdin.write("quit\n")
+                process.stdin.flush()
+            rc = process.wait(timeout=22)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            mark(f"CLEANUP_ERROR rank={rank} error={e}")
+            process.kill()
+            rc = process.wait(timeout=5)
+        mark(f"EXIT rank={rank} code={rc}")
+        if rc != 0:
+            status = 1
+        files[rank].close()
 mark(f"EXPERIMENT_STATUS {status}")
 sys.exit(status)
 """
@@ -535,10 +528,10 @@ def stream(args, logfile=None, stdin=subprocess.DEVNULL):
             raise RuntimeError(f"{args[0]} 执行失败，退出码 {child.returncode}")
 
 
-def verify_cards(logfile=None, require_idle=True):
+def verify_cards(logfile=None, require_idle=True, cards=CARDS):
     lines = [output("npu-smi", "info")]
     try:
-        for card in CARDS:
+        for card in cards:
             idle = re.search(rf"No running processes found in NPU {card}\s+\|", lines[0])
             if not idle and require_idle:
                 raise RuntimeError(f"NPU {card} 有进程或状态无法确认，停止测试")
@@ -546,7 +539,7 @@ def verify_cards(logfile=None, require_idle=True):
                 message = "无运行进程" if idle else "当前有进程或无法确认，请查看卡检查日志"
                 progress(f"NPU {card} {message}")
                 continue
-            state = re.search(rf"^\|\s*{card}\s*\|\s*Ascend950PR\s*\|\s*(\w+)\s*\|", lines[0], re.MULTILINE)
+            state = re.search(rf"^\|\s*{card}\s*\|\s*Ascend950(?:PR|DT)\s*\|\s*(\w+)\s*\|", lines[0], re.MULTILINE)
             if not state or state[1] not in ("OK", "Warning"):
                 raise RuntimeError(f"NPU {card} 型号或健康状态不符合要求")
             health = output("npu-smi", "info", "-t", "health", "-i", str(card))
@@ -661,7 +654,7 @@ def write_report(work, sha, image, error):
         evidence = [
             line for line in experiment.read_text(encoding="utf-8").splitlines()
             if re.search(r"PROBE (check_baseline|copy_once|verify|single_copy|single_verify|single_check_fill)|"
-                         r"TOPOLOGY|AUTO_LINKS_OBSERVED|_RESULT |ERROR |EXIT rank=|EXPERIMENT_STATUS", line)
+                         r"PROBE read_baseline|TOPOLOGY|AUTO_LINKS_OBSERVED|\w+_RESULT |ERROR |EXIT rank=|EXPERIMENT_STATUS", line)
         ]
     if error:
         for name in ("experiment.log", "kernel.log", "build-install.log"):
@@ -669,7 +662,7 @@ def write_report(work, sha, image, error):
             if path.is_file():
                 evidence.extend((f"--- {name} 日志末尾 ---", *path.read_text(encoding="utf-8").splitlines()[-16:]))
                 break
-    result = f"失败。{error}" if error else "通过。A、B 的批量及单条拷贝逐字节校验全部通过。"
+    result = f"失败。{error}" if error else "通过。模拟跨机 Proxy、Provider 批量及单条拷贝的逐字节校验全部通过。"
     timestamp = datetime.now(BEIJING).isoformat(timespec="seconds")
     report = work / REPORT_NAME
     log_text = "\n".join(evidence)
@@ -680,7 +673,8 @@ def write_report(work, sha, image, error):
         "- Provider A/B/C 分别使用 NPU 2、3、4。A 的 Proxy 使用 NPU 5，B 的使用 NPU 6，"
         "C 的两个独立 Proxy 共用 NPU 7。\n"
         "- 执行顺序为切换分支、构建、安装、安装 A5 算子、运行探针。\n\n"
-        "## 数据校验\n\n用例要求 C 一次批量拷贝发送 32,761 条描述符，再分别单条拷贝 64 KiB 到 A 和 128 KiB 到 B。"
+        "## 数据校验\n\n四个 Proxy 各写入和读回两个异组 Provider，并由目标 Provider 和目标节点 Proxy 复核。"
+        "C 一次批量拷贝发送 32,761 条描述符，再分别单条拷贝 64 KiB 到 A 和 128 KiB 到 B。"
         "接收端逐字节校验载荷和保护区。批量还检查各槽的未写入区域。单条用例复核另一目标的接收区。\n\n"
         f"\x60\x60\x60text\n{log_text}\n\x60\x60\x60\n\n"
         "构建、安装及实验输出见工作目录 \x60logs/\x60，各 rank 的输出见 \x60logs/probes/\x60。\n",
@@ -804,6 +798,44 @@ def connect(args):
     return 0
 
 
+def run_installed(work):
+    work = work.resolve(strict=True)
+    if ROOT not in work.parents:
+        raise RuntimeError(f"工作目录必须位于 {ROOT} 下")
+    sdk = (work / "sdk/memfabric_hybrid/latest").resolve(strict=True)
+    libs = sdk / "aarch64-linux/lib64"
+    if not os.environ.get("ASCEND_HOME_PATH"):
+        raise RuntimeError("先加载 A5 CANN 环境")
+    cann = Path(os.environ["ASCEND_HOME_PATH"]).resolve(strict=True)
+    logs = work / "logs"
+    if "state: installed" not in (logs / "kernel-info.log").read_text(encoding="utf-8"):
+        raise RuntimeError("先安装 AICPU，并在 logs/kernel-info.log 保存 mfcli kernel info 输出")
+    version = (sdk / "version.info").read_text(encoding="utf-8")
+    sha = output("git", "-C", str(work / "src"), "rev-parse", "HEAD")
+    if f"CommitId:{sha}" not in version.splitlines():
+        raise RuntimeError("已安装 SDK 的 CommitId 与工作目录源码不同")
+    sockets = output("ss", "-H", "-ltn").splitlines()
+    busy = [line for line in sockets if line.split()[3].rsplit(":", 1)[-1] in {str(port) for port in PORTS}]
+    if busy:
+        raise RuntimeError(f"实验端口被占用：{busy}")
+    test_cards = (1, *CARDS)
+    verify_cards(logs / "npu-before-probes.log", cards=test_cards)
+    (work / "single-probe.cc").write_text(PROBE_CPP, encoding="utf-8")
+    (work / "controller.py").write_text(CONTROLLER, encoding="utf-8")
+    subprocess.run(
+        ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{sdk}/include/smem/host",
+         f"-I{cann}/include", "single-probe.cc", f"-L{libs}", f"-L{cann}/lib64",
+         f"-Wl,-rpath,{libs}", f"-Wl,-rpath,{cann}/lib64", "-lmf_smem", "-lascendcl", "-o", "single-probe"],
+        cwd=work, check=True,
+    )
+    token = datetime.now(BEIJING).strftime("probes-%Y%m%d-%H%M%S-%f")
+    try:
+        run_logged(["env", "MF_A5_HOST_DEVICE_IDS=1", "bash", "-c", 'cd -- "$1"; exec "$2" -u controller.py "$3"', "--",
+                    str(work), sys.executable, token], work, "experiment.log")
+    finally:
+        verify_cards(logs / "npu-after.log", require_idle=False, cards=test_cards)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -813,6 +845,7 @@ def main():
     parser.add_argument("--identity", help="SSH 私钥文件，默认使用已有 SSH 配置或 ssh-agent")
     parser.add_argument("--image", default=IMAGE, help="测试机上已有的 Docker 镜像")
     parser.add_argument("--jobs", default=6, type=int, help="构建并发数，默认 %(default)s")
+    parser.add_argument("--installed-work", type=Path, help="在已部署 SDK 和 AICPU 的本机工作目录运行探针")
     parser.add_argument("--check-only", action="store_true", help="只检查远端提交、空闲卡、镜像和设备节点")
     parser.add_argument("--since", help="上次已测的完整 SHA，远端 HEAD 相同时跳过测试")
     parser.add_argument("--publish", action="store_true", help="测试通过后覆盖并推送 GitHub 测试报告")
@@ -832,6 +865,9 @@ def main():
     except ValueError:
         parser.error("--report-date 必须使用 YYYY-MM-DD")
     try:
+        if args.installed_work is not None:
+            run_installed(args.installed_work)
+            return 0
         if args.remote:
             remote_run(args)
             return 0

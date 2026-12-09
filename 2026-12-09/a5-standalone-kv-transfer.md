@@ -1,5 +1,47 @@
 # A5 standalone 三逻辑节点 Provider 拷贝复测
 
+## PR #1867 补测｜单机模拟跨机 Proxy
+
+2026-12-09 在 `192.168.45.87`（Ascend 950DT）检出 PR head `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，与测试前后的 GitCode PR head 一致。按切分支、`MF_BUILD_JOBS=8 bash script/build_and_pack_run.sh`、执行 `.run` 安装 SDK、`mfcli kernel install --soc-version A5` 的顺序部署。CANN 版本为 9.2.1，SDK 的 `version.info` 与 PR head 一致，`mfcli kernel info` 显示 AICPU `state: installed`。CANN 算子写入测试专用的覆盖层。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
+
+### 拓扑与运行方式
+
+七个 rank 都在同一台物理机上，使用同一个 TCP Store `tcp://127.0.0.1:48942`。按进程设置 `TEST_MF_STANDALONE_NODE_GROUP=0/1/2`。日志确认三组 `localIp` 分别为 `127.0.0.1`、`127.0.0.2`、`127.0.0.3`，`metaIp` 均为 `127.0.0.1`。四个 Proxy 均把本组 Provider 识别为 `LOCAL`，另外两个识别为 `REMOTE`。启用 `TEST_MF_TRANSPORT_FULL_MESH=1`。
+
+| 逻辑节点 | 节点组 | Provider rank / 物理卡 | Proxy rank / 物理卡 |
+| --- | ---: | --- | --- |
+| A | 0 | 0 / 2 | 3 / 5 |
+| B | 1 | 1 / 3 | 4 / 6 |
+| C | 2 | 2 / 4 | 5 / 7、6 / 1 |
+
+试验前检查七张卡均为空闲且健康状态 `OK`，SIO TX/RX 错误计数均为 0。每个 rank 启动前重新确认对应卡为空闲，启动后通过 ACL 核对逻辑设备 0 对应表中的物理卡。每个 Provider 使用 64 MiB DRAM 池。
+
+### 测试结果
+
+- **同节点 Proxy 4/4 通过。** 四个 Proxy 各向同组 Provider 写入 64 KiB 并读回，Provider 也在本地内存上逐字节复核。
+- **模拟跨机 Proxy 8/8 通过。** 每个源 Proxy 与两个异组 Provider 的 URMA 链路均在写入前建立。源 Proxy 对远端池各执行一次 `SMEMB_COPY_H2GH` 和一次 `SMEMB_COPY_GH2H`，每组 64 KiB。源 Proxy 读回、目标 Provider 直接检查、目标节点的本地 Proxy 读回共三处校验，全部零失配，FNV-1a 摘要一致。
+- **原有 Provider 用例通过。** C 自动建立 C→A、C→B 两条出站链路。一次 `smem_bm_copy_batch` 提交 32,761 项，A/B 分别接收 16,381 / 16,380 项。随后 C 分别向 A、B 单条写入 64 KiB、128 KiB。三次 API 均返回 0，A/B 校验的载荷、槽尾和保护区均为零失配。
+- **退场通过。** 22:47:20（UTC+8）七个 rank 的退出码均为 0，控制器输出 `EXPERIMENT_STATUS 0`。22:47:22 检查确认七张测试卡无运行进程。
+
+| 源 Proxy rank | 远端 Provider rank | 目标节点复核 Proxy rank | 两个目标的 FNV-1a 64 位摘要 |
+| ---: | --- | --- | --- |
+| 3 | 1、2 | 4、5 | `32226c786c4cc3ee` |
+| 4 | 0、2 | 3、5 | `548a60e8d0ad64ca` |
+| 5 | 0、1 | 3、4 | `510982f9b524383e` |
+| 6 | 0、1 | 3、4 | `319d0bed52c546d5` |
+
+### 首轮失败与复现
+
+首轮同节点校验通过，Proxy rank 3 到异组 Provider rank 1 也已建立 URMA 链路，但第一笔 `SMEMB_COPY_H2GH` 返回 `-1`。rank 3 的首条错误来自 `SafePut()`，记录 `urmaSwapMemoryAllocator_ is not initialized, swap space size: 0`。现有 demo 使用未预注册的主机缓冲区，远端路径需要 URMA 中转区。测试进程设置 `MF_HYBM_URMA_SWAP_SPACE_SIZE=16`（MiB）后重跑，八组均通过。 [PR 版本的中转区初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/a29ad6671bf8feaf1da17b587b1f707f4dd7246c/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L64) · [SafePut 错误路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/a29ad6671bf8feaf1da17b587b1f707f4dd7246c/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L827)
+
+沿用本目录的 demo，新增跨机阶段并保留原有 Provider 批量和单条用例。在原测试机执行下面的命令。启动器进入私有挂载 namespace、挂载已安装算子的 CANN 覆盖层，随后执行 Python 的 `--installed-work` 入口。 [a5_provider_link_retest.py](a5_provider_link_retest.py)
+
+```bash
+bash /home/sxy/a5-pr1867-proxy-a29ad667-cmm5X9/run-cross-proxy.sh
+```
+
+该工作目录下的 `logs/setup.log`、`logs/build.log` 和 `logs/kernel-info.log` 记录构建与部署，`logs/experiment-no-swap.log` 记录首轮错误，`logs/experiment.log` 和 `logs/probes-20261209-224614-718298/` 记录通过轮次的控制台与逐 rank 日志。实测 Python SHA-256 为 `cfa304d2dac25a8a9fcd13b82c515cd77d1759319f06e11cfae47410cef31a14`。
+
 ## 结论
 
 **批量拷贝和两次单条拷贝均通过。** 2026-12-09 18:38:56 查询远端分支后，在 `141.61.133.129` 复测 GitCode fork 的 `provider_link_master`，锁定提交 `dc31649223b2f77fc4fc9c492eed15db720e8e9a`（`refactor(hybm): dispatch copies through the URMA provider`）。同一台 A5 主机上运行了 3 个 Provider 和 4 个 Proxy，按 A/B/C 的 `1+1+2` 分配 Proxy。C 到 A、B 的两条 Provider 链路均自动建立。C 先执行一次 `smem_bm_copy_batch` 向两个 Provider 发送共 32,761 个描述符，再分别执行一次 `smem_bm_copy`。A、B 各自做逐字节校验，载荷、槽尾和保护区均为零失配。[GitCode 提交](https://gitcode.com/nbbb24/memfabric_hybrid/commit/dc31649223b2f77fc4fc9c492eed15db720e8e9a?ref=provider_link_master)
