@@ -193,6 +193,7 @@ Proxy 用 Provider 的 `localIp` 与 `metaIp` 判断节点身份，同节点映�
 | `dc316492` Ascend 950PR | `MF_BUILD_JOBS=6 bash script/build_and_pack_run.sh` 构建、安装及 A5 算子准备通过。同一台物理机运行 3 个 Provider 和 4 个 Proxy，自动建立 C→A、C→B，32,761 项批量写入两个目标，两次单笔推送和原有 Proxy 读写均通过数据校验。 |
 | `a29ad667` 单机模拟 | 在 `.87` 上模拟三个节点，3 个 Provider、4 个 Proxy。同节点 Proxy 4/4、模拟跨机 Proxy 8/8。32,761 项双目标 Provider batch 和两次 Provider 单条推送均通过。 |
 | `a29ad667` 双机 | `.86`、`.87` 各运行 1 个 Provider、2 个 Proxy。同机 Proxy 4/4、双机 Proxy 4/4，两个方向各两组，每组 64 KiB，源端、目标 Provider 和目标 Proxy 校验均零失配。 |
-| 待验证 | 双机 Provider G2G 数据拷贝、目标端单笔拉取、迁移后退组与断线重连，以及本轮新增 UT 的执行结果。 |
+| `a29ad667` 双机 Provider 完整复测 | .86↔.87 的两个出向链路均在 Join 后就绪。每方向一次 Provider 单条推送、单条拉取和 32,761 项 batch。API 均返回 0，接收端逐字节校验载荷、槽尾和保护区均零失配。同一轮同机 Proxy 4/4、跨机 Proxy 4/4。 |
+| 待验证 | 迁移后退组与断线重连，以及相关 UT 的执行结果。 |
 
 [单机模拟与双机实测统一报告](a5-standalone-kv-transfer.md) · [远端 GVA 生命周期 UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/a29ad6671bf8feaf1da17b587b1f707f4dd7246c/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L212) · [同 rank 断线重连 UT](https://gitcode.com/nbbb24/memfabric_hybrid/blob/a29ad6671bf8feaf1da17b587b1f707f4dd7246c/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L291)

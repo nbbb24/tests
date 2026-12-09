@@ -11,6 +11,39 @@
 
 单机模拟还对原有 Provider 路径做了回归，32,761 项双目标 batch 和两次单条拷贝均通过。文末保留之前在 Ascend 950PR 上的 Provider 复测记录。
 
+## PR #1867 完整复测｜双机 Provider 与 Proxy
+
+2026-12-09 23:29（UTC+8）使用 PR #1867 的最新提交 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`。两机沿用同一 SHA-256 的 SDK 安装包和各自已确认 `installed` 的 A5 AICPU 环境。待 .86 原有任务释放设备后，两机各使用本机 NPU 2/3/4，分别运行 1 个 Provider 和 2 个 Proxy。A 为 .86、Provider rank 0；B 为 .87、Provider rank 1。TCP Store 在 .86，使用两机真实本地 IP 区分节点，打开 full mesh 和 16 MiB URMA 中转区。
+
+### Provider G2G 双向结果
+
+两端在 Join 阶段都观察到出向 URMA 链路成功。源端按数据方向和用例生成不同载荷，目标端预填 `0xa5`。每组单条执行一次 `smem_bm_copy(..., SMEMB_COPY_G2G, 0)`，推送由源 Provider 调用、拉取由目标 Provider 调用。每组 batch 则由源 Provider 仅执行一次 `smem_bm_copy_batch(..., SMEMB_COPY_G2G, 0)`。
+
+| 数据方向 | 用例 | 调用方 | 描述符 | 载荷字节 | 校验总字节 | API 返回 | 载荷 / 未写区失配 | 载荷 FNV-1a 64 位 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| A→B | 单条推送 | A | 1 | 65,536 | 66,560 | 0 | 0 / 0 | `e144dff593d91532` |
+| A→B | 单条拉取 | B | 1 | 65,536 | 66,560 | 0 | 0 / 0 | `21301018f46592b3` |
+| A→B | batch 推送 | A | 32,761 | 10,483,328 | 16,774,656 | 0 | 0 / 0 | `701f5664aef6f631` |
+| B→A | 单条推送 | B | 1 | 65,536 | 66,560 | 0 | 0 / 0 | `d7c7f26b021ddf56` |
+| B→A | 单条拉取 | A | 1 | 65,536 | 66,560 | 0 | 0 / 0 | `bd5cce030c68d31a` |
+| B→A | batch 推送 | B | 32,761 | 10,483,328 | 16,774,656 | 0 | 0 / 0 | `369a6dd822bde26b` |
+
+每批用 512 字节槽交替写入 128、256、384、512 字节，按源码的 8,190 描述符上限覆盖四个满片和一项尾片。接收端对每个字节复核，包括每槽预留部分和头尾各 512 字节保护区。单条也校验头尾保护区。
+
+### 同一轮 Proxy 回归与复现
+
+| 场景 | 来源 | 测试结果 |
+| --- | --- | --- |
+| 同机 Proxy | A 的 rank 2/3、B 的 rank 4/5 分别写入并读回同机 Provider | 4/4；每组 64 KiB，源 Proxy 和 Provider 逐字节零失配 |
+| 双机 Proxy | rank 2/3 指向 B，rank 4/5 指向 A | 4/4；每组 64 KiB，源 Proxy 远端读回、目标 Provider 和目标 Proxy 复核均零失配 |
+
+控制器输出 `PROVIDER_G2G_RESULT push=2 pull=2 batch=2 entries_per_batch=32761` 和 `EXPERIMENT_STATUS 0`。六个 rank 退出码都是 0，23:30:17 前两机均确认本轮使用的 NPU 2/3/4 已释放。两台机的独立日志为 .86 的 `logs/run-20261209-232934-230083/` 和 .87 的 `logs/run-20261209-232937-062819/`，均在 `/home/sxy/a5-pr1867-dual-20261209-a29ad667` 下。已验证脚本的 SHA-256 为 `ae31fff34a4a21cc42b001e1f35381b32203230b87c2092d781211361c417e42`。 [双机复测脚本](a5_dual_host_proxy_retest.py) · [逐行实现说明](a5-standalone-provider-join-link-implementation.md)
+
+```bash
+python3 a5_dual_host_proxy_retest.py --hosts 192.168.45.86 192.168.45.87 \
+  --cards-a 2 3 4 --cards-b 2 3 4
+```
+
 ## PR #1867 补测｜单机模拟跨机 Proxy
 
 2026-12-09 在 `192.168.45.87`（Ascend 950DT）检出 PR head `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，与测试前后的 GitCode PR head 一致。按切分支、`MF_BUILD_JOBS=8 bash script/build_and_pack_run.sh`、执行 `.run` 安装 SDK、`mfcli kernel install --soc-version A5` 的顺序部署。CANN 版本为 9.2.1，SDK 的 `version.info` 与 PR head 一致，`mfcli kernel info` 显示 AICPU `state: installed`。CANN 算子写入测试专用的覆盖层。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
