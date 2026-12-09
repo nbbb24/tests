@@ -1,34 +1,15 @@
-# A5 standalone 三逻辑节点 Provider 拷贝复测
+# A5 standalone Proxy 单机模拟与双机实测报告
 
-## PR #1867 补测｜.86 与 .87 双机 Proxy
+## 测试概览
 
-**双机 Proxy 4/4、同机基线 4/4 通过。** 2026-12-09 在 `192.168.45.86`、`192.168.45.87` 两台 Ascend 950DT 上各运行一个逻辑节点。PR head 为 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`。两台机检出同一提交，使用前一轮在 .87 构建的同一个 aarch64 `.run`，分别安装 SDK 并执行 `mfcli kernel install --soc-version A5`。两边都使用 CANN 9.2.1，AICPU 状态均为 `installed`。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
+两轮均使用 PR #1867 的 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`，在 Ascend 950DT 上验证 A5 standalone Proxy 拷贝。每组向目标 Provider 写入并读回 64 KiB。跨节点用例额外由目标 Provider 和目标节点的 Proxy 逐字节复核，全部零失配。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
 
-| 主机 | 节点 | Provider rank / 物理卡 | Proxy rank / 物理卡 |
-| --- | --- | --- | --- |
-| `192.168.45.86` | A | 0 / 2 | 2 / 3、3 / 4 |
-| `192.168.45.87` | B | 1 / 2 | 4 / 3、5 / 4 |
+| 场景 | 主机与拓扑 | 节点区分方式 | 同机 Proxy | 跨节点 Proxy |
+| --- | --- | --- | ---: | ---: |
+| 单机模拟跨机 | `.87`，三个逻辑节点，3 个 Provider、4 个 Proxy（1+1+2） | `TEST_MF_STANDALONE_NODE_GROUP=0/1/2` | 4/4 | 8/8 |
+| 双机实测 | `.86` + `.87`，每台 1 个 Provider、2 个 Proxy | 两台机的真实 IP，共用 `.86` 上的 TCP Store | 4/4 | 4/4（两个方向各两组） |
 
-TCP Store 绑定在 `192.168.45.86:48942`。两机分别用各自的真实主机 IP 作为节点 `localIp`，共用 `.86` 的 Store `metaIp`。本轮未使用 `TEST_MF_STANDALONE_NODE_GROUP` 改写节点身份。测试进程设置 `TEST_MF_TRANSPORT_FULL_MESH=1`、`MF_HYBM_URMA_SWAP_SPACE_SIZE=16`，为未预注册的主机缓冲区提供 16 MiB 中转区。各 rank 启动前复核所用卡为空闲，启动后由 ACL 验证只看见预期的一张物理卡。
-
-先校验四个 Proxy 各向本机 Provider 写入并读回 64 KiB。随后每个 Proxy 向对端 Provider 执行 `SMEMB_COPY_H2GH` 写入和 `SMEMB_COPY_GH2H` 读回。源端日志将对端 Provider 识别为 `REMOTE`，并报告 URMA 链路建立，数据面日志显示 `UBC_CTP`。下表每行均完成源 Proxy 读回、目标 Provider 本地检查、目标 Proxy 读回三次逐字节复核，各次失配数均为 0，摘要一致。
-
-| 方向 | 源 Proxy rank | 目标 Provider rank | 复核 Proxy rank | 载荷 | FNV-1a 64 位 |
-| --- | ---: | ---: | ---: | ---: | --- |
-| .86 → .87 | 2 | 1 | 4 | 65,536 字节 | `99ee8817ec09cc9d` |
-| .86 → .87 | 3 | 1 | 4 | 65,536 字节 | `32226c786c4cc3ee` |
-| .87 → .86 | 4 | 0 | 2 | 65,536 字节 | `548a60e8d0ad64ca` |
-| .87 → .86 | 5 | 0 | 2 | 65,536 字节 | `510982f9b524383e` |
-
-首轮在数据测试前退出，因为控制器错误地预期 B 的 `metaIp` 等于 B 的主机 IP。两端实际共用 .86 的 Store，修正断言后重跑。通过轮控制器输出 `LOCAL_PROXY_RESULT passed=4`、`CROSS_PROXY_RESULT passed=4` 和 `EXPERIMENT_STATUS 0`。六个 rank 退出码均为 0，两机的测试后快照均显示八张卡无运行进程。
-
-在能通过 SSH 密钥访问两台已部署主机的控制机执行：
-
-```bash
-python3 a5_dual_host_proxy_retest.py --hosts 192.168.45.86 192.168.45.87
-```
-
-两机工作目录均为 `/home/sxy/a5-pr1867-dual-20261209-a29ad667`。复现时把两个脚本和同 SHA-256 的 `.run` 放到两机该目录，分别执行 `bash a5-dual-env.sh setup`，再从控制机运行 Python。通过轮详细日志在 .86 的 `logs/run-20261209-230949-145658/` 和 .87 的 `logs/run-20261209-230951-838407/`，含逐 rank 输出和前后两份 NPU 快照。 [双机 Python demo](a5_dual_host_proxy_retest.py) · [环境启动脚本](a5-dual-env.sh)
+单机模拟还对原有 Provider 路径做了回归，32,761 项双目标 batch 和两次单条拷贝均通过。文末保留之前在 Ascend 950PR 上的 Provider 复测记录。
 
 ## PR #1867 补测｜单机模拟跨机 Proxy
 
@@ -71,6 +52,36 @@ bash /home/sxy/a5-pr1867-proxy-a29ad667-cmm5X9/run-cross-proxy.sh
 ```
 
 该工作目录下的 `logs/setup.log`、`logs/build.log` 和 `logs/kernel-info.log` 记录构建与部署，`logs/experiment-no-swap.log` 记录首轮错误，`logs/experiment.log` 和 `logs/probes-20261209-224614-718298/` 记录通过轮次的控制台与逐 rank 日志。实测 Python SHA-256 为 `cfa304d2dac25a8a9fcd13b82c515cd77d1759319f06e11cfae47410cef31a14`。
+
+## PR #1867 补测｜.86 与 .87 双机 Proxy
+
+**双机 Proxy 4/4、同机基线 4/4 通过。** 2026-12-09 在 `192.168.45.86`、`192.168.45.87` 两台 Ascend 950DT 上各运行一个逻辑节点。PR head 为 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`。两台机检出同一提交，使用前一轮在 .87 构建的同一个 aarch64 `.run`，分别安装 SDK 并执行 `mfcli kernel install --soc-version A5`。两边都使用 CANN 9.2.1，AICPU 状态均为 `installed`。安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。 [PR #1867](https://gitcode.com/Ascend/memfabric_hybrid/pull/1867/diffs)
+
+| 主机 | 节点 | Provider rank / 物理卡 | Proxy rank / 物理卡 |
+| --- | --- | --- | --- |
+| `192.168.45.86` | A | 0 / 2 | 2 / 3、3 / 4 |
+| `192.168.45.87` | B | 1 / 2 | 4 / 3、5 / 4 |
+
+TCP Store 绑定在 `192.168.45.86:48942`。两机分别用各自的真实主机 IP 作为节点 `localIp`，共用 `.86` 的 Store `metaIp`。本轮未使用 `TEST_MF_STANDALONE_NODE_GROUP` 改写节点身份。测试进程设置 `TEST_MF_TRANSPORT_FULL_MESH=1`、`MF_HYBM_URMA_SWAP_SPACE_SIZE=16`，为未预注册的主机缓冲区提供 16 MiB 中转区。各 rank 启动前复核所用卡为空闲，启动后由 ACL 验证只看见预期的一张物理卡。
+
+先校验四个 Proxy 各向本机 Provider 写入并读回 64 KiB。随后每个 Proxy 向对端 Provider 执行 `SMEMB_COPY_H2GH` 写入和 `SMEMB_COPY_GH2H` 读回。源端日志将对端 Provider 识别为 `REMOTE`，并报告 URMA 链路建立，数据面日志显示 `UBC_CTP`。下表每行均完成源 Proxy 读回、目标 Provider 本地检查、目标 Proxy 读回三次逐字节复核，各次失配数均为 0，摘要一致。
+
+| 方向 | 源 Proxy rank | 目标 Provider rank | 复核 Proxy rank | 载荷 | FNV-1a 64 位 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| .86 → .87 | 2 | 1 | 4 | 65,536 字节 | `99ee8817ec09cc9d` |
+| .86 → .87 | 3 | 1 | 4 | 65,536 字节 | `32226c786c4cc3ee` |
+| .87 → .86 | 4 | 0 | 2 | 65,536 字节 | `548a60e8d0ad64ca` |
+| .87 → .86 | 5 | 0 | 2 | 65,536 字节 | `510982f9b524383e` |
+
+首轮在数据测试前退出，因为控制器错误地预期 B 的 `metaIp` 等于 B 的主机 IP。两端实际共用 .86 的 Store，修正断言后重跑。通过轮控制器输出 `LOCAL_PROXY_RESULT passed=4`、`CROSS_PROXY_RESULT passed=4` 和 `EXPERIMENT_STATUS 0`。六个 rank 退出码均为 0，两机的测试后快照均显示八张卡无运行进程。
+
+在能通过 SSH 密钥访问两台已部署主机的控制机执行：
+
+```bash
+python3 a5_dual_host_proxy_retest.py --hosts 192.168.45.86 192.168.45.87
+```
+
+两机工作目录均为 `/home/sxy/a5-pr1867-dual-20261209-a29ad667`。复现时把两个脚本和同 SHA-256 的 `.run` 放到两机该目录，分别执行 `bash a5-dual-env.sh setup`，再从控制机运行 Python。通过轮详细日志在 .86 的 `logs/run-20261209-230949-145658/` 和 .87 的 `logs/run-20261209-230951-838407/`，含逐 rank 输出和前后两份 NPU 快照。 [双机 Python demo](a5_dual_host_proxy_retest.py) · [环境启动脚本](a5-dual-env.sh)
 
 ## 结论
 
