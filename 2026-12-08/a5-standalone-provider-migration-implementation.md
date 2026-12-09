@@ -131,6 +131,8 @@ smem_bm_copy() 或 smem_bm_copy_batch()
 
 `1a40a1e27` 将批量提交统一到 `TransferRemoteBatchAsync()`。`WriteViaTemporaryLink()` 完成整批选链和连通检查，然后按 **8190 个描述符**的设备上限切分。每片构造现有的 `RankGroupMap`，键为 `(A, 目标 rank)`，值为片内索引。用片内索引是因为传入的是切过的三组地址和长度数组。每片提交后同步实际提交的 `batchRanks`，完成后再推进下一片。 [构造分组并同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L496) · [描述符上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h#L48)
 
+同一批可以混入不同目标。A 先分别建立 A → B 和 A → C，再在 A 的 BM handle 上调用一次 `smem_bm_copy_batch()`，设置 `sources=[a, a]`、`destinations=[b, c]`、`dataSizes=[65536, 65536]`、`batchSize=2`，方向为 `SMEMB_COPY_G2G`。两个目的 GVA 被分到 `(A, B)` 和 `(A, C)`，各自走对应的临时链路。关闭链路时分别使用建链返回的句柄。 [Python 实测调用](a5_kv_three_nodes.py#L209)
+
 | 底层规则 | 普通提交 | 临时链路提交及原因 |
 | --- | --- | --- |
 | 选择方式 | 既有入口转发为 `BatchMode::DEFAULT` | 只有 URMA 内部从 `WriteViaTemporaryLink()` 显式传入 `BatchMode::TEMPORARY_LINK`，让两条调用路径共用实现。 |
@@ -163,10 +165,22 @@ smem_bm_copy() 或 smem_bm_copy_batch()
 | `7c6df1129` 及更早的源码检查 | 旧文档记录生产文件和 Store 部分单测的 Linux 目标交叉编译、控制消息冒烟、关链 ACK 与 context 清理模拟。URMA 和 BM 的三个单测文件受原有 GCC 专用 mock 转换限制，未通过当时的 Clang 交叉编译。 | 当时的协议、清理及交叉编译范围，证据绑定到原代码版本。 |
 | `b651e527f` 的 A5 Python 复测 | [Python 复测报告](a5-standalone-kv-transfer.md#前一轮复测-单文件-python-入口)记录同一台 Ascend950DT 上的 3 个 Provider、4 个 Proxy，7 个 rank join 成功。A 的两个 Proxy 双向各拷贝 64 KiB 成功；A → B 和 A → C 同时就绪时，每个目标各写一批 `2 × 64 KiB`，由对应 Provider 和本地 Proxy 逐字节校验。 | 关闭 A → B 后再写 B 返回 `-2014`（`SMEM_NOT_CONNECTED`）且目标仍为预填的 `0xA5`，A → C 继续可写。再关闭 A → C 后两端都拒绝写入，两块目标区均保持预填值，脚本打印 `PASS`。这轮分别向 B、C 发两批，混合目标的单批及反向 B → A 未纳入本轮。 |
 | `b651e527f` 的 A5 混合目标补测 | [混合目标补测报告](a5-standalone-kv-transfer.md#前一轮宿主机补测-一次-g2g-batch-写两个目标-provider)记录 A 在一次 `smem_bm_copy_batch()` 中分别向 B、C 写一项 64 KiB。调用返回 0，两个目标的 Provider 和本地 Proxy 均逐字节校验通过。 | 验证同一批按目标 GVA 正确分组。关 A → B 后，A → C 仍能写入。 |
-| `893f4645c` 的 A5 OCI 复测 | [A5 OCI 复测报告](a5-standalone-kv-transfer.md)记录单台 Ascend950DT 上三个逻辑节点。在 OCI 容器里发起一次包含 B、C 两个目标的 G2G batch，两端逐字节校验通过。 | 验证同批多目标写入及独立关链。 |
+| `893f4645c` 的 A5 OCI 复测 | 单台 Ascend 950DT 模拟三个节点，共 3 个 Provider 和 4 个 Proxy（2/1/1）。A 的两个 Proxy 完成双向业务拷贝后，A 在一次 G2G batch 中把同一段 64 KiB 数据写入 B 和 C，返回 `0`。两个目标 Provider 及各自的 Proxy 均逐字节校验通过。 [A5 OCI 复测报告](a5-standalone-kv-transfer.md) | 关闭 A → B 后，B 返回 `-2014`，C 继续可写。关闭 A → C 后，两端均返回 `-2014`，目的区保持预填值。七个 rank 退出码均为 0。 |
 | `248d5a5` 的线上门禁和容器 UT | [GitCode 流水线](https://gitcode.com/Ascend/memfabric_hybrid/actions/runs/29a48da2b0a946499a0aa774b9c705c9)的 Lizard、Pre Commit、构建、UT、E2E 和安全检查通过，已上传 UT 覆盖率报告。mf-sxy 的聚焦 ASAN UT 10 项通过，整套 ASAN UT 2,830 通过、6 跳过、0 失败。 | 该版完成源码、编译和测试验证。A5 容器实测记录对应上面的 `893f4645c`。 |
 
 当前回归入口包括 [Store 建拆与重试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/smem/store/test_tcp_config_store_server.cpp#L288)、[能力位编解码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/smem/store/test_message_packer.cpp#L256)、[统一 HYBM 入口和普通 Proxy 共存](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L403)、[分批上限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L482)、[导入视图和提交前拒绝](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L4461) 和 [SMEM 单笔与批量分流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/248d5a58b8add9235631c8137efdc90e15f65352/test/ut/testcase/smem/smem_bm_entry_test.cpp#L631)。Linux 环境可用 `bash script/run_ut.sh --fast TemporaryLink` 执行相关用例，aarch64 按仓库说明设置 `MF_UT_BUILD_TYPE=DEBUG`。
+
+### 6.1 复现 A5 OCI 测试
+
+Python 脚本按六个阶段输出进度，分别验证 Proxy 业务流量、临时建链、一次双目标 batch 和关链后的隔离。容器启动器设置 `TEST_MF_TRANSPORT_FULL_MESH=1`，并在每个 rank 启动前复查对应卡是否空闲。 [a5_kv_three_nodes.py](a5_kv_three_nodes.py)
+
+在原 A5 主机的已配置环境中执行以下命令。若 `test-only` 检测到远端提交已变化，将最后一个参数改为 `test`，即可先快进 `kv_trans`，再依次构建、安装 SDK、安装 AICPU 并运行。容器配置和日志路径见报告。 [容器启动与一键运行](a5-standalone-kv-transfer.md#容器启动与一键运行)
+
+```bash
+BASE=/home/sxy/a5-kv-transfer-87eee5963
+RUN="$BASE/a5-oci-893f4645"
+bash "$RUN/launch_a5_kv_container.sh" "$RUN/runtime" "$BASE" "$RUN/a5_kv_three_nodes.py" test-only
+```
 
 ## 7. 逐提交说明
 
