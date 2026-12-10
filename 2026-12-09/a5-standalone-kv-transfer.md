@@ -11,6 +11,41 @@
 
 单机模拟还对原有 Provider 路径做了回归，32,761 项双目标 batch 和两次单条拷贝均通过。文末保留之前在 Ascend 950PR 上的 Provider 复测记录。
 
+## PR #1867 补测｜.78 单机三 Provider 全方向
+
+2026-12-10 08:42（UTC+8）在 `192.168.45.78` 的 Ascend 950DT 上复测 PR #1867 head `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`。复用同一提交已构建的 aarch64 安装包，SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。SDK 安装后在私有 CANN 9.2.1 覆盖层执行 `mfcli kernel install --soc-version A5`，核对 AICPU 为 `installed`。因为 .78 没有 Git，PR 引用由控制机核对，.78 按安装包哈希和安装后的 SDK 提交验收。
+
+| 逻辑节点 | 节点组 | Provider rank / 物理 NPU | Proxy rank / 物理 NPU |
+| --- | ---: | --- | --- |
+| A | 0 | 0 / 2 | 3 / 5 |
+| B | 1 | 1 / 3 | 4 / 6 |
+| C | 2 | 2 / 4 | 5 / 7、6 / 1 |
+
+每个 rank 使用独立物理卡，启动前逐张确认空闲，启动后通过 ACL 核对可见物理卡。七个 rank 共用 `tcp://127.0.0.1:48942` 的 Store，按 `TEST_MF_STANDALONE_NODE_GROUP=0/1/2` 产生三个节点身份，启用 `TEST_MF_TRANSPORT_FULL_MESH=1` 和 16 MiB URMA 中转区。
+
+### Provider 每对单条和 batch
+
+Provider 的六个有向 URMA 链路均在拷贝前就绪。每个数据方向各测一次源端发起的 64 KiB 单条推送、目标端发起的 64 KiB 单条拉取，以及源端发起的一次 32,761 项单目标 batch。18 次 API 均返回 0。每次单条校验 66,560 字节，包含首尾保护区。每次 batch 写入 10,483,328 字节有效载荷，逐字节检查 16,774,656 字节，涵盖载荷、每槽未写区域、头尾保护区，全部零失配。
+
+| 数据方向 | 单条推送 | 单条拉取 | batch | 三种用例的接收端 FNV-1a 64 位摘要 |
+| --- | --- | --- | --- | --- |
+| A → B | 通过 | 通过 | 通过 | `e144dff593d91532`、`21301018f46592b3`、`701f5664aef6f631` |
+| A → C | 通过 | 通过 | 通过 | `e144dff593d91532`、`21301018f46592b3`、`701f5664aef6f631` |
+| B → A | 通过 | 通过 | 通过 | `d7c7f26b021ddf56`、`bd5cce030c68d31a`、`369a6dd822bde26b` |
+| B → C | 通过 | 通过 | 通过 | `d7c7f26b021ddf56`、`bd5cce030c68d31a`、`369a6dd822bde26b` |
+| C → A | 通过 | 通过 | 通过 | `c58f19691045f797`、`7bdc6857632a28cd`、`3dbfdfe5cade79d1` |
+| C → B | 通过 | 通过 | 通过 | `c58f19691045f797`、`7bdc6857632a28cd`、`3dbfdfe5cade79d1` |
+
+### Proxy 同组和异组
+
+同组 4/4、模拟跨机 8/8。四个 Proxy 分别验证本组 Provider 和另外两个组的 Provider。每组写入和读回 64 KiB，目标 Provider 逐字节复核。异组从日志确认走远端 URMA，再由目标组 Proxy 读回，三处均零失配。
+
+运行结束七个 rank 均返回 0，控制器输出 `EXPERIMENT_STATUS 0`。08:43:13 的测试后快照显示八张卡无运行进程。日志在 .78 的 `/home/sxy/a5-pr1867-all-pairs-20261210-a29ad667/logs/`，控制台为 `experiment.log`，逐 rank 日志和前后设备快照在 `all-pairs-20261210-084238-413534/`。实测脚本的 SHA-256 为 `46963f184096b456960574dc008e25faa9d37f3b0a4e5245a022d1a46d92854b`。
+
+```bash
+bash /home/sxy/a5-pr1867-all-pairs-20261210-a29ad667/a5-all-pairs-env.sh test
+```
+
 ## PR #1867 完整复测｜双机 Provider 与 Proxy
 
 2026-12-09 23:29（UTC+8）使用 PR #1867 的最新提交 `a29ad6671bf8feaf1da17b587b1f707f4dd7246c`。两机沿用同一 SHA-256 的 SDK 安装包和各自已确认 `installed` 的 A5 AICPU 环境。待 .86 原有任务释放设备后，两机各使用本机 NPU 2/3/4，分别运行 1 个 Provider 和 2 个 Proxy。A 为 .86、Provider rank 0；B 为 .87、Provider rank 1。TCP Store 在 .86，使用两机真实本地 IP 区分节点，打开 full mesh 和 16 MiB URMA 中转区。
