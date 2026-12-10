@@ -7,6 +7,7 @@
 | 原版 Motor | A5 被切回 `inprocess`，独立 LocalService 未启动 |
 | `.87` 单机模拟 | 测试副本中开启 A5 standalone 后，迁移 4 个对象、512 KiB，目标端逐字节校验通过 |
 | `.86 → .87` 双机 | 两台机各运行一个 LocalService。迁移 4 个对象、512 KiB，drain 终态为 `done`。目标读回因测试卡被占用而中止 |
+| `.78 → .79` 双机 | Motor drain 迁移 4 个对象、512 KiB。停掉源 LocalService 后，目标 rank 1 逐字节读回，4/4 零失配 |
 
 ## 版本与验证过程
 
@@ -48,5 +49,39 @@
 源端把 4 个测试键固定放在 rank 0 并逐字节读回。Motor 提交的 drain ID 为 `e22cbaf0-147a-4065-e5b6-15e38e50e06d`。MetaService 返回 `done` 和 `migration_completed`，记录成功 4/4、迁移 4 个 blob、524,288 字节，失败、OOM、跳过和取消均为 0。随后确认源 LocalService 已停止。目标 Proxy 在启动前发现 `.87` 的 NPU 3 已被 vLLM 占用，按占卡保护中止，因此这一轮的目标读回和逐字节复核待验证。
 
 日志位于两机的 `/home/sxy/a5-motor-migration-20261209` 下。源端为 `logs/dual-drain-0-20261210-000536-ebe137e227cb/`，终态在 `drain-terminal.json`。目标端为 `logs/dual-drain-1-20261210-000603-ebe137e227cb/`。本轮属于定量测试对象迁移，模型推理的真实前缀复用待验证。
+
+### .78 → .79 双物理机迁移与目标读回
+
+2026-12-10 09:40（UTC+8），在两台 Ascend 950DT 主机上各启动一个由 Motor 管理的 standalone LocalService。源为 `192.168.45.78`、rank 0，目标为 `192.168.45.79`、rank 1。两台本机 NPU 2 运行 LocalService，各提供 1 GiB DRAM 池，NPU 3 运行本机测试客户端。MetaService 和 TCP Store 在 .78。Provider 的 `localIp` 分别是两台机器的真实地址，日志中可见双端 URMA 链路建立。测试进程设置 `TEST_MF_TRANSPORT_FULL_MESH=1` 和 `MF_HYBM_URMA_SWAP_SPACE_SIZE=16`。
+
+测试前用 GitCode 远端引用核对 PR #1867 和官方 Motor、MemCache 的 `master`，三个提交均与上面的版本表一致。两机复用该 PR 提交已构建的 SDK，安装包 SHA-256 为 `df98a6dcd3951ab20e640cb2b55ff18baba439c4894590fe737ba135d27e6fd2`。先安装 SDK，再在各自的私有 CANN 9.2.1 覆盖层执行 `mfcli kernel install --soc-version A5`，两边 `mfcli kernel info` 都返回 `state: installed`。两进程加载的 `libmf_smem.so` 和 `libmf_hybm_core.so` 哈希均与 PR SDK 一致。.79 的系统 Python 缺少 `pydantic` 等依赖，补到测试目录后通过导入检查。
+
+原版 Motor 在两台主机都将 `Ascend950` 的模式改成 `inprocess`，并返回 `should_launch=False`。实迁移沿用测试副本中扩大准入列表的一行改动，让 `LocalService.prepare()` 保留 standalone，再由 `LocalService.pull()` 拉起真实进程。
+
+1. 目标读回客户端在迁移前初始化，日志输出 `MOTOR_PROXY_READY`。源客户端写入 4 个测试键，查询确认每个键唯一副本位于 rank 0，并逐字节读回。
+2. 源 Motor 调用 `MemcacheMigration.submit_directed_drain()`，定向迁移到 `a5-lab-1`。drain ID 为 `e2d921fd-904f-b500-9621-7f12901941c2`。
+3. MetaService 返回 `status=done`，Motor 返回 `state=migration_completed`。成功 4/4，移动 4 个 blob、524,288 字节，失败、跳过、OOM 和取消均为 0。
+4. 源 Motor 停掉源 LocalService 后，.79 客户端查询到四个键的唯一副本均位于 rank 1，并逐字节读取。四项失配数均为 0，迁移前后 SHA-256 一致。控制器退出码为 0，输出 `MOTOR_DUAL_HOST_DRAIN_PASS`。结束后两机的 NPU 2 和 3 均查无本轮进程。
+
+| 测试键尾号 | 字节 | 源 → 目标唯一副本 | 目标失配字节 | 迁移前后 SHA-256 |
+| ---: | ---: | --- | ---: | --- |
+| 0 | 65,536 | rank 0 → rank 1 | 0 | `80470cf2be0966f6e43785df2cdc0c7ef242b1232e362b43e1f507c2b4719be4` |
+| 1 | 65,536 | rank 0 → rank 1 | 0 | `6287396a7f02b34c065b31fdab1ce13c27fd62a64e2a53b720b54cbf53d4e35d` |
+| 2 | 131,072 | rank 0 → rank 1 | 0 | `b3e27e2858abbe804a91559c33ec3900e2a720df7dc9a988d1ce604299f488e7` |
+| 3 | 262,144 | rank 0 → rank 1 | 0 | `7585d2a089327764454e0dc8c96fb3f9139830cbcabcd4b7e46013f6a3f1927f` |
+
+原始日志和脚本在两台机器的 `/home/sxy/a5-motor-migration-20261210-7879`。两台各有 `logs/motor-official-gate.log` 和 `logs/kernel-info.log`。
+
+- .78 的 `logs/dual-drain-0-20261210-094029-70ea66cff21d/` 含 `seed-0.log`、`meta.log`、`motor.log` 和 `drain-terminal.json`。
+- .79 的 `logs/dual-drain-1-20261210-094041-70ea66cff21d/` 含 `motor.log` 和 `target-proxy.log`，后者包含四个对象的完整校验结果。两端均有迁移前后的 `npu-smi info` 快照。
+
+从已配置两机 SSH 密钥和主机公钥的控制机复跑时，可直接取回两机共用的控制脚本。脚本按阶段打印启动、源端写入与复核、Motor drain、关源和目标校验。
+
+```bash
+scp root@192.168.45.78:/home/sxy/a5-motor-migration-20261210-7879/motor-drain-dual.py .
+python3 -u motor-drain-dual.py
+```
+
+本轮载荷是探针生成的确定性测试对象。真实模型推理的 KV 前缀复用待验证。
 
 对照测试见 [A5 standalone Provider 与 Proxy 测试报告](a5-standalone-kv-transfer.md)。
