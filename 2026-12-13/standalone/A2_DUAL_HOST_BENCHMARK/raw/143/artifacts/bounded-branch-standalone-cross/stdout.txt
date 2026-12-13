@@ -1,0 +1,42 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions (initiated here): D2rH, rH2D
+  NPU cards (physical): 0, 1, 2, 3, 4, 5, 6, 7
+  Local Providers: 1
+  Local Proxies: 8
+  DRAM per Provider: 4G
+  Config store: tcp://192.168.41.150:45260
+  Local NIC: tcp://192.168.41.143:45262
+  Block size: 256B, 512B, 1K, 2K, 4K, 8K, 16K, 32K, 64K, 128K, 256K, 512K, 1M, 2M, 4M, 8M, 16M, 32M, 64M
+  Batch size: auto (64K target per copy, at least 1 block)
+  Copy count: 100
+  Warmup count: 5
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================
+[benchmark] Waiting for 192.168.41.150. If you have not started it yet, run the same command on 192.168.41.150.
+
++-------+------------+------------+
+| Block | D2rH(GB/s) | rH2D(GB/s) |
++-------+------------+------------+
+| 256B  | 0.314      | 0.282      |
+| 512B  | 0.444      | 0.386      |
+| 1K    | 0.552      | 0.476      |
+| 2K    | 0.617      | 0.505      |
+| 4K    | 0.679      | 0.540      |
+| 8K    | 0.713      | 0.560      |
+| 16K   | 0.723      | 0.540      |
+| 32K   | 0.733      | 0.567      |
+| 64K   | 0.749      | 0.653      |
+| 128K  | 1.442      | 1.294      |
+| 256K  | 2.659      | 2.399      |
+| 512K  | 4.804      | 4.347      |
+| 1M    | 7.821      | 7.479      |
+| 2M    | 11.545     | 11.478     |
+| 4M    | 14.530     | 15.360     |
+| 8M    | 16.955     | 18.617     |
+| 16M   | 17.783     | 20.840     |
+| 32M   | 18.657     | 22.181     |
+| 64M   | 19.005     | 22.836     |
++-------+------------+------------+

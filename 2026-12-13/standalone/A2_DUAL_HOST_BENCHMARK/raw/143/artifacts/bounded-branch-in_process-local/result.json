@@ -1,0 +1,922 @@
+{
+  "schema_version": 5,
+  "created_at": "2026-12-14T15:47:41.466822+00:00",
+  "environment": {
+    "soc": "Ascend910B3",
+    "generation": "A2",
+    "hdk_version": "26.3.0.b071",
+    "cann_version": "9.2.1",
+    "mf_version": "1.5.0",
+    "source_sha": null
+  },
+  "requested": {
+    "backend": "bm",
+    "device": "0-7",
+    "direction": "all",
+    "protocol": "device_rdma",
+    "deployment_mode": "in_process",
+    "block_size": "256B:64M",
+    "batch_size": null,
+    "transfer_size": "64K",
+    "copy_count": 100,
+    "warmup_count": 5,
+    "log": null,
+    "ip": {
+      "scheme": "tcp",
+      "port": 45230
+    },
+    "nic": {
+      "scheme": "tcp",
+      "port": 45232
+    },
+    "local_ip": "auto"
+  },
+  "parameters": {
+    "protocol": "device_rdma",
+    "world_size": 8,
+    "local_rank_size": 8,
+    "idle_devices": [],
+    "block_sizes": [
+      256,
+      512,
+      1024,
+      2048,
+      4096,
+      8192,
+      16384,
+      32768,
+      65536,
+      131072,
+      262144,
+      524288,
+      1048576,
+      2097152,
+      4194304,
+      8388608,
+      16777216,
+      33554432,
+      67108864
+    ],
+    "batch_size": null,
+    "copy_count": 100,
+    "warmup_count": 5,
+    "local_hbm_size": 1073741824,
+    "sync_port": 45231,
+    "sync_timeout": 3600.0,
+    "phases": [
+      "D2rD",
+      "D2rH",
+      "H2rD",
+      "H2rH",
+      "rD2D",
+      "rH2D",
+      "rD2H",
+      "rH2H"
+    ],
+    "log": null,
+    "backend": "bm",
+    "transfer_size": 65536,
+    "deployment_mode": "in_process",
+    "pair_count": 4,
+    "batches": [
+      {
+        "block_size_bytes": 256,
+        "batch_size": 256
+      },
+      {
+        "block_size_bytes": 512,
+        "batch_size": 128
+      },
+      {
+        "block_size_bytes": 1024,
+        "batch_size": 64
+      },
+      {
+        "block_size_bytes": 2048,
+        "batch_size": 32
+      },
+      {
+        "block_size_bytes": 4096,
+        "batch_size": 16
+      },
+      {
+        "block_size_bytes": 8192,
+        "batch_size": 8
+      },
+      {
+        "block_size_bytes": 16384,
+        "batch_size": 4
+      },
+      {
+        "block_size_bytes": 32768,
+        "batch_size": 2
+      },
+      {
+        "block_size_bytes": 65536,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 131072,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 262144,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 524288,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 1048576,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 2097152,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 4194304,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 8388608,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 16777216,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 33554432,
+        "batch_size": 1
+      },
+      {
+        "block_size_bytes": 67108864,
+        "batch_size": 1
+      }
+    ]
+  },
+  "matrix": [
+    {
+      "block_size_bytes": 256,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.339274543767199
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.3350179597074232
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.3442658667207831
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.3350982770783383
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.3156399331130606
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.32536473766093654
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.32489716328373475
+    },
+    {
+      "block_size_bytes": 256,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.32453073218978934
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.49080291659308495
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.4749083217452337
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.4833345258549887
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.47669478767076473
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.4511355647706491
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.44361130839202556
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.4471411281125401
+    },
+    {
+      "block_size_bytes": 512,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.4493319783990727
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.6047485539553944
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.5933453254135369
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.604440607346055
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.6009803498895909
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.5657336706475911
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.5568896706648542
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.5584155701791852
+    },
+    {
+      "block_size_bytes": 1024,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.5600431483625117
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.6963708019313923
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.67199798914732
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.688821544320703
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.6823474853107808
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.6297033997412973
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.6234796877173463
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.6278845831074247
+    },
+    {
+      "block_size_bytes": 2048,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.6356487691068341
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.7425141770945425
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.7241037924966913
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.7191358376880314
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.734507155111288
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.66404627405578
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.6633482255922117
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.6727945254446466
+    },
+    {
+      "block_size_bytes": 4096,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.6797061838095252
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.7392340043518856
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.7544995070157001
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.7701083224342373
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.7667901767902713
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.6932129628168727
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.6914706262507401
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.7020011322276525
+    },
+    {
+      "block_size_bytes": 8192,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.7082608145962234
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.8036378815742976
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.7369958846718414
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.7589697818092951
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.7914823195172196
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.6833159642369133
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.6886044060733404
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.7128548607441546
+    },
+    {
+      "block_size_bytes": 16384,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.7147707877827134
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.796900038931809
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.8004163660147843
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.795913230761341
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.8016409135891948
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.7159578563592189
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.7109591675668188
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.7111659448435009
+    },
+    {
+      "block_size_bytes": 32768,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.7277562243424852
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.8204463603016771
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.8064562689511549
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.80990219398905
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.8134409154670735
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.7760994482514876
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.7585958092220741
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.7914485605572894
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.7734788783634645
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "D2rD",
+      "bandwidth_gbps": 1.5752554136229087
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "D2rH",
+      "bandwidth_gbps": 1.574231021102254
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "H2rD",
+      "bandwidth_gbps": 1.5519024343518926
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "H2rH",
+      "bandwidth_gbps": 1.570144174610391
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "rD2D",
+      "bandwidth_gbps": 1.4860390570150739
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "rH2D",
+      "bandwidth_gbps": 1.4809832100245441
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "rD2H",
+      "bandwidth_gbps": 1.510642607318156
+    },
+    {
+      "block_size_bytes": 131072,
+      "direction": "rH2H",
+      "bandwidth_gbps": 1.5188417266095948
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "D2rD",
+      "bandwidth_gbps": 2.9784196558659026
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "D2rH",
+      "bandwidth_gbps": 2.9578283414129882
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "H2rD",
+      "bandwidth_gbps": 2.8882162865194947
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "H2rH",
+      "bandwidth_gbps": 2.927776589429943
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "rD2D",
+      "bandwidth_gbps": 2.814966976309495
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "rH2D",
+      "bandwidth_gbps": 2.7795802695660505
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "rD2H",
+      "bandwidth_gbps": 2.838598485693485
+    },
+    {
+      "block_size_bytes": 262144,
+      "direction": "rH2H",
+      "bandwidth_gbps": 2.8722410935378093
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "D2rD",
+      "bandwidth_gbps": 5.275905970355212
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "D2rH",
+      "bandwidth_gbps": 5.264748918149645
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "H2rD",
+      "bandwidth_gbps": 4.894238811345353
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "H2rH",
+      "bandwidth_gbps": 5.21852837000773
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "rD2D",
+      "bandwidth_gbps": 5.024363655275588
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "rH2D",
+      "bandwidth_gbps": 4.973736492472251
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "rD2H",
+      "bandwidth_gbps": 5.069153279844217
+    },
+    {
+      "block_size_bytes": 524288,
+      "direction": "rH2H",
+      "bandwidth_gbps": 5.056892769734939
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "D2rD",
+      "bandwidth_gbps": 8.732788790782548
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "D2rH",
+      "bandwidth_gbps": 8.45371557045672
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "H2rD",
+      "bandwidth_gbps": 8.386180576454425
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "H2rH",
+      "bandwidth_gbps": 8.206889119023774
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "rD2D",
+      "bandwidth_gbps": 8.336292467235142
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "rH2D",
+      "bandwidth_gbps": 8.175838774385367
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "rD2H",
+      "bandwidth_gbps": 8.286064714558725
+    },
+    {
+      "block_size_bytes": 1048576,
+      "direction": "rH2H",
+      "bandwidth_gbps": 8.132553095559095
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "D2rD",
+      "bandwidth_gbps": 12.74878892826461
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "D2rH",
+      "bandwidth_gbps": 12.083512133840125
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "H2rD",
+      "bandwidth_gbps": 12.111899194834056
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "H2rH",
+      "bandwidth_gbps": 11.728308817036512
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "rD2D",
+      "bandwidth_gbps": 12.364483549175787
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "rH2D",
+      "bandwidth_gbps": 11.889654333681575
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "rD2H",
+      "bandwidth_gbps": 11.92038479602283
+    },
+    {
+      "block_size_bytes": 2097152,
+      "direction": "rH2H",
+      "bandwidth_gbps": 11.706647714937906
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "D2rD",
+      "bandwidth_gbps": 16.844319098710926
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "D2rH",
+      "bandwidth_gbps": 15.2287731959596
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "H2rD",
+      "bandwidth_gbps": 15.477957933197327
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "H2rH",
+      "bandwidth_gbps": 14.580654489132717
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "rD2D",
+      "bandwidth_gbps": 16.221727280574914
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "rH2D",
+      "bandwidth_gbps": 15.311761397857929
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "rD2H",
+      "bandwidth_gbps": 15.321540141452894
+    },
+    {
+      "block_size_bytes": 4194304,
+      "direction": "rH2H",
+      "bandwidth_gbps": 14.735179273063165
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "D2rD",
+      "bandwidth_gbps": 19.91032756771564
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "D2rH",
+      "bandwidth_gbps": 17.845119593817117
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "H2rD",
+      "bandwidth_gbps": 18.174705662703577
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "H2rH",
+      "bandwidth_gbps": 16.587888661236807
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "rD2D",
+      "bandwidth_gbps": 19.574562873762034
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "rH2D",
+      "bandwidth_gbps": 17.844618793385525
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "rD2H",
+      "bandwidth_gbps": 17.80599268655837
+    },
+    {
+      "block_size_bytes": 8388608,
+      "direction": "rH2H",
+      "bandwidth_gbps": 16.840133295940387
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "D2rD",
+      "bandwidth_gbps": 21.869285488625266
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "D2rH",
+      "bandwidth_gbps": 19.33215340871806
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "H2rD",
+      "bandwidth_gbps": 19.87786606844356
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "H2rH",
+      "bandwidth_gbps": 18.23057411511398
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "rD2D",
+      "bandwidth_gbps": 21.7745087027139
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "rH2D",
+      "bandwidth_gbps": 19.588814035603434
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "rD2H",
+      "bandwidth_gbps": 19.32079829557055
+    },
+    {
+      "block_size_bytes": 16777216,
+      "direction": "rH2H",
+      "bandwidth_gbps": 18.223596558514533
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "D2rD",
+      "bandwidth_gbps": 23.075219535200418
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "D2rH",
+      "bandwidth_gbps": 20.260158482899296
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "H2rD",
+      "bandwidth_gbps": 20.704513290632228
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "H2rH",
+      "bandwidth_gbps": 19.090697591389297
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "rD2D",
+      "bandwidth_gbps": 23.00859159662665
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "rH2D",
+      "bandwidth_gbps": 20.613324904240102
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "rD2H",
+      "bandwidth_gbps": 20.215074349150164
+    },
+    {
+      "block_size_bytes": 33554432,
+      "direction": "rH2H",
+      "bandwidth_gbps": 18.832880419739947
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "D2rD",
+      "bandwidth_gbps": 23.775200175153714
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "D2rH",
+      "bandwidth_gbps": 20.731479350471403
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "H2rD",
+      "bandwidth_gbps": 21.207151225800224
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "H2rH",
+      "bandwidth_gbps": 19.253306437097223
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "rD2D",
+      "bandwidth_gbps": 23.73553972900041
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "rH2D",
+      "bandwidth_gbps": 21.17386324643107
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "rD2H",
+      "bandwidth_gbps": 20.72071408852915
+    },
+    {
+      "block_size_bytes": 67108864,
+      "direction": "rH2H",
+      "bandwidth_gbps": 19.30213222359657
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions: D2rH, rH2D
+  NPU cards (physical): 0, 1, 2, 3, 4, 5, 6, 7
+  Local Providers: 1
+  Local Proxies: 8
+  DRAM per Provider: 4G
+  Config store: tcp://127.0.0.1:45100
+  Local NIC: tcp://127.0.0.1:45102
+  Block size: 256B, 512B, 1K, 2K, 4K, 8K, 16K, 32K, 64K, 128K, 256K, 512K, 1M, 2M, 4M, 8M, 16M, 32M, 64M
+  Batch size: auto (128M target per copy, at least 1 block)
+  Copy count: 100
+  Warmup count: 5
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================

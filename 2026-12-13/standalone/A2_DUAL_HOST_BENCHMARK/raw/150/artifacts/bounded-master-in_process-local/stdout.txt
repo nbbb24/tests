@@ -1,0 +1,46 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions: D2rD, D2rH, H2rD, H2rH, rD2D, rH2D, rD2H, rH2H
+  NPU cards (physical): 0, 1, 2, 3, 4, 5, 6, 7
+  Config store: tcp://127.0.0.1:45210
+  Local NIC: tcp://127.0.0.1:45212
+  Block size: 256B, 512B, 1K, 2K, 4K, 8K, 16K, 32K, 64K, 128K, 256K, 512K, 1M, 2M, 4M, 8M, 16M, 32M, 64M
+  Batch size: auto (64K target per copy, at least 1 block)
+  Copy count: 100
+  Warmup count: 5
+  HBM per rank: 1G
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 7
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 4
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 2
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 1
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 5
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 5
+2026-12-13 15:43:18 ERROR [SMEM smem_tcp_config_store_server.cpp:2154 SendControlToRank] SendControlToRank: no link for rankId: 2
+
++-------+------------+------------+------------+------------+------------+------------+------------+------------+
+| Block | D2rD(GB/s) | D2rH(GB/s) | H2rD(GB/s) | H2rH(GB/s) | rD2D(GB/s) | rH2D(GB/s) | rD2H(GB/s) | rH2H(GB/s) |
++-------+------------+------------+------------+------------+------------+------------+------------+------------+
+| 256B  | 0.327      | 0.332      | 0.339      | 0.332      | 0.056      | 0.060      | 0.218      | 0.219      |
+| 512B  | 0.481      | 0.477      | 0.482      | 0.474      | 0.111      | 0.109      | 0.325      | 0.326      |
+| 1K    | 0.607      | 0.581      | 0.600      | 0.604      | 0.188      | 0.181      | 0.429      | 0.433      |
+| 2K    | 0.692      | 0.693      | 0.686      | 0.690      | 0.282      | 0.278      | 0.523      | 0.519      |
+| 4K    | 0.742      | 0.726      | 0.734      | 0.742      | 0.378      | 0.376      | 0.597      | 0.600      |
+| 8K    | 0.782      | 0.786      | 0.727      | 0.768      | 0.450      | 0.463      | 0.640      | 0.639      |
+| 16K   | 0.793      | 0.802      | 0.785      | 0.790      | 0.504      | 0.516      | 0.664      | 0.656      |
+| 32K   | 0.802      | 0.810      | 0.801      | 0.800      | 0.708      | 0.709      | 0.738      | 0.722      |
+| 64K   | 0.802      | 0.816      | 0.805      | 0.804      | 0.758      | 0.769      | 0.746      | 0.751      |
+| 128K  | 1.515      | 1.584      | 1.552      | 1.568      | 1.483      | 1.483      | 1.524      | 1.494      |
+| 256K  | 2.945      | 2.983      | 2.862      | 2.851      | 2.782      | 2.797      | 2.849      | 2.759      |
+| 512K  | 5.247      | 5.249      | 4.916      | 4.872      | 4.998      | 4.873      | 4.957      | 4.857      |
+| 1M    | 8.639      | 8.299      | 7.669      | 7.466      | 8.275      | 7.495      | 7.839      | 6.718      |
+| 2M    | 12.788     | 11.219     | 10.318     | 9.442      | 12.285     | 10.830     | 10.458     | 9.128      |
+| 4M    | 16.642     | 12.932     | 12.400     | 10.219     | 16.421     | 12.576     | 12.590     | 10.413     |
+| 8M    | 19.819     | 14.105     | 14.220     | 10.783     | 19.645     | 14.018     | 14.197     | 10.673     |
+| 16M   | 21.909     | 14.927     | 14.864     | 10.876     | 21.797     | 14.823     | 14.953     | 10.835     |
+| 32M   | 23.133     | 15.411     | 15.463     | 10.914     | 22.973     | 15.359     | 15.457     | 10.863     |
+| 64M   | 23.780     | 15.626     | 15.684     | 10.929     | 23.748     | 15.614     | 15.682     | 10.880     |
++-------+------------+------------+------------+------------+------------+------------+------------+------------+
