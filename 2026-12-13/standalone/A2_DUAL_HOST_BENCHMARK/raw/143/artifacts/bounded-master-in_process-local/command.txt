@@ -1,1 +1,0 @@
-mfcli benchmark --device 0-7 --block-size 256B:64M --warmup-count 5 --copy-count 100 --transfer-size 64K --direction all --deployment-mode in_process --protocol device_rdma --ip tcp://127.0.0.1:45210 --nic tcp://127.0.0.1:45212 --result /mf-test/artifacts/bounded-master-in_process-local/result.json 

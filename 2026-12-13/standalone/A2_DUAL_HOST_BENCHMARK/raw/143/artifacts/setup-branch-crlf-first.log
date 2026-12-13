@@ -1,8 +1,0 @@
-STAGE build branch UTC=2026-12-14T15:17:06Z
-script/build_and_pack_run.sh: line 11: $'\r': command not found
-script/build_and_pack_run.sh: line 12: set: -: invalid option
-set: usage: set [-abefhkmnptuvxBCHP] [-o option-name] [--] [arg ...]
-script/build_and_pack_run.sh: line 15: $'\r': command not found
-script/build_and_pack_run.sh: line 29: $'\r': command not found
-script/build_and_pack_run.sh: line 30: syntax error near unexpected token `$'{\r''
-script/build_and_pack_run.sh: line 30: `show_help() {'

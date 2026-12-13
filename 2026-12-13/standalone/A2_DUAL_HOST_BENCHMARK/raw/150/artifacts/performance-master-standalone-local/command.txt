@@ -1,1 +1,0 @@
-mfcli benchmark --device 0-7 --block-size 256B:64M --warmup-count 5 --copy-count 100 --direction all --deployment-mode standalone --protocol device_rdma --ip tcp://127.0.0.1:44980 --nic tcp://127.0.0.1:44982 --result /mf-test/artifacts/performance-master-standalone-local/result.json 
