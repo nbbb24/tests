@@ -1,0 +1,1 @@
+python3 /mf-test/scalar-copy.py benchmark bm --device 0\,1 --block-size 64K --warmup-count 0 --copy-count 1 --batch-size 1 --log 1 --direction all --deployment-mode standalone --protocol device_rdma --ip tcp://192.168.41.150:44940 --nic tcp://192.168.41.150:44942 --result /mf-test/artifacts/functional-master-standalone-cross/result.json 

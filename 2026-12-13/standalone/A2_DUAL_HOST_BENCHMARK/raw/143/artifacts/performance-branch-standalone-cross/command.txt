@@ -1,0 +1,1 @@
+mfcli benchmark --device 0-7 --block-size 256B:64M --warmup-count 5 --copy-count 100 --direction all --deployment-mode standalone --protocol device_rdma --ip tcp://192.168.41.150:45040 --nic tcp://192.168.41.143:45042 --result /mf-test/artifacts/performance-branch-standalone-cross/result.json 

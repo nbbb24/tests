@@ -1,0 +1,36 @@
+[W1214 15:32:33.217336510 socket.cpp:207] [c10d] The hostname of the client socket cannot be retrieved. err=-3
+[W1214 15:32:43.607703860 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.607775380 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.618518000 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.635902590 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.645404110 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.652742210 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.657907480 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1214 15:32:43.671063770 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+2026-12-14 15:33:10,483 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=10 device=0 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,483 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=14 device=4 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,483 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=17 device=7 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,484 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=16 device=6 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,484 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=11 device=1 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,484 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=9 device=Provider error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,485 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=13 device=3 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,485 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=15 device=5 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14 15:33:10,485 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=12 device=2 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=9 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=9 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=10 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=10 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=11 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=11 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=12 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=12 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=13 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=13 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=14 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=14 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=15 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=15 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=16 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=16 error=process exited with code 1
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=17 error=peer failed: rank=7: direction=D2rH block_size=256 peer=9: warmup copy_data_batch failed, ret=-1, detail=
+2026-12-14T15:33:11+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=17 error=process exited with code 1

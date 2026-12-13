@@ -1,0 +1,1 @@
+python3 /mf-test/scalar-copy.py benchmark bm --device 0\,1 --block-size 64K --warmup-count 0 --copy-count 1 --batch-size 1 --log 1 --direction all --deployment-mode in_process --protocol device_rdma --ip tcp://192.168.41.150:44950 --nic tcp://192.168.41.143:44952 --result /mf-test/artifacts/functional-master-in_process-cross/result.json 

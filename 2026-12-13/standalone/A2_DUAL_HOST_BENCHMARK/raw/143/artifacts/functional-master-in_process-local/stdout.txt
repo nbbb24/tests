@@ -1,0 +1,203 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions: D2rD, D2rH, H2rD, H2rH, rD2D, rH2D, rD2H, rH2H
+  NPU cards (physical): 0, 1
+  Config store: tcp://127.0.0.1:44910
+  Local NIC: tcp://127.0.0.1:44912
+  Block size: 64K
+  Batch size: 1
+  Copy count: 1
+  Warmup count: 0
+  HBM per rank: 1G
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================
+2026-12-14 15:22:46.849867 TRACE [5426-5426][SMEM smem.cpp:45 smem_init] smem init successfully, library version: 1.5.0, build time: Dec 14 2026 15:18:47, commit: 
+2026-12-14 15:22:46.850081 INFO [5426-5426][SMEM smem_group_command_async_dispatcher.cpp:82 Start] SmemGroupCommandAsyncDispatcher Started, localRankId=0
+2026-12-14 15:22:46.850203 INFO [5426-5449][SMEM smem_group_command_async_dispatcher.cpp:162 BackgroundThread] SmemGroupCommandAsyncDispatcher::BackgroundThread enter.
+2026-12-14 15:22:46.850219 TRACE [5426-5450][AccLink acc_tcp_link_delay_cleanup.h:116 RunInThread] AccDelay cleanup thread thread started
+2026-12-14 15:22:46.850329 TRACE [5426-5451][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 0, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.850447 TRACE [5426-5452][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 1, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.850736 TRACE [5426-5453][AccLink acc_tcp_listener.cpp:147 RunInThread] Acc listener accept thread for 127.0.0.1:44910 start ...
+2026-12-14 15:22:46.851026 INFO [5426-5426][SMEM smem_tcp_config_store.cpp:319 Startup] start store server success, ip:127.0.0.1:44910
+2026-12-14 15:22:46.851126 TRACE [5426-5459][AccLink acc_tcp_link_delay_cleanup.h:116 RunInThread] AccDelay cleanup thread thread started
+2026-12-14 15:22:46.851239 TRACE [5426-5460][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 0, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.851371 TRACE [5426-5461][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 1, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.851448 INFO [5426-5426][AccLink acc_tcp_server_default.cpp:565 ConnectToPeerServer] Trying to connect to 127.0.0.1:44910
+2026-12-14 15:22:46.851737 TRACE [5426-5453][AccLink acc_tcp_listener.cpp:221 ProcessNewConnection] Connected from 127.0.0.1:55802 successfully, ssl disable
+2026-12-14 15:22:46.851754 TRACE [5426-5453][SMEM smem_tcp_config_store_server.cpp:335 LinkConnectedHandler] l:1 ws:2 r:0 rec:0 ud:0
+2026-12-14 15:22:46.851759 TRACE [5426-5453][SMEM smem_tcp_config_store_server.cpp:284 CanReceiveNewLink] change server state from INITED to NORMAL
+2026-12-14 15:22:46.851767 INFO [5426-5453][SMEM smem_tcp_config_store_server.cpp:1685 PersistAliveRankIds] PersistRanks n=1 dist=0
+2026-12-14 15:22:46.851830 TRACE [5426-5426][AccLink acc_tcp_server_default.cpp:759 Handshake] Connect to 127.0.0.1:44910 successfully, with ssl disable
+2026-12-14 15:22:46.851888 INFO [5426-5426][SMEM smem_tcp_config_store.cpp:328 Startup] connect store success, ip:127.0.0.1:44910
+2026-12-14 15:22:46.851900 INFO [5426-5426][SMEM smem_tcp_config_store.cpp:903 SetRankId] Set rankId: 0
+2026-12-14 15:22:46.851922 TRACE [5426-5426][SMEM smem_bm_entry_manager.cpp:92 Initialize] initialize store(tcp://127.0.0.1:44910) world size(2) device(0) OK.
+2026-12-14 15:22:46.851957 WARN [5426-5426][HYBM hybm_gva_version.cpp:44 LoadValueFromFile] driver version path is not a valid real path:/etc/ascend_install.info
+2026-12-14 15:22:46.851963 INFO [5426-5426][HYBM hybm_gva_version.cpp:83 CastDriverVersion] cannot found version file in /etc/ascend_install.info, use path:/usr/local/Ascend
+2026-12-14 15:22:46.852062 TRACE [5427-5427][SMEM smem.cpp:45 smem_init] smem init successfully, library version: 1.5.0, build time: Dec 14 2026 15:18:47, commit: 
+2026-12-14 15:22:46.852214 INFO [5426-5426][HYBM hybm_gva_version.cpp:89 CastDriverVersion] get driver verison:V100R001C12SPC003B200
+2026-12-14 15:22:46.852229 INFO [5426-5426][HYBM hybm_gva_version.cpp:181 HalGvaPrecheck] Driver version V5 found
+2026-12-14 15:22:46.852327 INFO [5427-5427][SMEM smem_group_command_async_dispatcher.cpp:82 Start] SmemGroupCommandAsyncDispatcher Started, localRankId=1
+2026-12-14 15:22:46.852369 INFO [5427-5463][SMEM smem_group_command_async_dispatcher.cpp:162 BackgroundThread] SmemGroupCommandAsyncDispatcher::BackgroundThread enter.
+2026-12-14 15:22:46.852517 WARN [5426-5426][HYBM dl_hal_api.cpp:78 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_init, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_init
+2026-12-14 15:22:46.852529 WARN [5426-5426][HYBM dl_hal_api.cpp:79 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_affinity_cpu_info_by_dev_id, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_affinity_cpu_info_by_dev_id
+2026-12-14 15:22:46.852535 WARN [5426-5426][HYBM dl_hal_api.cpp:81 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_urma_device_cnt, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_urma_device_cnt
+2026-12-14 15:22:46.852541 WARN [5426-5426][HYBM dl_hal_api.cpp:82 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_eid_list_by_urma_dev_index, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_eid_list_by_urma_dev_index
+2026-12-14 15:22:46.852546 WARN [5426-5426][HYBM dl_hal_api.cpp:84 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_device_pcie_info, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_device_pcie_info
+2026-12-14 15:22:46.852550 WARN [5426-5426][HYBM dl_hal_api.cpp:86 LoadDcmiLibrary] DCMI v2 interface is unavailable in [libdcmi.so], DCMI dependent features are disabled
+2026-12-14 15:22:46.852561 TRACE [5427-5464][AccLink acc_tcp_link_delay_cleanup.h:116 RunInThread] AccDelay cleanup thread thread started
+2026-12-14 15:22:46.852655 TRACE [5427-5465][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 0, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.852729 INFO [5426-5426][HYBM dl_hccp_api.cpp:152 LoadLibrary] LoadLibrary for DlHccpApi success
+2026-12-14 15:22:46.852742 INFO [5426-5426][HYBM dl_hccl_api.cpp:52 LoadLibrary] LoadLibrary for DlHcclApi success
+2026-12-14 15:22:46.852788 TRACE [5427-5466][AccLink acc_tcp_worker.cpp:179 RunInThread] Worker [name AccWrk, index 1, cpu -1, thread-priority 0, poll-timeout-ms 500] progress thread started
+2026-12-14 15:22:46.852988 INFO [5427-5427][AccLink acc_tcp_server_default.cpp:565 ConnectToPeerServer] Trying to connect to 127.0.0.1:44910
+2026-12-14 15:22:46.853161 TRACE [5426-5453][AccLink acc_tcp_listener.cpp:221 ProcessNewConnection] Connected from 127.0.0.1:55804 successfully, ssl disable
+2026-12-14 15:22:46.853180 TRACE [5426-5453][SMEM smem_tcp_config_store_server.cpp:335 LinkConnectedHandler] l:2 ws:2 r:1 rec:0 ud:0
+2026-12-14 15:22:46.853188 INFO [5426-5453][SMEM smem_tcp_config_store_server.cpp:1685 PersistAliveRankIds] PersistRanks n=2 dist=0
+2026-12-14 15:22:46.853251 TRACE [5427-5427][AccLink acc_tcp_server_default.cpp:759 Handshake] Connect to 127.0.0.1:44910 successfully, with ssl disable
+2026-12-14 15:22:46.853346 INFO [5427-5427][SMEM smem_tcp_config_store.cpp:328 Startup] connect store success, ip:127.0.0.1:44910
+2026-12-14 15:22:46.853359 INFO [5427-5427][SMEM smem_tcp_config_store.cpp:903 SetRankId] Set rankId: 1
+2026-12-14 15:22:46.853369 TRACE [5427-5427][SMEM smem_bm_entry_manager.cpp:92 Initialize] initialize store(tcp://127.0.0.1:44910) world size(2) device(1) OK.
+2026-12-14 15:22:46.853394 WARN [5427-5427][HYBM hybm_gva_version.cpp:44 LoadValueFromFile] driver version path is not a valid real path:/etc/ascend_install.info
+2026-12-14 15:22:46.853401 INFO [5427-5427][HYBM hybm_gva_version.cpp:83 CastDriverVersion] cannot found version file in /etc/ascend_install.info, use path:/usr/local/Ascend
+2026-12-14 15:22:46.853440 INFO [5427-5427][HYBM hybm_gva_version.cpp:89 CastDriverVersion] get driver verison:V100R001C12SPC003B200
+2026-12-14 15:22:46.853454 INFO [5427-5427][HYBM hybm_gva_version.cpp:181 HalGvaPrecheck] Driver version V5 found
+2026-12-14 15:22:46.853925 WARN [5427-5427][HYBM dl_hal_api.cpp:78 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_init, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_init
+2026-12-14 15:22:46.853936 WARN [5427-5427][HYBM dl_hal_api.cpp:79 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_affinity_cpu_info_by_dev_id, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_affinity_cpu_info_by_dev_id
+2026-12-14 15:22:46.853942 WARN [5427-5427][HYBM dl_hal_api.cpp:81 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_urma_device_cnt, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_urma_device_cnt
+2026-12-14 15:22:46.853948 WARN [5427-5427][HYBM dl_hal_api.cpp:82 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_eid_list_by_urma_dev_index, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_eid_list_by_urma_dev_index
+2026-12-14 15:22:46.853954 WARN [5427-5427][HYBM dl_hal_api.cpp:84 LoadDcmiLibrary] Unable to call dlsym to load dcmiv2_get_device_pcie_info, reason: /usr/local/Ascend/driver/lib64/driver/libdcmi.so: undefined symbol: dcmiv2_get_device_pcie_info
+2026-12-14 15:22:46.853958 WARN [5427-5427][HYBM dl_hal_api.cpp:86 LoadDcmiLibrary] DCMI v2 interface is unavailable in [libdcmi.so], DCMI dependent features are disabled
+2026-12-14 15:22:46.854176 INFO [5427-5427][HYBM dl_hccp_api.cpp:152 LoadLibrary] LoadLibrary for DlHccpApi success
+2026-12-14 15:22:46.854190 INFO [5427-5427][HYBM dl_hccl_api.cpp:52 LoadLibrary] LoadLibrary for DlHcclApi success
+2026-12-14 15:22:46.855546 WARN [5426-5426][HYBM dl_hybm_aiv_direct_sdma.cpp:64 TryLoadLibrary] /mf-test/master/venv/lib/python3.12/site-packages/memfabric_hybrid/lib get AIV Direct SDMA library path failed
+2026-12-14 15:22:46.855973 WARN [5426-5426][HYBM dl_hcom_api.cpp:113 LoadLibrary] Unable to open library [libhcom.so], libhcom.so: cannot open shared object file: No such file or directory; libhcom.so.0: cannot open shared object file: No such file or directory
+2026-12-14 15:22:46.856661 WARN [5426-5426][HYBM hybm_entry.cpp:92 hybm_init] init ptracer module not successful, result: -1, msg: create dir @/var/log/memfabric_hybrid/ failed, errno 30
+2026-12-14 15:22:46.856677 INFO [5426-5426][HYBM hybm_gva.cpp:82 hybm_init_hbm_gva] Success get deviceId: 0, logicDeviceId: 0 sco:1 ver:3
+2026-12-14 15:22:46.856688 TRACE [5426-5426][HYBM hybm_entry.cpp:108 hybm_init] hybm init successfully, library version: 1.5.0, build time: Dec 14 2026 15:18:14, commit: , deviceId: 0
+2026-12-14 15:22:46.856694 TRACE [5426-5426][SMEM smem_bm.cpp:123 smem_bm_init] smem_bm_init success.  config_ip: tcp://127.0.0.1:44910
+2026-12-14 15:22:46.856826 INFO [5426-5426][SMEM smem_bm_entry.cpp:148 Initialize] BM rank role derived from local memory: role=provider (localDRAM=4294967296, localHBM=1073741824); two proxy ranks never link
+2026-12-14 15:22:46.856945 INFO [5426-5426][SMEM smem_bm_entry.cpp:765 SetupGroupManagerCallbacks] SmemBmEntry callbacks setup, rank 0
+2026-12-14 15:22:46.856959 WARN [5426-5426][HYBM hybm_entity_tag_info.cpp:55 TagInfoInit] Protocol layer config is empty, fall back to legacy op selection, rankId:0
+2026-12-14 15:22:46.856969 TRACE [5426-5426][HYBM hybm_entity_default.cpp:96 InitTagManager] Success to init tag manager legacy data op type:4 rankId:0
+2026-12-14 15:22:46.856975 TRACE [5426-5426][HYBM hybm_entity_default.cpp:1964 InitHbmSegment] create entity global unified memory space.
+2026-12-14 15:22:46.857162 WARN [5427-5427][HYBM dl_hybm_aiv_direct_sdma.cpp:64 TryLoadLibrary] /mf-test/master/venv/lib/python3.12/site-packages/memfabric_hybrid/lib get AIV Direct SDMA library path failed
+2026-12-14 15:22:46.857472 INFO [5426-5426][HYBM compose_transport_manager.cpp:177 OpenTransport] useHcomm=false (hcommEnabled=0, ACL >= 1.17 i.e. CANN >= 9.1 required)
+2026-12-14 15:22:46.857480 INFO [5426-5426][HYBM compose_transport_manager.cpp:192 OpenTransport] using native device RDMA transport
+2026-12-14 15:22:46.857653 WARN [5427-5427][HYBM dl_hcom_api.cpp:113 LoadLibrary] Unable to open library [libhcom.so], libhcom.so: cannot open shared object file: No such file or directory; libhcom.so.0: cannot open shared object file: No such file or directory
+2026-12-14 15:22:46.858344 WARN [5427-5427][HYBM hybm_entry.cpp:92 hybm_init] init ptracer module not successful, result: -1, msg: create dir @/var/log/memfabric_hybrid/ failed, errno 30
+2026-12-14 15:22:46.858360 INFO [5427-5427][HYBM hybm_gva.cpp:82 hybm_init_hbm_gva] Success get deviceId: 1, logicDeviceId: 1 sco:1 ver:3
+2026-12-14 15:22:46.858371 TRACE [5427-5427][HYBM hybm_entry.cpp:108 hybm_init] hybm init successfully, library version: 1.5.0, build time: Dec 14 2026 15:18:14, commit: , deviceId: 1
+2026-12-14 15:22:46.858376 TRACE [5427-5427][SMEM smem_bm.cpp:123 smem_bm_init] smem_bm_init success.  config_ip: tcp://127.0.0.1:44910
+2026-12-14 15:22:46.858588 INFO [5427-5427][SMEM smem_bm_entry.cpp:148 Initialize] BM rank role derived from local memory: role=provider (localDRAM=4294967296, localHBM=1073741824); two proxy ranks never link
+2026-12-14 15:22:46.858707 INFO [5427-5427][SMEM smem_bm_entry.cpp:765 SetupGroupManagerCallbacks] SmemBmEntry callbacks setup, rank 1
+2026-12-14 15:22:46.858720 WARN [5427-5427][HYBM hybm_entity_tag_info.cpp:55 TagInfoInit] Protocol layer config is empty, fall back to legacy op selection, rankId:1
+2026-12-14 15:22:46.858732 TRACE [5427-5427][HYBM hybm_entity_default.cpp:96 InitTagManager] Success to init tag manager legacy data op type:4 rankId:1
+2026-12-14 15:22:46.858737 TRACE [5427-5427][HYBM hybm_entity_default.cpp:1964 InitHbmSegment] create entity global unified memory space.
+2026-12-14 15:22:46.858931 INFO [5427-5427][HYBM compose_transport_manager.cpp:177 OpenTransport] useHcomm=false (hcommEnabled=0, ACL >= 1.17 i.e. CANN >= 9.1 required)
+2026-12-14 15:22:46.858938 INFO [5427-5427][HYBM compose_transport_manager.cpp:192 OpenTransport] using native device RDMA transport
+2026-12-14 15:22:50.034981 TRACE [5426-5426][HYBM device_rdma_transport_manager.cpp:755 RaRdevInit] initialize RDev success.
+2026-12-14 15:22:50.035869 TRACE [5426-5426][HYBM device_rdma_transport_manager.cpp:147 OpenDevice] open device with TransportOptions(rankId=0, count=2, scene=1, nic=tcp://127.0.0.1:44912) success.
+2026-12-14 15:22:50.035884 TRACE [5426-5426][HYBM compose_transport_manager.cpp:266 OpenDevice] Success to open device rankId:0 protocol:4 nic:device#tcp://10.20.2.10:44912;
+2026-12-14 15:22:50.039561 INFO [5426-5426][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x8000000, ownership: local, memType: HOST, deviceVa: 0x6fff7e00000, hostVa: 0x12c1c0000000}
+2026-12-14 15:22:50.041700 INFO [5426-5426][HYBM hybm_data_op_device_rdma.cpp:167 RegisterSwapMemory] RDMA swap ready, rankId: 0 addr: 0x12c1c0000000 size: 134217728 flags: 8
+2026-12-14 15:22:50.041710 INFO [5426-5426][HYBM hybm_data_op_device_rdma.cpp:124 InitLocalCopyWrapper] local copy initialized, rankId: 0
+2026-12-14 15:22:50.041723 INFO [5426-5426][HYBM hybm_entity_default.cpp:129 Initialize] node identity localIp=<invalid> metaIp=<invalid> role=default rank=0
+2026-12-14 15:22:50.041732 INFO [5426-5426][HYBM hybm_entity_default.cpp:131 Initialize] Initialize success: deviceId: 0, rankId: 0, rankCount: 2, maxHBMSize: 1073741824, maxDRAMSize: 4294967296, deviceVASpace: 1073741824, hostVASpace: 4294967296, bmType: HOST_INITIATE, memType: BUTT, bmDataOpType: 4, scene: DEFAULT, enable56BitsGva: 1, clusterRole: DEFAULT, deploymentMode: 0, flags: 255, dramShmFd: -1, transUrl: tcp://127.0.0.1:44912, tag: , tagOpInfo: , tlsOption: TlsConfig{enable: 0}
+2026-12-14 15:22:50.042070 INFO [5426-5426][HYBM hybm_data_operator.h:109 UpdateGvaSpace] update type DEVICE, gva:0x100000000000000, space:1073741824, rankCnt:2
+2026-12-14 15:22:50.042085 INFO [5426-5426][HYBM hybm_conn_based_segment.cpp:159 ReserveMemorySpace] conn based segment reserved, rankId:0 rankCnt:2 base:0x100000080000000 windowSize:4294967296 totalSize:8589934592
+2026-12-14 15:22:50.042090 INFO [5426-5426][HYBM hybm_data_operator.h:109 UpdateGvaSpace] update type HOST, gva:0x100000080000000, space:4294967296, rankCnt:2
+2026-12-14 15:22:50.042804 INFO [5426-5426][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000000000000, size: 0x40000000, ownership: local, memType: DEVICE, deviceVa: 0x2a0040000000, hostVa: 0x2a0040000000}
+2026-12-14 15:22:50.042922 TRACE [5426-5426][HYBM hybm_vmm_based_segment.cpp:486 ExportInner] Success to export vmm segment info rank:0 superPodId:4294967295 serverId:3372643277 devId:0 segType:0 size:1073741824
+2026-12-14 15:22:50.043261 INFO [5426-5426][HYBM hybm_vmm_based_segment.cpp:306 AllocLocalMemory] Alloc mem success, type:DEVICE addr:[va:0x2a0040000000,info:{gva: 0x100000000000000, LD, deviceVa: 0x2a0040000000, hostVa: 0x2a0040000000}] size:1073741824 flag:255
+2026-12-14 15:22:50.043835 INFO [5426-5426][HYBM device_rdma_transport_manager.cpp:252 QueryMemoryKey] Success to query memory key rank:0 addr:100000000000000 size:40000000
+2026-12-14 15:22:50.044106 WARN [5426-5426][HYBM hybm_conn_based_segment.cpp:698 AllocMemory] Unable to alloc size:4294967296 with hugepage via mmap, error: 12, Cannot allocate memory
+2026-12-14 15:22:50.049212 TRACE [5427-5427][HYBM device_rdma_transport_manager.cpp:755 RaRdevInit] initialize RDev success.
+2026-12-14 15:22:50.049839 TRACE [5427-5427][HYBM device_rdma_transport_manager.cpp:147 OpenDevice] open device with TransportOptions(rankId=1, count=2, scene=1, nic=tcp://127.0.0.1:44912) success.
+2026-12-14 15:22:50.049856 TRACE [5427-5427][HYBM compose_transport_manager.cpp:266 OpenDevice] Success to open device rankId:1 protocol:4 nic:device#tcp://10.20.2.11:44912;
+2026-12-14 15:22:50.053577 INFO [5427-5427][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x8000000, ownership: local, memType: HOST, deviceVa: 0x6fff7e00000, hostVa: 0x12c1c0000000}
+2026-12-14 15:22:50.055789 INFO [5427-5427][HYBM hybm_data_op_device_rdma.cpp:167 RegisterSwapMemory] RDMA swap ready, rankId: 1 addr: 0x12c1c0000000 size: 134217728 flags: 8
+2026-12-14 15:22:50.055799 INFO [5427-5427][HYBM hybm_data_op_device_rdma.cpp:124 InitLocalCopyWrapper] local copy initialized, rankId: 1
+2026-12-14 15:22:50.055810 INFO [5427-5427][HYBM hybm_entity_default.cpp:129 Initialize] node identity localIp=<invalid> metaIp=<invalid> role=default rank=1
+2026-12-14 15:22:50.055819 INFO [5427-5427][HYBM hybm_entity_default.cpp:131 Initialize] Initialize success: deviceId: 1, rankId: 1, rankCount: 2, maxHBMSize: 1073741824, maxDRAMSize: 4294967296, deviceVASpace: 1073741824, hostVASpace: 4294967296, bmType: HOST_INITIATE, memType: BUTT, bmDataOpType: 4, scene: DEFAULT, enable56BitsGva: 1, clusterRole: DEFAULT, deploymentMode: 0, flags: 255, dramShmFd: -1, transUrl: tcp://127.0.0.1:44912, tag: , tagOpInfo: , tlsOption: TlsConfig{enable: 0}
+2026-12-14 15:22:50.056519 INFO [5427-5427][HYBM hybm_data_operator.h:109 UpdateGvaSpace] update type DEVICE, gva:0x100000000000000, space:1073741824, rankCnt:2
+2026-12-14 15:22:50.056535 INFO [5427-5427][HYBM hybm_conn_based_segment.cpp:159 ReserveMemorySpace] conn based segment reserved, rankId:1 rankCnt:2 base:0x100000080000000 windowSize:4294967296 totalSize:8589934592
+2026-12-14 15:22:50.056539 INFO [5427-5427][HYBM hybm_data_operator.h:109 UpdateGvaSpace] update type HOST, gva:0x100000080000000, space:4294967296, rankCnt:2
+2026-12-14 15:22:50.057250 INFO [5427-5427][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000040000000, size: 0x40000000, ownership: local, memType: DEVICE, deviceVa: 0x2a0040000000, hostVa: 0x2a0040000000}
+2026-12-14 15:22:50.057360 TRACE [5427-5427][HYBM hybm_vmm_based_segment.cpp:486 ExportInner] Success to export vmm segment info rank:1 superPodId:4294967295 serverId:3372643277 devId:1 segType:0 size:1073741824
+2026-12-14 15:22:50.057570 INFO [5427-5427][HYBM hybm_vmm_based_segment.cpp:306 AllocLocalMemory] Alloc mem success, type:DEVICE addr:[va:0x2a0040000000,info:{gva: 0x100000040000000, LD, deviceVa: 0x2a0040000000, hostVa: 0x2a0040000000}] size:1073741824 flag:255
+2026-12-14 15:22:50.058151 INFO [5427-5427][HYBM device_rdma_transport_manager.cpp:252 QueryMemoryKey] Success to query memory key rank:1 addr:100000040000000 size:40000000
+2026-12-14 15:22:50.058254 WARN [5427-5427][HYBM hybm_conn_based_segment.cpp:698 AllocMemory] Unable to alloc size:4294967296 with hugepage via mmap, error: 12, Cannot allocate memory
+2026-12-14 15:22:50.155484 INFO [5426-5426][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000080000000, size: 0x100000000, ownership: local, memType: HOST, deviceVa: 0x6fef7c00000, hostVa: 0x12c200000000}
+2026-12-14 15:22:50.171699 INFO [5427-5427][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000180000000, size: 0x100000000, ownership: local, memType: HOST, deviceVa: 0x6fef7c00000, hostVa: 0x12c200000000}
+2026-12-14 15:22:50.216757 INFO [5426-5426][HYBM device_rdma_transport_manager.cpp:252 QueryMemoryKey] Success to query memory key rank:0 addr:100000080000000 size:100000000
+2026-12-14 15:22:50.237308 INFO [5427-5427][HYBM device_rdma_transport_manager.cpp:252 QueryMemoryKey] Success to query memory key rank:1 addr:100000180000000 size:100000000
+2026-12-14 15:22:50.473528 INFO [5426-5426][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: DEVICE, deviceVa: 0x12c041600000, hostVa: 0x12c041600000}
+2026-12-14 15:22:50.474302 INFO [5426-5426][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: HOST, deviceVa: 0x6fef7a00000, hostVa: 0xfffd78560000}
+2026-12-14 15:22:50.474970 INFO [5426-5452][SMEM smem_group_manager_server.cpp:192 CheckIn] [GM][Server][Recv] RCV rank=0 type=JOINREQ reqId=4294967296, role=provider
+2026-12-14 15:22:50.480598 INFO [5426-5457][SMEM smem_group_manager_server.cpp:674 PromoteCheckedInRanks] rank=0 state=ACTIVE (all links stable, enough connected)
+2026-12-14 15:22:50.480625 INFO [5426-5457][SMEM smem_group_manager_server.cpp:859 DrivePendingTransitions] [GM][Server][Send] rank=0 type=PROMOTE_TO_ACTIVE
+2026-12-14 15:22:50.480659 INFO [5426-5461][SMEM smem_bm_entry.cpp:819 operator()] SmemBmEntry::onPromoteToActive rankId=0
+2026-12-14 15:22:50.480682 INFO [5426-5461][SMEM smem_tcp_config_store.cpp:1302 HandlePromoteToActive] [GM][Client][Recv] rank=0 type=PROMOTE_TO_ACTIVE promotedRank=0
+2026-12-14 15:22:50.498558 INFO [5427-5427][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: DEVICE, deviceVa: 0x12c041600000, hostVa: 0x12c041600000}
+2026-12-14 15:22:50.499352 INFO [5427-5427][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: HOST, deviceVa: 0x6fef7a00000, hostVa: 0xfffde2000000}
+2026-12-14 15:22:50.499829 INFO [5426-5451][SMEM smem_group_manager_server.cpp:192 CheckIn] [GM][Server][Recv] RCV rank=1 type=JOINREQ reqId=8589934592, role=provider
+2026-12-14 15:22:50.499894 INFO [5426-5458][SMEM smem_group_manager_server.cpp:1126 SendBatchGroup] [GM][Server][Send] rank=1 type=ADDWLST tgt=(0)
+2026-12-14 15:22:50.499918 INFO [5426-5458][SMEM smem_group_manager_server.cpp:1126 SendBatchGroup] [GM][Server][Send] rank=0 type=ADDWLST tgt=(1)
+2026-12-14 15:22:50.499963 INFO [5427-5466][SMEM smem_tcp_config_store.cpp:1188 HandleAddToWhitelist] [GM][Client][Recv] rank=1 type=ADDWLST src=1 reqId=12884901889 peers=[0]
+2026-12-14 15:22:50.499971 INFO [5426-5461][SMEM smem_tcp_config_store.cpp:1188 HandleAddToWhitelist] [GM][Client][Recv] rank=0 type=ADDWLST src=0 reqId=12884901888 peers=[1]
+2026-12-14 15:22:50.500169 TRACE [5427-5463][HYBM hybm_vmm_based_segment.cpp:560 Import] Success to import rank:0 superPodId:4294967295 serverId:3372643277 devId:0 segType:0 size:1073741824
+2026-12-14 15:22:50.500303 INFO [5427-5463][SMEM smem_group_command_async_dispatcher.cpp:249 BackgroundAddWhiteList] [GM][Client][Recv] WhiteList r=1 peers=[0]
+2026-12-14 15:22:50.500325 INFO [5427-5463][SMEM smem_tcp_config_store.cpp:304 SendControlAckBatch] [GM][Client][Ack] rank=1 type=ADDWACK reqId=12884901889 cnt=1 ok
+2026-12-14 15:22:50.500359 INFO [5426-5451][SMEM smem_group_manager_server.cpp:897 OnControlAck] [GM][Server][Recv] RCV rank=1 type=ADDWACK rid=12884901889 ok=(0)
+2026-12-14 15:22:50.500399 INFO [5427-5474][HYBM dl_hccp_api.cpp:221 GetSockConnLayout] CANN version string: 9.2.1
+2026-12-14 15:22:50.500576 TRACE [5426-5449][HYBM device_qp_manager.cpp:102 CreateServerSocket] start to listen on port: 44912 success.
+2026-12-14 15:22:50.500680 TRACE [5426-5449][HYBM hybm_vmm_based_segment.cpp:560 Import] Success to import rank:1 superPodId:4294967295 serverId:3372643277 devId:1 segType:0 size:1073741824
+2026-12-14 15:22:50.500721 INFO [5426-5449][SMEM smem_group_command_async_dispatcher.cpp:249 BackgroundAddWhiteList] [GM][Client][Recv] WhiteList r=0 peers=[1]
+2026-12-14 15:22:50.500740 INFO [5426-5449][SMEM smem_tcp_config_store.cpp:304 SendControlAckBatch] [GM][Client][Ack] rank=0 type=ADDWACK reqId=12884901888 cnt=1 ok
+2026-12-14 15:22:50.500746 WARN [5426-5457][SMEM smem_group_manager_server.cpp:605 HandleLinkExchanged] [GM][Server][Event] link EXCHANGED retry 1/10 src=1 tgt=0, will retry later
+2026-12-14 15:22:50.500760 INFO [5426-5458][SMEM smem_group_manager_server.cpp:1126 SendBatchGroup] [GM][Server][Send] rank=1 type=ESTCONN tgt=(0)
+2026-12-14 15:22:50.500767 INFO [5426-5452][SMEM smem_group_manager_server.cpp:897 OnControlAck] [GM][Server][Recv] RCV rank=0 type=ADDWACK rid=12884901888 ok=(1)
+2026-12-14 15:22:50.500813 INFO [5427-5466][SMEM smem_tcp_config_store.cpp:1234 HandleEstablishConnection] [GM][Client][Recv] rank=1 type=ESTCONN src=1 reqId=12884901890 peers=[0]
+2026-12-14 15:22:50.500822 INFO [5427-5463][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000000000000, size: 0x40000000, ownership: imported, memType: DEVICE, deviceVa: 0x0, hostVa: 0x0}
+2026-12-14 15:22:50.500833 INFO [5427-5463][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000080000000, size: 0x100000000, ownership: imported, memType: HOST, deviceVa: 0x0, hostVa: 0x0}
+2026-12-14 15:22:50.510813 WARN [5426-5457][SMEM smem_group_manager_server.cpp:605 HandleLinkExchanged] [GM][Server][Event] link EXCHANGED retry 1/10 src=0 tgt=1, will retry later
+2026-12-14 15:22:50.510825 INFO [5426-5458][SMEM smem_group_manager_server.cpp:1126 SendBatchGroup] [GM][Server][Send] rank=0 type=ESTCONN tgt=(1)
+2026-12-14 15:22:50.510869 INFO [5426-5461][SMEM smem_tcp_config_store.cpp:1234 HandleEstablishConnection] [GM][Client][Recv] rank=0 type=ESTCONN src=0 reqId=12884901891 peers=[1]
+2026-12-14 15:22:50.510879 INFO [5426-5449][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000040000000, size: 0x40000000, ownership: imported, memType: DEVICE, deviceVa: 0x0, hostVa: 0x0}
+2026-12-14 15:22:50.510888 INFO [5426-5449][HYBM hybm_va_manager.cpp:171 AddVaInfo] AddVaInfo success: AllocatedGvaInfo{gva: 0x100000180000000, size: 0x100000000, ownership: imported, memType: HOST, deviceVa: 0x0, hostVa: 0x0}
+2026-12-14 15:22:50.708046 INFO [5426-5449][SMEM smem_bm_entry.cpp:978 OnEstablishConnection] OnEstablishConnection rankId=0 peers.size=1
+2026-12-14 15:22:50.708054 INFO [5426-5449][SMEM smem_group_command_async_dispatcher.cpp:308 BackgroundEstablishConnection] [GM][Client][Recv] EstConn r=0 peers=[1]
+2026-12-14 15:22:50.708065 INFO [5426-5449][SMEM smem_tcp_config_store.cpp:304 SendControlAckBatch] [GM][Client][Ack] rank=0 type=ESTCACK reqId=12884901891 cnt=1 ok
+2026-12-14 15:22:50.708094 INFO [5426-5452][SMEM smem_group_manager_server.cpp:897 OnControlAck] [GM][Server][Recv] RCV rank=0 type=ESTCACK rid=12884901891 ok=(1)
+2026-12-14 15:22:50.708101 INFO [5426-5452][SMEM smem_group_manager_server.cpp:951 ApplyAckToLink] link CONNECTED sender=0 target=1
+2026-12-14 15:22:51.309399 INFO [5427-5463][SMEM smem_bm_entry.cpp:978 OnEstablishConnection] OnEstablishConnection rankId=1 peers.size=1
+2026-12-14 15:22:51.309412 INFO [5427-5463][SMEM smem_group_command_async_dispatcher.cpp:308 BackgroundEstablishConnection] [GM][Client][Recv] EstConn r=1 peers=[0]
+2026-12-14 15:22:51.309426 INFO [5427-5463][SMEM smem_tcp_config_store.cpp:304 SendControlAckBatch] [GM][Client][Ack] rank=1 type=ESTCACK reqId=12884901890 cnt=1 ok
+2026-12-14 15:22:51.309456 INFO [5426-5451][SMEM smem_group_manager_server.cpp:897 OnControlAck] [GM][Server][Recv] RCV rank=1 type=ESTCACK rid=12884901890 ok=(0)
+2026-12-14 15:22:51.309464 INFO [5426-5451][SMEM smem_group_manager_server.cpp:951 ApplyAckToLink] link CONNECTED sender=1 target=0
+2026-12-14 15:22:51.315165 INFO [5426-5457][SMEM smem_group_manager_server.cpp:674 PromoteCheckedInRanks] rank=1 state=ACTIVE (all links stable, enough connected)
+2026-12-14 15:22:51.315176 INFO [5426-5457][SMEM smem_group_manager_server.cpp:859 DrivePendingTransitions] [GM][Server][Send] rank=1 type=PROMOTE_TO_ACTIVE
+2026-12-14 15:22:51.315207 INFO [5427-5466][SMEM smem_bm_entry.cpp:819 operator()] SmemBmEntry::onPromoteToActive rankId=1
+2026-12-14 15:22:51.315225 INFO [5427-5466][SMEM smem_tcp_config_store.cpp:1302 HandlePromoteToActive] [GM][Client][Recv] rank=1 type=PROMOTE_TO_ACTIVE promotedRank=1
+2026-12-14 15:22:51.340430 INFO [5426-5426][HYBM hybm_stream.cpp:50 Initialize] init stream ok, stream:45 sq:4 cq:4 logic:22 ssid:0
+SCALAR_COPY rank=0 op=D2rD size=65536 count=1
+SCALAR_COPY rank=0 op=D2rH size=65536 count=1
+SCALAR_COPY rank=0 op=H2rD size=65536 count=1
+SCALAR_COPY rank=0 op=H2rH size=65536 count=1
+2026-12-14 15:22:51.388140 INFO [5427-5427][HYBM hybm_stream.cpp:50 Initialize] init stream ok, stream:45 sq:4 cq:4 logic:22 ssid:0
+SCALAR_COPY rank=1 op=rD2D size=65536 count=1
+SCALAR_COPY rank=1 op=rH2D size=65536 count=1
+SCALAR_COPY rank=1 op=rD2H size=65536 count=1
+SCALAR_COPY rank=1 op=rH2H size=65536 count=1
+2026-12-14 15:22:51.416267 INFO [5427-5427][HYBM hybm_va_manager.cpp:187 RemoveOneVaInfo] Removing VaInfo: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: HOST, deviceVa: 0x6fef7a00000, hostVa: 0xfffde2000000}
+2026-12-14 15:22:51.416454 INFO [5426-5426][HYBM hybm_va_manager.cpp:187 RemoveOneVaInfo] Removing VaInfo: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: HOST, deviceVa: 0x6fef7a00000, hostVa: 0xfffd78560000}
+2026-12-14 15:22:51.416673 INFO [5427-5427][HYBM hybm_va_manager.cpp:187 RemoveOneVaInfo] Removing VaInfo: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: DEVICE, deviceVa: 0x12c041600000, hostVa: 0x12c041600000}
+2026-12-14 15:22:51.416818 INFO [5426-5426][HYBM hybm_va_manager.cpp:187 RemoveOneVaInfo] Removing VaInfo: AllocatedGvaInfo{gva: 0x0, size: 0x10000, ownership: local, memType: DEVICE, deviceVa: 0x12c041600000, hostVa: 0x12c041600000}
+
++-------+------------+------------+------------+------------+------------+------------+------------+------------+
+| Block | D2rD(GB/s) | D2rH(GB/s) | H2rD(GB/s) | H2rH(GB/s) | rD2D(GB/s) | rH2D(GB/s) | rD2H(GB/s) | rH2H(GB/s) |
++-------+------------+------------+------------+------------+------------+------------+------------+------------+
+| 64K   | 0.472      | 0.618      | 0.652      | 0.654      | 0.063      | 0.578      | 0.648      | 0.640      |
++-------+------------+------------+------------+------------+------------+------------+------------+------------+

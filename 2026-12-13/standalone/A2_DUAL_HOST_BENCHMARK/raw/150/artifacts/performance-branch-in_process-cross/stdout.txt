@@ -1,0 +1,65 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions (initiated here): D2rD, D2rH, H2rD, H2rH
+  NPU cards (physical): 0, 1, 2, 3, 4, 5, 6, 7
+  Config store: tcp://192.168.41.150:45050
+  Local NIC: tcp://192.168.41.150:45052
+  Block size: 256B, 512B, 1K, 2K, 4K, 8K, 16K, 32K, 64K, 128K, 256K, 512K, 1M, 2M, 4M, 8M, 16M, 32M, 64M
+  Batch size: auto (128M target per copy, at least 1 block)
+  Copy count: 100
+  Warmup count: 5
+  HBM per rank: 1G
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 9 lAddr: 0x12c041f32700 rAddr: 0x100000240932700 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 9 lAddr: 0x12c041f32700 rAddr: 0x100000240932700 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 37671, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 1 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 1 destRank: 9
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 8 lAddr: 0x12c042028a00 rAddr: 0x100000200a28a00 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 8 lAddr: 0x12c042028a00 rAddr: 0x100000200a28a00 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 41610, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 0 remoteRankId: 8 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 0 destRank: 8
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 12 lAddr: 0x12c041ee4a00 rAddr: 0x1000003008e4a00 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 12 lAddr: 0x12c041ee4a00 rAddr: 0x1000003008e4a00 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 36426, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 4 remoteRankId: 12 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 4 destRank: 12
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 11 lAddr: 0x12c0420f4600 rAddr: 0x1000002c0af4600 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 11 lAddr: 0x12c0420f4600 rAddr: 0x1000002c0af4600 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 44870, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 3 remoteRankId: 11 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 3 destRank: 11
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 10 lAddr: 0x12c042002500 rAddr: 0x100000280a02500 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 10 lAddr: 0x12c042002500 rAddr: 0x100000280a02500 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 40997, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 2 remoteRankId: 10 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 2 destRank: 10
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 15 lAddr: 0x12c042031900 rAddr: 0x1000003c0a31900 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 15 lAddr: 0x12c042031900 rAddr: 0x1000003c0a31900 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 41753, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 7 remoteRankId: 15 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 7 destRank: 15
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 14 lAddr: 0x12c04212a300 rAddr: 0x100000380b2a300 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 14 lAddr: 0x12c04212a300 rAddr: 0x100000380b2a300 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 45731, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 6 remoteRankId: 14 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 6 destRank: 14
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:837 RemoteIO] RaSendWrV2 failed, ret: 328100 rankId: 13 lAddr: 0x12c042164400 rAddr: 0x100000340b64400 size: 256 write: 1
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.cpp:510 WriteRemoteAsync] WriteRemoteAsync() failed, ret: 328100 rankId: 13 lAddr: 0x12c042164400 rAddr: 0x100000340b64400 size: 256
+2026-12-13 15:32:25 ERROR [HYBM device_rdma_transport_manager.h:98 WriteRemoteBatchAsync] WriteRemoteBatchAsync failed at index 46660, ret: 328100
+2026-12-13 15:32:25 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: 328100 localRankId: 5 remoteRankId: 13 batchSize: 524288
+2026-12-13 15:32:25 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: 328100 srcRank: 5 destRank: 13
+2026-12-13 15:32:25 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] local batch data copy failed, ret: 328100
+2026-12-13 15:32:25 ERROR [AccLink acc_tcp_link_default.h:433 SendPostProcess] Failed to send msg to peer in link 6, reset by peer
+[benchmark] FAILED: initialization, transfer, verification or cleanup failed.

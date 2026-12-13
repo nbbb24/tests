@@ -1,0 +1,931 @@
+STAGE build branch UTC=2026-12-13T15:17:52Z
+BUILD_MODE: RELEASE
+BUILD_OPEN_ABI: OFF
+BUILD_PYTHON: ON
+XPU_TYPE: NPU
+BUILD_TEST: OFF
+BUILD_HCOM: OFF
+BUILD_HCOM_RDMA: ON
+BUILD_HCOM_WITH_UB: OFF
+BUILD_ETCD_BACKEND: OFF
+BUILD_TOOL: cmake
+BUILD_ZBAL: OFF
+BUILD_PYTHON_WHL_TYPE: release
+BUILD_DATE: current date
+Not set PYTHON_HOME, and use /usr/local/
+========= build by ninja ============
+-- The CXX compiler identification is GNU 11.4.0
+-- The C compiler identification is GNU 11.4.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- in memfabric cmakefile BUILD_FROM_MEMCACHE: , version: 1.5.0.
+-- VERSION_MAJOR = 1, VERSION_MINOR = 5, VERSION_FIX = 0
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+-- add definition for last commit: 
+-- BUILD_UT = OFF
+-- BUILD_USE_CXX11_ABI = OFF
+-- ENABLE_CPU_MONOTONIC = OFF
+-- BUILD_GIT_COMMIT = ON
+-- BUILD_PYTHON = ON
+-- ENABLE_PTRACER = ON
+-- CMAKE_COMPILER = 
+-- CMAKE_CXX_COMPILER = /usr/bin/c++
+-- CMAKE_BUILD_TYPE = RELEASE
+-- XPU_TYPE = NPU
+-- BUILD_TEST = OFF
+-- BUILD_HCOM = OFF
+-- MAKE_CMD = ninja
+-- added compile options for RELEASE
+-- CMAKE_BUILD_TYPE is RELEASE.
+-- CMAKE_INSTALL_PREFIX = /usr/local
+-- TARGET_INSTALL_DIR = /mf-test/branch/src/output/
+-- CMAKE_PREFIX_PATH is exist, and append: /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11
+-- Now CMAKE_PREFIX_PATH: /usr/local/;/usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11
+-- BUILD_HCOM = OFF
+-- BUILD_ETCD_BACKEND = OFF
+CMake Warning (policy) at src/acc_links/csrc/CMakeLists.txt:39 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/acc_links/csrc/CMakeLists.txt:40 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/acc_links/csrc/CMakeLists.txt:40 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (author) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:101 (message):
+  Policy CMP0148 is not set: The FindPythonInterp and FindPythonLibs modules
+  are removed.  Run "cmake --help-policy CMP0148" for policy details.  Use
+  the cmake_policy command to set the policy and suppress this warning, or
+  preferably upgrade to using FindPython, either by calling it explicitly
+  before pybind11, or by setting PYBIND11_FINDPYTHON ON before pybind11.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeLists.txt:26 (find_package)
+This warning is for project developers.  Use -Wno-author to suppress it.
+
+CMake Warning (deprecated) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:110 (cmake_policy):
+  The OLD behavior for policy CMP0148 will be removed from a future version
+  of CMake.
+
+  The cmake-policies(7) manual explains that the OLD behaviors of all
+  policies are deprecated and that a policy should be set to OLD only under
+  specific short-term circumstances.  Projects should be ported to the NEW
+  behavior and not rely on setting a policy to OLD.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeLists.txt:26 (find_package)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+-- Found PythonInterp: /usr/local/python3.12.16/bin/python3 (found suitable version "3.12.16", minimum required is "3.9")
+-- Found PythonLibs: /usr/local/python3.12.16/lib/libpython3.12.so
+-- Found pybind11: /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/include (found version "3.1.0")
+-- PYTHON_EXECUTABLE:/usr/local/python3.12.16/bin/python3
+-- PYBIND11_DIR = /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11
+CMake Warning (author) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:101 (message):
+  Policy CMP0148 is not set: The FindPythonInterp and FindPythonLibs modules
+  are removed.  Run "cmake --help-policy CMP0148" for policy details.  Use
+  the cmake_policy command to set the policy and suppress this warning, or
+  preferably upgrade to using FindPython, either by calling it explicitly
+  before pybind11, or by setting PYBIND11_FINDPYTHON ON before pybind11.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/smem/csrc/python_wrapper/memfabric_hybrid/CMakeLists.txt:38 (find_package)
+This warning is for project developers.  Use -Wno-author to suppress it.
+
+CMake Warning (deprecated) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:110 (cmake_policy):
+  The OLD behavior for policy CMP0148 will be removed from a future version
+  of CMake.
+
+  The cmake-policies(7) manual explains that the OLD behaviors of all
+  policies are deprecated and that a policy should be set to OLD only under
+  specific short-term circumstances.  Projects should be ported to the NEW
+  behavior and not rely on setting a policy to OLD.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/smem/csrc/python_wrapper/memfabric_hybrid/CMakeLists.txt:38 (find_package)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+-- Found pybind11: /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/include (found version "3.1.0")
+CMake Warning (policy) at src/smem/csrc/CMakeLists.txt:66 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/smem/csrc/CMakeLists.txt:67 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/smem/csrc/CMakeLists.txt:70 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/hybm/csrc/CMakeLists.txt:72 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/hybm/csrc/CMakeLists.txt:78 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+-- PYTHON_EXECUTABLE:/usr/local/python3.12.16/bin/python3
+-- PYBIND11_DIR = /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11
+CMake Warning (author) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:101 (message):
+  Policy CMP0148 is not set: The FindPythonInterp and FindPythonLibs modules
+  are removed.  Run "cmake --help-policy CMP0148" for policy details.  Use
+  the cmake_policy command to set the policy and suppress this warning, or
+  preferably upgrade to using FindPython, either by calling it explicitly
+  before pybind11, or by setting PYBIND11_FINDPYTHON ON before pybind11.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/acc_offload/csrc/python_wrapper/CMakeLists.txt:38 (find_package)
+This warning is for project developers.  Use -Wno-author to suppress it.
+
+CMake Warning (deprecated) at /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/FindPythonLibsNew.cmake:110 (cmake_policy):
+  The OLD behavior for policy CMP0148 will be removed from a future version
+  of CMake.
+
+  The cmake-policies(7) manual explains that the OLD behaviors of all
+  policies are deprecated and that a policy should be set to OLD only under
+  specific short-term circumstances.  Projects should be ported to the NEW
+  behavior and not rely on setting a policy to OLD.
+Call Stack (most recent call first):
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Tools.cmake:44 (find_package)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Common.cmake:243 (include)
+  /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/share/cmake/pybind11/pybind11Config.cmake:257 (include)
+  src/acc_offload/csrc/python_wrapper/CMakeLists.txt:38 (find_package)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+-- Found pybind11: /usr/local/python3.12.16/lib/python3.12/site-packages/pybind11/include (found version "3.1.0")
+CMake Warning (policy) at src/acc_offload/csrc/CMakeLists.txt:64 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+CMake Warning (policy) at src/acc_offload/csrc/CMakeLists.txt:66 (install):
+  Policy CMP0177 is not set: install() DESTINATION paths are normalized.  Run
+  "cmake --help-policy CMP0177" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-author or -Wno-policy to
+suppress it.
+
+-- Configuring done (0.9s)
+-- Generating done (0.1s)
+CMake Warning (unused-cli):
+  Manually-specified variables were not used by the project:
+
+    BUILD_WITH_RDMA
+    BUILD_WITH_UB
+
+
+-- Build files have been written to: /mf-test/branch/src/build
+ninja: Entering directory `build/'
+[0/2] Re-checking globbed directories...
+[1/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_common.cpp.o
+[2/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_http_server.cpp.o
+[3/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_http_request_context.cpp.o
+[4/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_http_listener.cpp.o
+[5/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_http_link_default.cpp.o
+[6/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_port_util.cpp.o
+[7/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_http_server_default.cpp.o
+[8/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_link_complex_default.cpp.o
+[9/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_request_context.cpp.o
+[10/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_shared_buf.cpp.o
+[11/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_server.cpp.o
+[12/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_listener.cpp.o
+[13/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/common/acc_file_validator.cpp.o
+[14/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/common/acc_common_util.cpp.o
+[15/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_worker.cpp.o
+[16/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/under_api/openssl/openssl_util.cpp.o
+[17/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/security/acc_tcp_ssl_helper.cpp.o
+[18/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/acc_tcp_server_default.cpp.o
+[19/173] Building CXX object src/acc_links/csrc/CMakeFiles/acc_tcp_net_object.dir/under_api/openssl/openssl_api_dl.cpp.o
+[20/173] Building CXX object src/util/csrc/ptracer/CMakeFiles/ptracer_object.dir/ptracer.cpp.o
+[21/173] Building CXX object src/util/csrc/ptracer/CMakeFiles/ptracer_object.dir/tracers/ptracer_default.cpp.o
+[22/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_networks_common.cpp.o
+[23/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_rbtree_range_pool.cpp.o
+[24/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_local_copy_wrapper.cpp.o
+[25/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_shm_util.cpp.o
+[26/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_local_copy_urma_engine.cpp.o
+[27/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/common/hybm_numa_util.cpp.o
+[28/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_factory.cpp.o
+[29/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_aicpu_sdma_engine.cpp.o
+[30/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_aiv_direct_sdma.cpp.o
+[31/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_compose_data_op.cpp.o
+[32/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_device_urma.cpp.o
+[33/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_host_shm.cpp.o
+[34/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/driver/hybm_gva.cpp.o
+[35/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_device_rdma.cpp.o
+[36/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_sdma.cpp.o
+[37/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/entity/hybm_copy_group_classifier.cpp.o
+[38/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/data_operation/host/hybm_data_op_host_rdma.cpp.o
+[39/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/driver/version/hybm_gva_version.cpp.o
+[40/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/entity/hybm_entity_factory.cpp.o
+[41/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/hybm_device_copy.cpp.o
+[42/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/entity/hybm_entity_tag_info.cpp.o
+[43/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/hybm_big_mem_entry.cpp.o
+[44/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/hybm_data_op_entry.cpp.o
+[45/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/hybm_entry.cpp.o
+[46/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_conn_based_provider.cpp.o
+[47/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_asymmetric_mem_segment.cpp.o
+[48/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_mem_slice.cpp.o
+[49/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_conn_based_segment.cpp.o
+[50/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_host_shm_segment.cpp.o
+[51/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_mem_segment.cpp.o
+[52/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/entity/hybm_entity_default.cpp.o
+[53/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/common/device_chip_info.cpp.o
+[54/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/common/device_nic_helper.cpp.o
+[55/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/common/provider_control_io.cpp.o
+[56/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/common/hybm_kernel_hepler.cpp.o
+[57/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_va_manager.cpp.o
+[58/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/common/hybm_urma_common.cpp.o
+[59/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/mm/hybm_vmm_based_segment.cpp.o
+[60/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/hybm_urma_eid_query.cpp.o
+[61/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/rdma_provider_completion.cpp.o
+[62/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager.cpp.o
+[63/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/rdma_provider_control_server.cpp.o
+[64/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/device_rdma_transport_manager.cpp.o
+[65/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager.cpp.o
+[66/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/compose/compose_transport_manager.cpp.o
+[67/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/rdma_provider_device.cpp.o
+[68/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_common.cpp.o
+[69/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_helper.cpp.o
+[70/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp.o
+[71/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/sdma/aiv_sdma_transport_manager.cpp.o
+[72/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_json_parser.cpp.o
+[73/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_product.cpp.o
+[74/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_product_pod.cpp.o
+[75/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/urma_provider_device.cpp.o
+[76/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_manager.cpp.o
+[77/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/topo/urma_topo_product_server.cpp.o
+[78/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/urma_provider_protocol.cpp.o
+[79/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/host/host_rdma_provider_service.cpp.o
+[80/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/urma_provider_control_server.cpp.o
+[81/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/urma_proxy_transport_manager.cpp.o
+[82/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/host/standalone_host_rdma_transport_manager.cpp.o
+[83/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/host/host_urma_transport_manager.cpp.o
+[84/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/hybm_transport_manager.cpp.o
+[85/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/hccp/device_qp_manager.cpp.o
+[86/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/hccp/aicpu_joinable_ranks_qp_manager.cpp.o
+[87/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/device/urma/device_urma_transport_manager.cpp.o
+[88/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/protocol/host/host_hcom_transport_manager.cpp.o
+[89/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/hccp/fixed_ranks_qp_manager.cpp.o
+[90/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/ubs_comm/host_hcom_helper.cpp.o
+[91/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/hcomm/hcomm_api_wrapper.cpp.o
+[92/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp.o
+[93/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/transport/wrapper/ubs_comm/host_hcom_reconnector.cpp.o
+[94/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/ts_engine/hybm_acl_notify.cpp.o
+[95/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/dl_api.cpp.o
+[96/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/ts_engine/hybm_stream_notify.cpp.o
+[97/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/ts_engine/hybm_stream_manager.cpp.o
+[98/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/dl_hybm_aiv_direct_sdma.cpp.o
+[99/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/ts_engine/hybm_stream.cpp.o
+[100/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/dl_hybm_copy_extend.cpp.o
+[101/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/dl_op_api.cpp.o
+[102/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/dl_hcom_api.cpp.o
+[103/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/vendor/ascend/dl_hccl_api.cpp.o
+[104/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/__/__/util/csrc/mf_fault_injection_point.cpp.o
+[105/173] Linking CXX static library src/acc_links/csrc/libacc_tcp_net.a
+[106/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/__/__/util/csrc/mf_fault_injection_point_registry.cpp.o
+[107/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/vendor/ascend/dl_hal_api.cpp.o
+[108/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/vendor/ascend/dl_hcomm_api.cpp.o
+[109/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/smem_cluster_status.cpp.o
+[110/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/vendor/ascend/ascend_api_impl.cpp.o
+[111/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/smem_config_store_api.cpp.o
+[112/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/backend/dl_etcd_api.cpp.o
+[113/173] Building CXX object src/hybm/csrc/CMakeFiles/hybmm_objects.dir/under_api/vendor/ascend/dl_hccp_api.cpp.o
+[114/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/backend/smem_external_backend_registry.cpp.o
+[115/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/smem_acc_api.cpp.o
+[116/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/backend/smem_local_memory_backend.cpp.o
+[117/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/smem_store_factory.cpp.o
+[118/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/backend/smem_external_backend.cpp.o
+[119/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/backend/smem_etcd_store_backend.cpp.o
+[120/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/ha/network_endpoint_util.cpp.o
+[121/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_group_manager_client.cpp.o
+[122/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/etcd_state_store.cpp.o
+[123/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_group_command_async_dispatcher.cpp.o
+[124/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/common/smem_last_error.cpp.o
+[125/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_message_packer.cpp.o
+[126/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/ha/smem_ha_config_store.cpp.o
+[127/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/common/smem_thread_pool.cpp.o
+[128/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_group_manager_server.cpp.o
+[129/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/net/smem_net_common.cpp.o
+[130/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem.cpp.o
+[131/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_tcp_config_store.cpp.o
+[132/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_bm/smem_bm.cpp.o
+[133/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_bm/smem_reconnect_manager.cpp.o
+[134/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_bm/smem_bm_entry_manager.cpp.o
+[135/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/net/smem_net_group_engine.cpp.o
+[136/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_bm/smem_bm_entry.cpp.o
+[137/173] Building CXX object src/smem/csrc/config_store/CMakeFiles/config_store_object.dir/tcp_store/smem_tcp_config_store_server.cpp.o
+[138/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_shm/smem_shm.cpp.o
+[139/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_shm/smem_shm_entry_manager.cpp.o
+[140/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_shm/smem_shm_entry.cpp.o
+[141/173] Linking CXX static library src/hybm/csrc/libmf_hybm_core.a
+[142/173] Linking CXX shared library src/hybm/csrc/libmf_hybm_core.so
+[143/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/acc_offload.cpp.o
+[144/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_trans/smem_trans.cpp.o
+[145/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_trans/smem_trans_entry_manager.cpp.o
+[146/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/acc_offload_entry_manager.cpp.o
+[147/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/acc_offload_local_dram_entry.cpp.o
+[148/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/aicore/acc_offload_local_dram_mte_entry.cpp.o
+[149/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_trans/smem_trans_connection.cpp.o
+[150/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/aicore/acc_offload_shared_dram_mte_entry.cpp.o
+[151/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/aicpu/acc_offload_local_dram_aicpu_entry.cpp.o
+[152/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/launch/acc_offload_launch.cpp.o
+[153/173] Building CXX object src/smem/csrc/CMakeFiles/smem_objects.dir/smem_trans/smem_trans_entry.cpp.o
+[154/173] Building CXX object src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeFiles/_pytransfer.dir/csrc/transfer_util.cpp.o
+[155/173] Linking CXX shared library src/smem/csrc/libmf_smem.so
+[156/173] Linking CXX static library src/smem/csrc/libmf_smem.a
+[157/173] Linking CXX shared library src/acc_links/csrc/libacc_tcp_net.so
+[158/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/acc_offload_shared_dram_entry.cpp.o
+[159/173] Building CXX object src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeFiles/pytransfer.dir/csrc/transfer_util.cpp.o
+[160/173] Building CXX object src/acc_offload/csrc/CMakeFiles/acc_offload_objects.dir/aicpu/acc_offload_shared_dram_aicpu_entry.cpp.o
+[161/173] Linking CXX shared library src/acc_offload/csrc/libmf_acc_offload.so
+[162/173] Linking CXX static library src/acc_offload/csrc/libmf_acc_offload.a
+[163/173] Building CXX object src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeFiles/_pytransfer.dir/csrc/pytransfer.cpp.o
+[164/173] Linking CXX shared module src/smem/csrc/python_wrapper/mk_transfer_adapter/_pymf_transfer.cpython-312-aarch64-linux-gnu.so
+[165/173] Building CXX object src/acc_offload/csrc/python_wrapper/CMakeFiles/_pymf_acc_offload.dir/pymf_acc_offload.cpp.o
+[166/173] Linking CXX shared module src/acc_offload/csrc/python_wrapper/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so
+[167/173] Building CXX object src/smem/csrc/python_wrapper/mk_transfer_adapter/CMakeFiles/pytransfer.dir/csrc/pytransfer.cpp.o
+[168/173] Building CXX object src/acc_offload/csrc/python_wrapper/CMakeFiles/pymf_acc_offload.dir/pymf_acc_offload.cpp.o
+[169/173] Building CXX object src/smem/csrc/python_wrapper/memfabric_hybrid/CMakeFiles/_pymf_hybrid.dir/pymf_hybrid.cpp.o
+[170/173] Linking CXX shared module src/smem/csrc/python_wrapper/memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so
+[171/173] Building CXX object src/smem/csrc/python_wrapper/memfabric_hybrid/CMakeFiles/pymf_hybrid.dir/pymf_hybrid.cpp.o
+[171/173] Install the project...
+-- Install configuration: "RELEASE"
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_def.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_http_request_context.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_http_server.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_log.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_ref.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_tcp_link.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_tcp_port_util.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_tcp_request_context.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_tcp_server.h
+-- Installing: /mf-test/branch/src/output/acc_links/include/acc_tcp_shared_buf.h
+-- Installing: /mf-test/branch/src/output/acc_links/lib64/libacc_tcp_net.so
+-- Installing: /mf-test/branch/src/output/acc_links/lib64/libacc_tcp_net.a
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_acc_api.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_acc_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_bm.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_bm_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_config_store_api.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_config_store_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_shm.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_shm_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_tls_options.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_trans.h
+-- Installing: /mf-test/branch/src/output/smem/include/host/smem_trans_def.h
+-- Installing: /mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_api.h
+-- Installing: /mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_copy.h
+-- Installing: /mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_define.h
+-- Installing: /mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_meta.h
+-- Installing: /mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_rdma.h
+-- Installing: /mf-test/branch/src/output/smem/lib64/libmf_smem.so
+-- Installing: /mf-test/branch/src/output/hybm/include/hybm.h
+-- Installing: /mf-test/branch/src/output/hybm/include/hybm_big_mem.h
+-- Installing: /mf-test/branch/src/output/hybm/include/hybm_data_op.h
+-- Installing: /mf-test/branch/src/output/hybm/include/hybm_def.h
+-- Installing: /mf-test/branch/src/output/hybm/include/hybm_device_copy.h
+-- Installing: /mf-test/branch/src/output/hybm/lib64/libmf_hybm_core.a
+-- Installing: /mf-test/branch/src/output/hybm/lib64/libmf_hybm_core.so
+-- Installing: /mf-test/branch/src/output/acc_offload/include/host/acc_offload.h
+-- Installing: /mf-test/branch/src/output/acc_offload/lib64/libmf_acc_offload.so
+-- Set non-toolchain portion of runtime path of "/mf-test/branch/src/output/acc_offload/lib64/libmf_acc_offload.so" to "$ORIGIN"
+VERSION IS 1.5.0
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+========= detected CANN 9.2.1 ============
+========= build HYBM OPS ============
+-- The C compiler identification is GNU 11.4.0
+-- The CXX compiler identification is GNU 11.4.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- [config_slog] Found slog library: /usr/local/Ascend/cann-9.2.1/aarch64-linux/lib64/libascendalog.so
+-- [config_slog] ASCEND_SLOG_LIB_DIR = /usr/local/Ascend/cann-9.2.1/aarch64-linux/lib64
+-- [hybm_ops] Standalone build
+-- [hybm_ops] HYBM_KERNEL_PROJECT_ROOT = /mf-test/branch/src
+-- [hybm_ops] TARGET_INSTALL_DIR       = /mf-test/branch/src/build/hybm_ops_stage
+==================hybm ai cpu ops compile====================================
+==================hybm ai cpu ops compile done====================================
+-- Configuring done (0.4s)
+-- Generating done (0.0s)
+-- Build files have been written to: /mf-test/branch/src/build/hybm_ops
+[ 66%] Compiling AICPU kernel shared library with aarch64 cross-compiler
+[ 66%] Generating libcann_hybm_kernel.json
+[100%] Packaging AICPU kernel into tar.gz (TAR_ROOT_DIR=aicpu_kernels_device)
+[100%] Built target cann_hybm_kernel
+Install the project...
+-- Install configuration: "RELEASE"
+-- Installing: /mf-test/branch/src/build/hybm_ops_stage/hybm/aicpu_kernel/libcann_hybm_kernel.json
+-- Installing: /mf-test/branch/src/build/hybm_ops_stage/hybm/aicpu_kernel/cann-hybm-compat.tar.gz
+-- Installing: /mf-test/branch/src/build/hybm_ops_stage/hybm/aicpu_kernel/install.sh
+info: SignaTrust client is unavailable, skip signing: directory does not exist: /opt/signaturst
+========= build HYBM OPS done ============
+'/mf-test/branch/src/output/smem/lib64/libmf_smem.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/lib/libmf_smem.so'
+'/mf-test/branch/src/output/hybm/lib64/libmf_hybm_core.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/lib/libmf_hybm_core.so'
+'/mf-test/branch/src/output/acc_offload/lib64/libmf_acc_offload.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/lib/libmf_acc_offload.so'
+'/mf-test/branch/src/output/smem/include/host/smem.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem.h'
+'/mf-test/branch/src/output/smem/include/host/smem_acc_api.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_acc_api.h'
+'/mf-test/branch/src/output/smem/include/host/smem_acc_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_acc_def.h'
+'/mf-test/branch/src/output/smem/include/host/smem_bm.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_bm.h'
+'/mf-test/branch/src/output/smem/include/host/smem_bm_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_bm_def.h'
+'/mf-test/branch/src/output/smem/include/host/smem_config_store_api.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_config_store_api.h'
+'/mf-test/branch/src/output/smem/include/host/smem_config_store_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_config_store_def.h'
+'/mf-test/branch/src/output/smem/include/host/smem_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_def.h'
+'/mf-test/branch/src/output/smem/include/host/smem_shm.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_shm.h'
+'/mf-test/branch/src/output/smem/include/host/smem_shm_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_shm_def.h'
+'/mf-test/branch/src/output/smem/include/host/smem_tls_options.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_tls_options.h'
+'/mf-test/branch/src/output/smem/include/host/smem_trans.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_trans.h'
+'/mf-test/branch/src/output/smem/include/host/smem_trans_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/host/smem_trans_def.h'
+'/mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_api.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_api.h'
+'/mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_copy.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_copy.h'
+'/mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_define.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_define.h'
+'/mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_meta.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_meta.h'
+'/mf-test/branch/src/output/smem/include/device/smem_shm_aicore_base_rdma.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_rdma.h'
+'/mf-test/branch/src/output/hybm/include/hybm.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/hybm/hybm.h'
+'/mf-test/branch/src/output/hybm/include/hybm_big_mem.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/hybm/hybm_big_mem.h'
+'/mf-test/branch/src/output/hybm/include/hybm_data_op.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/hybm/hybm_data_op.h'
+'/mf-test/branch/src/output/hybm/include/hybm_def.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/hybm/hybm_def.h'
+'/mf-test/branch/src/output/hybm/include/hybm_device_copy.h' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/include/hybm/hybm_device_copy.h'
+========= stage HYBM OPS payload for wheel ============
+'/mf-test/branch/src/build/src/smem/csrc/python_wrapper/memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so'
+'/mf-test/branch/src/build/src/smem/csrc/python_wrapper/mk_transfer_adapter/_pymf_transfer.cpython-312-aarch64-linux-gnu.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/_pymf_transfer.cpython-312-aarch64-linux-gnu.so'
+'/mf-test/branch/src/build/src/acc_offload/csrc/python_wrapper/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so' -> '/mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so'
+========= contain /mf-test/branch/src/src/smem/python/memfabric_hybrid/memfabric_hybrid/lib============
+/usr/local/python3.12.16/lib/python3.12/site-packages/wheel/bdist_wheel.py:4: FutureWarning: The 'wheel' package is no longer the canonical location of the 'bdist_wheel' command, and will be removed in a future release. Please update to setuptools v70.1 or later which contains an integrated version of this command.
+  warn(
+['memfabric_hybrid', 'memfabric_hybrid._kernel', 'memfabric_hybrid.include', 'memfabric_hybrid.lib', 'memfabric_hybrid.trace', 'memfabric_hybrid.logs', 'memfabric_hybrid.benchmark', 'memfabric_hybrid._kernel.hybm', 'memfabric_hybrid.include.hybm', 'memfabric_hybrid.include.smem', 'memfabric_hybrid.include.smem.device', 'memfabric_hybrid.include.smem.host', 'memfabric_hybrid.benchmark.trans', 'memfabric_hybrid.benchmark.common', 'memfabric_hybrid.benchmark.bm']
+running bdist_wheel
+running build
+running build_py
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/mf_acc_offload.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/mem_scan.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/launch_ascend_mf_store.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/env_utils.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/cli.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/_hybm_extend_build.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/_acc_offload_build.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/trace
+copying memfabric_hybrid/trace/ptracer_report.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/trace
+copying memfabric_hybrid/trace/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/trace
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs
+copying memfabric_hybrid/logs/log_selector.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs
+copying memfabric_hybrid/logs/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark
+copying memfabric_hybrid/benchmark/compare.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark
+copying memfabric_hybrid/benchmark/benchmark.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark
+copying memfabric_hybrid/benchmark/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans
+copying memfabric_hybrid/benchmark/trans/rank.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans
+copying memfabric_hybrid/benchmark/trans/params.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans
+copying memfabric_hybrid/benchmark/trans/pairwise.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans
+copying memfabric_hybrid/benchmark/trans/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/sync.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/runtime.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/result.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/params.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/pairwise.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/output.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/native.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/data.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/config.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+copying memfabric_hybrid/benchmark/common/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm
+copying memfabric_hybrid/benchmark/bm/rank.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm
+copying memfabric_hybrid/benchmark/bm/pairwise.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm
+copying memfabric_hybrid/benchmark/bm/__init__.py -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm
+copying memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/_pymf_transfer.cpython-312-aarch64-linux-gnu.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib
+copying memfabric_hybrid/lib/libmf_acc_offload.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib
+copying memfabric_hybrid/lib/libmf_hybm_core.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib
+copying memfabric_hybrid/lib/libmf_smem.so -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_trans_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_trans.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_tls_options.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_shm_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_shm.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_config_store_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_config_store_api.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_bm_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_bm.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_acc_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem_acc_api.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+copying memfabric_hybrid/include/smem/host/smem.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+copying memfabric_hybrid/include/smem/device/smem_shm_aicore_base_rdma.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+copying memfabric_hybrid/include/smem/device/smem_shm_aicore_base_meta.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+copying memfabric_hybrid/include/smem/device/smem_shm_aicore_base_define.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+copying memfabric_hybrid/include/smem/device/smem_shm_aicore_base_copy.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+copying memfabric_hybrid/include/smem/device/smem_shm_aicore_base_api.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/include/hybm/hybm_device_copy.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/include/hybm/hybm_def.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/include/hybm/hybm_data_op.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/include/hybm/hybm_big_mem.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/include/hybm/hybm.h -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm
+copying memfabric_hybrid/VERSION -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid
+copying memfabric_hybrid/logs/collect_logs.sh -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs
+creating build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm
+copying memfabric_hybrid/_kernel/hybm/install.sh -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm
+copying memfabric_hybrid/_kernel/hybm/cann_hybm_kernel_version -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm
+copying memfabric_hybrid/_kernel/hybm/libcann_hybm_kernel.json -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm
+copying memfabric_hybrid/_kernel/hybm/cann-hybm-compat.tar.gz -> build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm
+warning: _BuildPy: byte-compiling is disabled, skipping.
+
+running build_ext
+/usr/local/python3.12.16/lib/python3.12/site-packages/setuptools/_distutils/cmd.py:90: SetuptoolsDeprecationWarning: setup.py install is deprecated.
+!!
+
+        ********************************************************************************
+        Please avoid running ``setup.py`` directly.
+        Instead, use pypa/build, pypa/installer or other
+        standards-based tools.
+
+        This deprecation is overdue, please update your project and remove deprecated
+        calls to avoid build errors in the future.
+
+        See https://blog.ganssle.io/articles/2021/10/setup-py-deprecated.html for details.
+        ********************************************************************************
+
+!!
+  self.initialize_options()
+installing to build/bdist.linux-aarch64/wheel
+running install
+running install_lib
+creating build/bdist.linux-aarch64/wheel
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/Open_Source_Software_Notice.md -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/LICENSE -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/.acc_offload_provision_wheel_only -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/copy_aiv_direct_sdma
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/copy_aiv_direct_sdma/aiv_direct_sdma_abi.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/copy_aiv_direct_sdma
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/copy_aiv_direct_sdma/aiv_direct_sdma_kernel.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/copy_aiv_direct_sdma
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/copy_extend
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/copy_extend/hybm_copy_kernel.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/copy_extend
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/acc_offload
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/CMakeLists.txt -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_aicpu_initialize.cc -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_aicpu_initialize.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather_descriptors.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_group_pack_copy.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_group_pack_copy.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_kv_exchange.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_kv_exchange.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_operators.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_sparse_copy.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_sparse_copy.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/operators/config_ascendc.cmake -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/operators
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/acc_offload/launch
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/launch/acc_offload_operators_launch.cpp -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/launch
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/acc_offload/launch/acc_offload_operators_launch.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/acc_offload/launch
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/_kernel/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm/cann-hybm-compat.tar.gz -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm/libcann_hybm_kernel.json -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm/cann_hybm_kernel_version -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_kernel/hybm/install.sh -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/_kernel/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/VERSION -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/include
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/include/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm/hybm.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm/hybm_big_mem.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm/hybm_data_op.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm/hybm_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/hybm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/hybm/hybm_device_copy.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/hybm
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/include/smem
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/include/smem/device
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_api.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/device
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_copy.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/device
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_define.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/device
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_meta.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/device
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/device/smem_shm_aicore_base_rdma.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/device
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_acc_api.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_acc_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_bm.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_bm_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_config_store_api.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_config_store_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_shm.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_shm_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_tls_options.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_trans.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/include/smem/host/smem_trans_def.h -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/include/smem/host
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/lib
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib/libmf_hybm_accoffload.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/lib
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib/libmf_smem.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/lib
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib/libmf_hybm_core.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/lib
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/lib/libmf_acc_offload.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/lib
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_pymf_transfer.cpython-312-aarch64-linux-gnu.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/benchmark
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/benchmark/bm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/bm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm/pairwise.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/bm
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/bm/rank.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/bm
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/config.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/data.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/native.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/output.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/pairwise.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/params.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/result.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/runtime.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/common/sync.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/common
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/benchmark/trans
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/trans
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans/pairwise.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/trans
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans/params.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/trans
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/trans/rank.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark/trans
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/benchmark.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/benchmark/compare.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/benchmark
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/logs
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs/collect_logs.sh -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/logs
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/logs
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/logs/log_selector.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/logs
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid/trace
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/trace/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/trace
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/trace/ptracer_report.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid/trace
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/__init__.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_acc_offload_build.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/_hybm_extend_build.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/cli.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/env_utils.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/launch_ascend_mf_store.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/mem_scan.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+copying build/lib.linux-aarch64-cpython-312/memfabric_hybrid/mf_acc_offload.py -> build/bdist.linux-aarch64/wheel/./memfabric_hybrid
+warning: install_lib: byte-compiling is disabled, skipping.
+
+running install_egg_info
+running egg_info
+creating memfabric_hybrid.egg-info
+writing memfabric_hybrid.egg-info/PKG-INFO
+writing dependency_links to memfabric_hybrid.egg-info/dependency_links.txt
+writing entry points to memfabric_hybrid.egg-info/entry_points.txt
+writing top-level names to memfabric_hybrid.egg-info/top_level.txt
+writing manifest file 'memfabric_hybrid.egg-info/SOURCES.txt'
+reading manifest file 'memfabric_hybrid.egg-info/SOURCES.txt'
+writing manifest file 'memfabric_hybrid.egg-info/SOURCES.txt'
+Copying memfabric_hybrid.egg-info to build/bdist.linux-aarch64/wheel/./memfabric_hybrid-1.5.0-py3.12.egg-info
+running install_scripts
+creating build/bdist.linux-aarch64/wheel/memfabric_hybrid-1.5.0.dist-info/WHEEL
+creating 'dist/memfabric_hybrid-1.5.0-cp312-cp312-linux_aarch64.whl' and adding 'build/bdist.linux-aarch64/wheel' to it
+adding 'memfabric_hybrid/.acc_offload_provision_wheel_only'
+adding 'memfabric_hybrid/LICENSE'
+adding 'memfabric_hybrid/Open_Source_Software_Notice.md'
+adding 'memfabric_hybrid/VERSION'
+adding 'memfabric_hybrid/__init__.py'
+adding 'memfabric_hybrid/_acc_offload_build.py'
+adding 'memfabric_hybrid/_hybm_extend_build.py'
+adding 'memfabric_hybrid/_pymf_acc_offload.cpython-312-aarch64-linux-gnu.so'
+adding 'memfabric_hybrid/_pymf_hybrid.cpython-312-aarch64-linux-gnu.so'
+adding 'memfabric_hybrid/_pymf_transfer.cpython-312-aarch64-linux-gnu.so'
+adding 'memfabric_hybrid/cli.py'
+adding 'memfabric_hybrid/env_utils.py'
+adding 'memfabric_hybrid/launch_ascend_mf_store.py'
+adding 'memfabric_hybrid/mem_scan.py'
+adding 'memfabric_hybrid/mf_acc_offload.py'
+adding 'memfabric_hybrid/_kernel/acc_offload/launch/acc_offload_operators_launch.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/launch/acc_offload_operators_launch.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/CMakeLists.txt'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_aicpu_initialize.cc'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_aicpu_initialize.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_entry_gather_descriptors.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_group_pack_copy.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_group_pack_copy.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_kv_exchange.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_kv_exchange.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_operators.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_sparse_copy.cpp'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/acc_offload_sparse_copy.h'
+adding 'memfabric_hybrid/_kernel/acc_offload/operators/config_ascendc.cmake'
+adding 'memfabric_hybrid/_kernel/copy_aiv_direct_sdma/aiv_direct_sdma_abi.h'
+adding 'memfabric_hybrid/_kernel/copy_aiv_direct_sdma/aiv_direct_sdma_kernel.cpp'
+adding 'memfabric_hybrid/_kernel/copy_extend/hybm_copy_kernel.cpp'
+adding 'memfabric_hybrid/_kernel/hybm/cann-hybm-compat.tar.gz'
+adding 'memfabric_hybrid/_kernel/hybm/cann_hybm_kernel_version'
+adding 'memfabric_hybrid/_kernel/hybm/install.sh'
+adding 'memfabric_hybrid/_kernel/hybm/libcann_hybm_kernel.json'
+adding 'memfabric_hybrid/benchmark/__init__.py'
+adding 'memfabric_hybrid/benchmark/benchmark.py'
+adding 'memfabric_hybrid/benchmark/compare.py'
+adding 'memfabric_hybrid/benchmark/bm/__init__.py'
+adding 'memfabric_hybrid/benchmark/bm/pairwise.py'
+adding 'memfabric_hybrid/benchmark/bm/rank.py'
+adding 'memfabric_hybrid/benchmark/common/__init__.py'
+adding 'memfabric_hybrid/benchmark/common/config.py'
+adding 'memfabric_hybrid/benchmark/common/data.py'
+adding 'memfabric_hybrid/benchmark/common/native.py'
+adding 'memfabric_hybrid/benchmark/common/output.py'
+adding 'memfabric_hybrid/benchmark/common/pairwise.py'
+adding 'memfabric_hybrid/benchmark/common/params.py'
+adding 'memfabric_hybrid/benchmark/common/result.py'
+adding 'memfabric_hybrid/benchmark/common/runtime.py'
+adding 'memfabric_hybrid/benchmark/common/sync.py'
+adding 'memfabric_hybrid/benchmark/trans/__init__.py'
+adding 'memfabric_hybrid/benchmark/trans/pairwise.py'
+adding 'memfabric_hybrid/benchmark/trans/params.py'
+adding 'memfabric_hybrid/benchmark/trans/rank.py'
+adding 'memfabric_hybrid/include/hybm/hybm.h'
+adding 'memfabric_hybrid/include/hybm/hybm_big_mem.h'
+adding 'memfabric_hybrid/include/hybm/hybm_data_op.h'
+adding 'memfabric_hybrid/include/hybm/hybm_def.h'
+adding 'memfabric_hybrid/include/hybm/hybm_device_copy.h'
+adding 'memfabric_hybrid/include/smem/device/smem_shm_aicore_base_api.h'
+adding 'memfabric_hybrid/include/smem/device/smem_shm_aicore_base_copy.h'
+adding 'memfabric_hybrid/include/smem/device/smem_shm_aicore_base_define.h'
+adding 'memfabric_hybrid/include/smem/device/smem_shm_aicore_base_meta.h'
+adding 'memfabric_hybrid/include/smem/device/smem_shm_aicore_base_rdma.h'
+adding 'memfabric_hybrid/include/smem/host/smem.h'
+adding 'memfabric_hybrid/include/smem/host/smem_acc_api.h'
+adding 'memfabric_hybrid/include/smem/host/smem_acc_def.h'
+adding 'memfabric_hybrid/include/smem/host/smem_bm.h'
+adding 'memfabric_hybrid/include/smem/host/smem_bm_def.h'
+adding 'memfabric_hybrid/include/smem/host/smem_config_store_api.h'
+adding 'memfabric_hybrid/include/smem/host/smem_config_store_def.h'
+adding 'memfabric_hybrid/include/smem/host/smem_def.h'
+adding 'memfabric_hybrid/include/smem/host/smem_shm.h'
+adding 'memfabric_hybrid/include/smem/host/smem_shm_def.h'
+adding 'memfabric_hybrid/include/smem/host/smem_tls_options.h'
+adding 'memfabric_hybrid/include/smem/host/smem_trans.h'
+adding 'memfabric_hybrid/include/smem/host/smem_trans_def.h'
+adding 'memfabric_hybrid/lib/libmf_acc_offload.so'
+adding 'memfabric_hybrid/lib/libmf_hybm_accoffload.so'
+adding 'memfabric_hybrid/lib/libmf_hybm_core.so'
+adding 'memfabric_hybrid/lib/libmf_smem.so'
+adding 'memfabric_hybrid/logs/__init__.py'
+adding 'memfabric_hybrid/logs/collect_logs.sh'
+adding 'memfabric_hybrid/logs/log_selector.py'
+adding 'memfabric_hybrid/trace/__init__.py'
+adding 'memfabric_hybrid/trace/ptracer_report.py'
+adding 'memfabric_hybrid-1.5.0.dist-info/METADATA'
+adding 'memfabric_hybrid-1.5.0.dist-info/WHEEL'
+adding 'memfabric_hybrid-1.5.0.dist-info/entry_points.txt'
+adding 'memfabric_hybrid-1.5.0.dist-info/top_level.txt'
+adding 'memfabric_hybrid-1.5.0.dist-info/RECORD'
+removing build/bdist.linux-aarch64/wheel
+Warning: auditwheel is not installed. Skipping wheel repair. Please install auditwheel if repaired wheels are required.
+BUILD_TEST is OFF
+XPU_TYPE is NPU
+BUILD_PYTHON is ON
+BUILD_HCOM is OFF
+BUILD_ETCD_BACKEND is OFF
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+it is system of aarch64
+in make_run.sh, XPU_TYPE is NPU
+memfabric_hybrid/
+memfabric_hybrid/version.info
+memfabric_hybrid/script/
+memfabric_hybrid/script/uninstall.sh
+memfabric_hybrid/script/install.sh
+memfabric_hybrid/include/
+memfabric_hybrid/include/hcom/
+memfabric_hybrid/include/hybm/
+memfabric_hybrid/include/hybm/hybm_device_copy.h
+memfabric_hybrid/include/hybm/hybm_def.h
+memfabric_hybrid/include/hybm/hybm_data_op.h
+memfabric_hybrid/include/hybm/hybm_big_mem.h
+memfabric_hybrid/include/hybm/hybm.h
+memfabric_hybrid/include/smem/
+memfabric_hybrid/include/smem/host/
+memfabric_hybrid/include/smem/host/smem_trans_def.h
+memfabric_hybrid/include/smem/host/smem_trans.h
+memfabric_hybrid/include/smem/host/smem_tls_options.h
+memfabric_hybrid/include/smem/host/smem_shm_def.h
+memfabric_hybrid/include/smem/host/smem_shm.h
+memfabric_hybrid/include/smem/host/smem_def.h
+memfabric_hybrid/include/smem/host/smem_config_store_def.h
+memfabric_hybrid/include/smem/host/smem_config_store_api.h
+memfabric_hybrid/include/smem/host/smem_bm_def.h
+memfabric_hybrid/include/smem/host/smem_bm.h
+memfabric_hybrid/include/smem/host/smem_acc_def.h
+memfabric_hybrid/include/smem/host/smem_acc_api.h
+memfabric_hybrid/include/smem/host/smem.h
+memfabric_hybrid/include/smem/device/
+memfabric_hybrid/include/smem/device/smem_shm_aicore_base_rdma.h
+memfabric_hybrid/include/smem/device/smem_shm_aicore_base_meta.h
+memfabric_hybrid/include/smem/device/smem_shm_aicore_base_define.h
+memfabric_hybrid/include/smem/device/smem_shm_aicore_base_copy.h
+memfabric_hybrid/include/smem/device/smem_shm_aicore_base_api.h
+memfabric_hybrid/aarch64-linux/
+memfabric_hybrid/aarch64-linux/wheel/
+memfabric_hybrid/aarch64-linux/wheel/memfabric_hybrid-1.5.0-cp312-cp312-linux_aarch64.whl
+memfabric_hybrid/aarch64-linux/lib64/
+memfabric_hybrid/aarch64-linux/lib64/libmf_hybm_core.so
+memfabric_hybrid/aarch64-linux/lib64/libmf_smem.so
+4925c94f967def53569f0f24acfb58ed9b05a0e517063f1acb1c1690c7c0efd6  output/memfabric_hybrid-1.5.0_linux_aarch64.run
+STAGE install branch UTC=2026-12-13T15:19:23Z
+[INFO] memfabric_hybrid version: 1.5.0 arch: aarch64 os: linux
+[INFO] found ascend env is none.
+[INFO] Check ASCEND_TOOLKIT_HOME env...
+[INFO] Check owner success, XPU_TYPE is NPU.
+[INFO] memfabric_hybrid start install into /mf-test/branch/install/memfabric_hybrid
+[INFO] install wheel package: memfabric_hybrid-1.5.0-cp312-cp312-linux_aarch64.whl
+Processing ./1.5.0/aarch64-linux/wheel/memfabric_hybrid-1.5.0-cp312-cp312-linux_aarch64.whl
+Installing collected packages: memfabric-hybrid
+  Attempting uninstall: memfabric-hybrid
+    Found existing installation: memfabric_hybrid 1.3.0
+    Not uninstalling memfabric-hybrid at /usr/local/python3.12.16/lib/python3.12/site-packages, outside environment /mf-test/branch/venv
+    Can't uninstall 'memfabric_hybrid'. No files were found to uninstall.
+Successfully installed memfabric-hybrid-1.5.0
+[INFO] memfabric_hybrid install success
+/mf-test/branch/venv/bin/mfcli
+STAGE kernel branch UTC=2026-12-13T15:19:28Z
+Detected supported CANN version: 9.2.1
+Installed: /usr/local/Ascend/cann-9.2.1/opp/vendors/cust/op_impl/aicpu/hybm/kernel/cann-hybm-compat.tar.gz
+Installed: /usr/local/Ascend/cann-9.2.1/opp/vendors/cust/op_impl/aicpu/hybm/config/libcann_hybm_kernel.json
+Installed: /usr/local/Ascend/cann-9.2.1/opp/vendors/cust/op_impl/aicpu/hybm/config/cann_hybm_kernel_version
+Updated: /usr/local/Ascend/cann-9.2.1/conf/ascend_package_load.ini
+
+MemFabric Hybrid AccOffload:
+  Start installing, this may take minutes...
+  Install done. Path:
+    /mf-test/branch/venv/lib/python3.12/site-packages/memfabric_hybrid/lib/libmf_hybm_accoffload.so
+
+MemFabric Hybrid Extend:
+  Start installing, this may take minutes...
+  Install done. Path:
+    /mf-test/branch/venv/lib/python3.12/site-packages/memfabric_hybrid/lib/libmf_hybm_copy_extend.so
+STAGE ready branch UTC=2026-12-13T15:20:01Z
+usage: mfcli [-h] {version,kernel,mem,logs,benchmark,trace} ...
+mfcli: error: the following arguments are required: component

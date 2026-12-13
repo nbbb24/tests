@@ -1,0 +1,58 @@
+
+========================================================================================
+[benchmark] Starting BM benchmark
+  Protocol: device_rdma
+  Directions (initiated here): D2rH, rH2D
+  NPU cards (physical): 0, 1, 2, 3, 4, 5, 6, 7
+  Local Providers: 1
+  Local Proxies: 8
+  DRAM per Provider: 4G
+  Config store: tcp://192.168.41.150:45040
+  Local NIC: tcp://192.168.41.150:45042
+  Block size: 256B, 512B, 1K, 2K, 4K, 8K, 16K, 32K, 64K, 128K, 256K, 512K, 1M, 2M, 4M, 8M, 16M, 32M, 64M
+  Batch size: auto (128M target per copy, at least 1 block)
+  Copy count: 100
+  Warmup count: 5
+[benchmark] Initializing workers, memory pools and connections...
+========================================================================================
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=6 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=41475
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=1 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=43877
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=3 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=41068
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=4 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=41950
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=2 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=42639
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 7 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 7 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=5 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=41821
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=7 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=48203
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 4 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 4 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 6 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 6 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 3 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 3 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM rdma_provider_device.cpp:676 SubmitTransfer] provider RaTypicalSendWr failed, phyId=0 write=1 ret=328100
+2026-12-13 15:31:01 ERROR [HYBM rdma_proxy_transport_manager.cpp:1168 RemoteBatchIO] provider batch submit failed, rank=9 index=52406
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 5 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 5 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 2 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 2 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 1 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 1 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+2026-12-13 15:31:01 ERROR [HYBM hybm_data_op_device_rdma.cpp:1078 BatchCopyWrite] Failed to batch write, ret: -1 localRankId: 8 remoteRankId: 9 batchSize: 524288
+2026-12-13 15:31:01 ERROR [HYBM hybm_compose_data_op.cpp:319 BatchDataCopyByGroup] data batch copy failed, ret: -1 srcRank: 8 destRank: 9
+2026-12-13 15:31:01 ERROR [HYBM hybm_entity_default.cpp:1598 BatchCopyData] remote batch data copy failed, ret: -1
+[benchmark] FAILED: initialization, transfer, verification or cleanup failed.

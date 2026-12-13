@@ -1,0 +1,112 @@
+{
+  "schema_version": 5,
+  "created_at": "2026-12-13T15:20:34.003854+00:00",
+  "environment": {
+    "soc": "Ascend910B3",
+    "generation": "A2",
+    "hdk_version": "26.3.0.b071",
+    "cann_version": "9.2.1",
+    "mf_version": "1.5.0",
+    "source_sha": null
+  },
+  "requested": {
+    "backend": "bm",
+    "device": "0,1",
+    "direction": "all",
+    "protocol": "device_rdma",
+    "deployment_mode": "in_process",
+    "block_size": "64K",
+    "batch_size": 1,
+    "transfer_size": null,
+    "copy_count": 1,
+    "warmup_count": 0,
+    "log": 1,
+    "ip": {
+      "scheme": "tcp",
+      "port": 44910
+    },
+    "nic": {
+      "scheme": "tcp",
+      "port": 44912
+    },
+    "local_ip": "auto"
+  },
+  "parameters": {
+    "protocol": "device_rdma",
+    "world_size": 2,
+    "local_rank_size": 2,
+    "idle_devices": [],
+    "block_sizes": [
+      65536
+    ],
+    "batch_size": 1,
+    "copy_count": 1,
+    "warmup_count": 0,
+    "local_hbm_size": 1073741824,
+    "sync_port": 44911,
+    "sync_timeout": 3600.0,
+    "phases": [
+      "D2rD",
+      "D2rH",
+      "H2rD",
+      "H2rH",
+      "rD2D",
+      "rH2D",
+      "rD2H",
+      "rH2H"
+    ],
+    "log": 1,
+    "backend": "bm",
+    "transfer_size": 134217728,
+    "deployment_mode": "in_process",
+    "pair_count": 1,
+    "batches": [
+      {
+        "block_size_bytes": 65536,
+        "batch_size": 1
+      }
+    ]
+  },
+  "matrix": [
+    {
+      "block_size_bytes": 65536,
+      "direction": "D2rD",
+      "bandwidth_gbps": 0.2488078967350038
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "D2rH",
+      "bandwidth_gbps": 0.5766983456529391
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "H2rD",
+      "bandwidth_gbps": 0.5974111212397447
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "H2rH",
+      "bandwidth_gbps": 0.6208412277377795
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rD2D",
+      "bandwidth_gbps": 0.06544437787098063
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rH2D",
+      "bandwidth_gbps": 0.4796955057824623
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rD2H",
+      "bandwidth_gbps": 0.5425165562913907
+    },
+    {
+      "block_size_bytes": 65536,
+      "direction": "rH2H",
+      "bandwidth_gbps": 0.6122571001494769
+    }
+  ]
+}

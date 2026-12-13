@@ -1,0 +1,32 @@
+[W1213 15:32:14.009967350 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:14.064775790 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:14.159607590 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:14.164427360 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:14.169165990 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:15.084682550 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:15.086883750 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+[W1213 15:32:15.092779270 NPUCachingAllocator.cpp:204] Warning: The current CANN and HDK(driver) versions require processing for 32 padding size, with memory allocation. (function operator())
+2026-12-13 15:32:25,404 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=1 device=1 error=direction=D2rD block_size=256 peer=9: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,418 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=0 device=0 error=direction=D2rD block_size=256 peer=8: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,422 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=3 device=3 error=direction=D2rD block_size=256 peer=11: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,425 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=2 device=2 error=direction=D2rD block_size=256 peer=10: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,428 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=4 device=4 error=direction=D2rD block_size=256 peer=12: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,429 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=7 device=7 error=direction=D2rD block_size=256 peer=15: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,437 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=5 device=5 error=direction=D2rD block_size=256 peer=13: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13 15:32:25,444 ERROR memfabric_hybrid.benchmark.bm.pairwise: benchmark rank failed: rank=6 device=6 error=direction=D2rD block_size=256 peer=14: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=0 error=direction=D2rD block_size=256 peer=8: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=0 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=1 error=direction=D2rD block_size=256 peer=9: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=1 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=2 error=direction=D2rD block_size=256 peer=10: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=2 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=3 error=direction=D2rD block_size=256 peer=11: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=3 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=4 error=direction=D2rD block_size=256 peer=12: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=4 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=5 error=direction=D2rD block_size=256 peer=13: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=5 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=6 error=direction=D2rD block_size=256 peer=14: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=6 error=process exited with code 1
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=7 error=direction=D2rD block_size=256 peer=15: warmup copy_data_batch failed, ret=328100, detail=
+2026-12-13T15:32:26+0000 ERROR memfabric_hybrid.benchmark.common.runtime: benchmark failed: rank=7 error=process exited with code 1
