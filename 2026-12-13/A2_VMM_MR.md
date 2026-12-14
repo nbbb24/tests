@@ -42,6 +42,54 @@
 
 **复现范围**　上述对照临时调整了 Demo 的执行流程，授权失败后仍尝试注册。下方原脚本的 `setaccess` 模式会检查授权并进行 ACL 拷贝，`hostregister` 模式会尝试转换地址。两种模式都不能直接复现全部三组对照。
 
+## 7–8 TiB 的 Host 映射和设备侧的 134 个 VMA
+
+在 A2 物理卡 4 上复测 `HOST_UVA + halMemSetAccess`。以下分别核对 Host 进程的 Linux 虚拟内存区域（VMA）和设备侧 RDMA 校验时实际查找的 VMA 表。两张表的用途和覆盖范围不同。
+
+### Host 映射何时出现
+
+在探针进程内逐步读取 `/proc/self/maps`。在 `aclInit`、`halGetHostID`、`drvDeviceGetIndexByPhyId` 后均未发现 7–8 TiB 映射。调用 `aclrtSetDevice` 后首次出现以下条目，Provider 和 Proxy 在预留、映射及授权后也都能看到它。
+
+```text
+70000000000-80000000000 rw-s 00000000 00:d6 63 /dev/davinci_manager
+```
+
+这里预留了 1 TiB 虚拟地址空间。本次只创建 2 MiB 物理内存。驱动的 [devmm_set_host_uva_range](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/msg/svm_device_msg_client.c#L116) 把 Host UVA 作为独立区间追加到 `mmap_para.segs[]`，并把起始地址发给设备。HAL 在 [devmm_svm_map](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/common/devmm_svm_init.c#L296) 中逐段调用 [mmap](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/common/devmm_svm_init.c#L168)，Linux 内核创建 VMA，驱动再[保存 VMA 指针](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_module_ops.c#L162)。发送起始地址并不能证明设备侧也创建了相同的 VMA。
+
+### 设备侧查找的地址表
+
+探针没有直接调用 `find_vma`。两次 MR 注册失败时，[devmm_find_vma_proc](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_mng.c#L105) 自动打印了查找表。按设备侧 `hccp_ra` 线程分组，Proxy、Provider 各有 134 个不同索引，均为 0–133，无缺号。两张表中与 `[7, 8) TiB` 相交的条目均为 **0**。
+
+| 与驱动常量对应的分区 | 第一组索引 | 第一组范围（TiB，右端不含） | 第二组索引 | 第二组范围（TiB，右端不含） | 每组条目 |
+|---|---:|---|---:|---|---|
+| DVPP | 0–63 | [16, 18) 内分布 | 67–130 | [24, 26) 内分布 | 64 × 16 GiB，步长 32 GiB |
+| 只读 | 64 | [18, 18.25) | 131 | [26, 26.25) | 1 × 256 GiB |
+| 设备只读 | 65 | [18.25, 18.75) | 132 | [26.25, 26.75) | 1 × 512 GiB |
+| 普通区 | 66 | [18.75, 24) | 133 | [26.75, 32) | 1 × 5376 GiB |
+
+- [驱动地址定义](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L94) 将普通 SVM 基址设为 16 TiB，单组跨度为 128 GiB × 64 = 8 TiB。[分区大小](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L145) 与这次日志一致。每组 67 条，两组共 134 条。DVPP 各段之间有间隙，实际合计覆盖 **14 TiB**。
+- 对每一个索引 i（0–66），第 i+67 条的起止地址都比第 i 条高 8 TiB。实机 `halMemCtl(CTRL_TYPE_GET_DOUBLE_PGTABLE_OFFSET)` 返回 0，输出 `0x80000000000`（8 TiB）。这与[双页表偏移校验](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mmu_notifier.c#L183) 一致。尚未取得设备端生成这 134 条记录的函数实现。
+- 默认 flag 的 VA `0x12c180000000` 落在第 66 条内，仍注册失败。地址落入区间本身不足以保证 MR 成功。
+
+### 为什么 ACL 能拷贝，Host UVA 仍注册失败
+
+实机驱动报告 `support_mem_host_uva=1`。b071 的 `svmdrv/pmaster/svm_vmm_access_master.c` 第 673 行要求非 HCCS 的 D2H 授权使用 Host UVA，第 411 行对 PCIe 的 Host UVA 调用 `svm_vmm_access_dma_map_d2h`，再调用 `svm_vmm_access_va_map_remote`。本次 Proxy 的 64 KiB H2D、D2H 均通过。MR 直注册则在设备侧查找 `0x70000000000` 时失败。现有证据不能区分设备侧应补建 VMA，还是应走单独的地址校验路径。
+
+## 普通 DVA 为什么能在 16–32 TiB 之外注册
+
+**16–32 TiB 是这次 SVM 校验打印的表的外边界，不能把它当成所有 RDMA 地址的白名单。** 普通内存的 DVA 距 7 TiB 起点低 4 MiB，注册长度为 2 MiB，整段都在 Host UVA 区间之外。
+
+| 对比项 | 普通内存 | Host VMM |
+|---|---|---|
+| 地址来源 | `mmap` 后调用 `halHostRegister(flag=3)` 取得 DVA | `halMemAddressReserve(0x400)` 取得 VA，再映射并授权 |
+| 注册地址 | `0x6ffffc00000` | `0x70000000000` |
+| b071 的分类条件 | 在普通 SVM 和 Host UVA 之外，查动态地址树，未命中归为 `DEVMM_SHM_ADDR` | 在 Host UVA 内，查所属 heap。若为独立的有效 heap，归为 `DEVMM_SVM_ADDR`，否则归为 `DEVMM_SHM_ADDR` |
+| 设备侧证据 | MR 成功，未取得成功分支的函数跟踪 | 实际进入 `devmm_svm_check_addr_valid:364`，查找 VMA 失败 |
+
+**普通内存有自己的映射记录。** 实机 `ascend_hal_define.h:861–862` 将 3 定义为 `HOST_MEM_MAP_DEV_PCIE_TH`，别名 `HOST_MEM_MAP_DEV_V2`。公开 HAL 的 [devmm_host_register_mem](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/devmm/devmm_svm.c#L4479) 按条件进行 DMA 注册和远端映射。Host 驱动有[按 DVA 查询 SHM 映射节点](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/svm_master_remote_map.c#L218)及[向设备发送映射信息](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/svm_master_remote_map.c#L403)的实现。此处 SHM 指驱动映射类别，与 MemFabric 的 `host_shm` 配置名含义不同。
+
+**分类依据和证据边界。** 以实机 `/usr/local/Ascend/driver/kernel/svmdrv/` 为根目录，`common/svm_mem_query.c:30–88` 先分类，再分别调用 `devmm_svm_check_addr_valid` 或 `devmm_shm_check_addr_valid`。`common/svm_dynamic_addr.c:204` 查动态地址树，`common/devmm_common.c:521` 查 Host UVA 对应的 heap。公开 master 的 [devmm_get_addr_type](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L23) 缺少实机 b071 的 Host UVA 专门分支。普通 DVA 走 SHM 校验是根据映射方式和分类逻辑作出的推断，尚未直接观测到设备端成功调用的函数。不能据此断言给 VMA 表加一项就能解决问题。
+
 ## 在 A2 容器内复现
 
 进入已挂载 NPU 和驱动的容器，切换到 [a2_vmm_mr_container.sh](./a2_vmm_mr_container.sh) 所在目录。需要 CANN、HCCP、Python 3、`timeout` 和 `npu-smi`。先在宿主机确认物理卡空闲，再将命令中的 0 换成该卡号。脚本还会在容器内检查卡状态。
