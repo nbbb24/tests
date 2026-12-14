@@ -79,16 +79,62 @@
 
 **16–32 TiB 是这次 SVM 校验打印的表的外边界，不能把它当成所有 RDMA 地址的白名单。** 普通内存的 DVA 距 7 TiB 起点低 4 MiB，注册长度为 2 MiB，整段都在 Host UVA 区间之外。
 
-| 对比项 | 普通内存 | Host VMM |
-|---|---|---|
-| 地址来源 | `mmap` 后调用 `halHostRegister(flag=3)` 取得 DVA | `halMemAddressReserve(0x400)` 取得 VA，再映射并授权 |
-| 注册地址 | `0x6ffffc00000` | `0x70000000000` |
-| b071 的分类条件 | 在普通 SVM 和 Host UVA 之外，查动态地址树，未命中归为 `DEVMM_SHM_ADDR` | 在 Host UVA 内，查所属 heap。若为独立的有效 heap，归为 `DEVMM_SVM_ADDR`，否则归为 `DEVMM_SHM_ADDR` |
-| 设备侧证据 | MR 成功，未取得成功分支的函数跟踪 | 实际进入 `devmm_svm_check_addr_valid:364`，查找 VMA 失败 |
+### DevMM 如何选择 SHM 或 SVM 校验
+
+DevMM 是昇腾驱动中负责设备内存管理的模块。这里的 SHM 和 SVM 是 `devmm_get_addr_type` 返回的两种地址类别。普通匿名页也可以映射为 SHM 类别，跨进程共享的 VMM 内存也可以归入 SVM 类别。判断依据是驱动为地址建立的映射和堆记录。
+
+下图实线表示本次观察到的结果或 b071 源码明确的处理步骤。虚线表示普通 DVA 注册成功时推断的分支。
+
+```mermaid
+flowchart TD
+    A["普通内存 mmap"] --> B["halHostRegister，flag=3"]
+    B --> C["建立 SHM 映射，返回 DVA 0x6ffffc00000"]
+    C --> D["RaRegisterMr → devmm_get_addr_type"]
+    D -.-> E["动态地址树未命中 → DEVMM_SHM_ADDR"]
+    E -.-> F["devmm_shm_check_addr_valid（推断）"]
+    F -.-> G["实测注册成功，ret=0"]
+
+    H["Host VMM：halMemCreate"] --> I["halMemAddressReserve，flag=0x400"]
+    I --> J["独立预留堆 → halMemMap → halMemSetAccess"]
+    J --> K["RaRegisterMr，VA 0x70000000000"]
+    K --> L["devmm_get_addr_type：有效索引堆与默认堆不同"]
+    L --> M["DEVMM_SVM_ADDR → devmm_svm_check_addr_valid"]
+    M --> N["134 个 VMA 均未覆盖 7–8 TiB"]
+    N --> O["Can not find vma，注册返回 128102"]
+```
+
+### 同一个 DVA，撤销映射再恢复
+
+在物理卡 4 的两个进程内分别保留同一块 2 MiB 匿名内存。每次 MR 成功后先注销 MR，再改变 Host 到 Device 的映射。三次都向 `RaRegisterMr` 提交相同的 DVA 和长度，只验证注册，不建链、不搬运数据。此实验临时调整了探针，仓库脚本默认不执行撤销后的负向测试。
+
+| 映射状态 | DVA | Proxy | Provider |
+|---|---|---:|---:|
+| `halHostRegister` 建立映射 | `0x6ffffc00000` | 0 | 0 |
+| `halHostUnregisterEx` 撤销映射 | `0x6ffffc00000` | 128102 | 128102 |
+| 重新执行 `halHostRegister` | `0x6ffffc00000` | 0 | 0 |
+
+同一轮 Proxy 设备日志摘录如下，Provider 也出现相同的两类报错。
+
+```text
+20:56:27.155.226  devmm_shm_get_page_size:181     Dev_va or size is invalid. (dev_va=0x6ffffc00000; size=2097152)
+20:56:27.155.250  svm_peer_mem_acquire:155        addr=0x6ffffc00000, size=2097152 err.
+20:56:27.156.570  devmm_svm_check_addr_valid:364  Can not find vma. (addr=0x70000000000 ...)
+```
+
+前两行来自撤销映射后的普通 DVA，第三行来自 VMM。普通 DVA 在查询页大小时已失败。b071 的 `devmm_get_mem_page_size` 和 `devmm_check_addr_valid` 都用 `devmm_get_addr_type` 分流。日志直接证明了撤销后走 SHM 页大小查询，尚未直接记录有效映射注册成功时的校验函数。
+
+### 为什么 VMM 的 heap 与默认 host_pin_heap 不同
+
+以下路径相对于实机 b071 的 `/usr/local/Ascend/driver/kernel/svmdrv/`。这里的 heap 是驱动管理一段地址的对象，比较的是对象指针，两个对象的起始地址可以相同。
+
+1. `common/svm_proc_mng.c:276–310` 独立分配默认堆 `host_pin_heap`，覆盖整个 Host UVA 区间，子类型为 `SUB_HOST_TYPE`（0x2）。
+2. `common/devmm_common.c:569–582, 663–693` 在启用新的 Host UVA 堆时单独分配对象并写入 `host_pin_heaps[idx]`。本次 VA 等于区间起点，索引为 0。`pmaster/comm/devmm_proc_info.c:2089–2098` 将索引、类型、子类型、大小和 `is_host_pin` 传给堆更新广播。
+3. `common/devmm_dev.c:1085–1099` 和 `common/devmm_common.c:521–532` 优先返回有效的索引堆，找不到才回退到默认堆。`pmaster/comm/svm_master_mem_map.c:408, 500, 609` 要求映射所用堆的子类型为 `SUB_RESERVE_TYPE`（0x5）。本次 `halMemMap` 成功，说明 Host 侧通过了该检查。
+4. `common/svm_mem_query.c:35–42` 对 Host UVA 检查 `heap != NULL && heap != svm_proc->host_pin_heap`。条件成立时归入 `DEVMM_SVM_ADDR`。设备日志确认进入 SVM 校验，未直接读取设备内核的堆指针。
 
 **普通内存有自己的映射记录。** 实机 `ascend_hal_define.h:861–862` 将 3 定义为 `HOST_MEM_MAP_DEV_PCIE_TH`，别名 `HOST_MEM_MAP_DEV_V2`。公开 HAL 的 [devmm_host_register_mem](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/devmm/devmm_svm.c#L4479) 按条件进行 DMA 注册和远端映射。Host 驱动有[按 DVA 查询 SHM 映射节点](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/svm_master_remote_map.c#L218)及[向设备发送映射信息](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/svm_master_remote_map.c#L403)的实现。此处 SHM 指驱动映射类别，与 MemFabric 的 `host_shm` 配置名含义不同。
 
-**分类依据和证据边界。** 以实机 `/usr/local/Ascend/driver/kernel/svmdrv/` 为根目录，`common/svm_mem_query.c:30–88` 先分类，再分别调用 `devmm_svm_check_addr_valid` 或 `devmm_shm_check_addr_valid`。`common/svm_dynamic_addr.c:204` 查动态地址树，`common/devmm_common.c:521` 查 Host UVA 对应的 heap。公开 master 的 [devmm_get_addr_type](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L23) 缺少实机 b071 的 Host UVA 专门分支。普通 DVA 走 SHM 校验是根据映射方式和分类逻辑作出的推断，尚未直接观测到设备端成功调用的函数。不能据此断言给 VMA 表加一项就能解决问题。
+**分类依据和证据边界。** 以实机 `/usr/local/Ascend/driver/kernel/svmdrv/` 为根目录，`common/svm_mem_query.c:30–88` 先分类，再分别调用 `devmm_svm_check_addr_valid` 或 `devmm_shm_check_addr_valid`。`common/svm_dynamic_addr.c:204` 查动态地址树，`common/devmm_common.c:521` 查 Host UVA 对应的 heap。公开 master 的 [devmm_get_addr_type](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L23) 缺少实机 b071 的 Host UVA 专门分支。不能据此断言给 VMA 表加一项就能解决问题。
 
 ## 在 A2 容器内复现
 
