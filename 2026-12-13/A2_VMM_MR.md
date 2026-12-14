@@ -4,25 +4,33 @@
 
 **结论**　Provider 创建和 Proxy 导入的 Host VMM 内存都能读写，但两端向 HCOMM/HCCP 的 `RaRegisterMr` 提交 Host UVA 时都返回 `128102`。首个可定位的设备错误是 `devmm_svm_check_addr_valid` 找不到该地址的虚拟内存区域（VMA）。当前证据无法区分是还需要额外的地址映射，还是设备驱动缺少支持。
 
-## 一键复现
+## 在 A2 容器内复现
 
-在 A2 **宿主机**以 root 运行 [a2_vmm_mr.sh](./a2_vmm_mr.sh)。把 4 换成已确认空闲的物理卡号。需要 Docker、本地镜像 `quay.io/ascend/vllm-ascend:v0.30.0`、`npu-smi`、`fuser` 和 `flock`。
+进入已挂载 NPU 和驱动的容器，切换到 [a2_vmm_mr_container.sh](./a2_vmm_mr_container.sh) 所在目录。需要 CANN、HCCP、Python 3、`timeout` 和 `npu-smi`。先在宿主机确认物理卡空闲，再将命令中的 0 换成该卡号。脚本还会在容器内检查卡状态。
 
 ```bash
-bash a2_vmm_mr.sh 4 --logs
-echo "exit=$?"
+bash a2_vmm_mr_container.sh 0 --mode hostregister --plog --logs
 ```
 
-脚本检查卡状态及占用，只映射所选计算卡，在临时容器内直接调用 HAL、ACL 和 HCCP，无需编译 MemFabric。可省略 `--logs`。加上它会在复现失败且卡仍空闲时，用宿主机 Python 3 和 `msnpureport` 提取本次设备日志，临时目录在内存中，退出时清理。换版本时同时指定 `IMAGE` 和镜像内的 `CANN_ENV`，核对输出的 `RA library` 路径。
+`hostregister` 是诊断实验。HDK 接口文档明确不支持向 `halHostRegister` 传入 VMM 地址。脚本跳过设备授权和 ACL 拷贝，尝试对已映射的 VMM 地址调用 `halHostRegister`，只有成功获取非空 DVA 才用它注册 MR。此前 A2 实测两端均返回 `65534`，DVA 为空，跳过了 VMM 的 MR 注册。
 
-| 退出码 | 如何判断 |
+复现下文的 Host UVA 直注册实验时使用默认的 `setaccess` 模式。
+
+```bash
+bash a2_vmm_mr_container.sh 0 --mode setaccess --plog --logs
+```
+
+两种模式都会在 VMM 测试前后注册普通内存作对照。可省略日志选项。`--plog` 将进程日志输出到终端，`--logs` 在退出码为 2 或 5 且卡仍空闲时调用 `msnpureport` 提取设备日志，需要相应工具和权限。设备时区默认 UTC+8，可用 `DEVICE_TZ` 调整。
+
+| 退出码 | 含义 |
 |---|---|
-| 0 | 两个进程的普通内存和 VMM 均注册成功。未建 QP，未测试网络传输。 |
-| 2 | 普通内存前后两次注册均成功，至少一个进程的 VMM 注册失败。对照下方日志判断是否同一问题。 |
-| 4 | 卡忙、已锁定或状态不符合要求，未开始测试。 |
-| 其他 | 查看第一个报错，不能据此判定 VMM 不支持。 |
+| 0 | 两个进程注册成功，未建 QP 或测试网络传输。 |
+| 2 | VMM 的 `RaRegisterMr` 失败。 |
+| 4 | 卡忙、不可见或状态不符合要求，未启动测试。 |
+| 5 | 至少一个进程的 `halHostRegister` 未返回有效 DVA。 |
+| 其他 | 检查环境、数据校验和清理阶段的首个报错。 |
 
-## 测了什么
+## setaccess 模式的原始实测
 
 1. Provider 用 `halMemCreate` 创建 2 MiB Host 内存，用 `halMemAddressReserve(MEM_RSV_TYPE_HOST_UVA)` 预留地址并 `halMemMap`，写入数据后通过管道传递导出的共享句柄。
 2. Proxy 用 `halMemImportFromShareableHandleV2` 导入并映射，先由 CPU 校验。两端初始权限均为 Host `0x3`、Device `0x0`。显式调用 `halMemSetAccess` 后 Device 变为 `0x3`。Proxy 通过 ACL 校验 64 KiB H2D 和 D2H，Provider 读回 Proxy 改写的数据。

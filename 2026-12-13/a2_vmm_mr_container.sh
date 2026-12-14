@@ -1,47 +1,57 @@
 #!/usr/bin/env bash
-# A2 910B3, HDK 26.3.0.b071, CANN 9.2.1. Run on the Linux host as root.
-# Usage: bash a2_vmm_mr.sh 4 [--logs]
-# IMAGE accepts a local image tag or ID. CANN_ENV is the set_env.sh inside it.
-# Exit 0: both MRs registered; 2: VMM MR failed with passing controls;
-# 3: setup, data check, control MR or cleanup failed; 4: card unavailable.
-# No QP or RDMA traffic. The ordinary allocation is a control, never a staging buffer.
-set -euo pipefail
-usage() { echo "Usage: bash a2_vmm_mr.sh PHYSICAL_CARD [--logs]"; }
+# Run inside an A2 container with CANN, driver, HCCP and npu-smi.
+usage() {
+    echo "Usage: bash a2_vmm_mr_container.sh PHYSICAL_CARD [--mode setaccess|hostregister] [--plog] [--logs]"
+    echo "Default: setaccess. Experimental hostregister uses a VMM VA unsupported by the HDK."
+}
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
-if (( $# < 1 || $# > 2 )) || [[ ! $1 =~ ^[0-7]$ || (${2:-} != '' && $2 != --logs) ]]; then
-    usage >&2
-    exit 3
-fi
+if [[ ! ${1:-} =~ ^[0-9]+$ ]]; then usage >&2; exit 3; fi
 card=$1
-image=${IMAGE:-quay.io/ascend/vllm-ascend:v0.30.0}
-envfile=${CANN_ENV:-/usr/local/Ascend/cann-9.2.1/set_env.sh}
-[[ $EUID == 0 ]] || { echo "Run on the host as root" >&2; exit 3; }
-for cmd in docker npu-smi fuser flock; do command -v "$cmd" >/dev/null || exit 3; done
-docker image inspect "$image" --format 'Image {{.Id}}' || exit 3
-dev=/dev/davinci$card
-exec 9<"/sys/class/devdrv-class/davinci$card"
-flock -n 9 || { echo "Card $card locked" >&2; exit 4; }
+shift
+plog=0
+logs=0
+mode=setaccess
+while (( $# )); do
+    case $1 in
+        --mode)
+            case ${2:-} in
+                setaccess|hostregister) mode=$2; shift ;;
+                *) usage >&2; exit 3 ;;
+            esac ;;
+        --plog) plog=1 ;;
+        --logs) logs=1 ;;
+        *) usage >&2; exit 3 ;;
+    esac
+    shift
+done
+if [[ -n ${CANN_ENV:-} ]]; then
+    source "$CANN_ENV" || exit 3
+elif [[ -z ${ASCEND_HOME_PATH:-} && -f /usr/local/Ascend/ascend-toolkit/set_env.sh ]]; then
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh || exit 3
+fi
+set -euo pipefail
+ulimit -c 0
+for cmd in python3 npu-smi timeout; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd in the container" >&2; exit 3; }
+done
 idle() {
     local state
     state=$(npu-smi info) || return 1
     grep -Eq "^\|[[:space:]]+$card[[:space:]]+910B[^ ]*[[:space:]]+\|[[:space:]]+OK" <<<"$state" &&
-    grep -q "No running processes found in NPU $card " <<<"$state" &&
-    ! fuser "$dev" >/dev/null 2>&1
+    grep -q "No running processes found in NPU $card " <<<"$state"
 }
-idle || { echo "STOP: card $card busy, unhealthy or not A2" >&2; exit 4; }
-date -Is
-npu-smi info -t board -i "$card" | grep -E 'Software Version|Firmware Version|Compatibility'
-start=$(date +%s)
-rc=0
-docker run --rm -i --network none --read-only --tmpfs /tmp --tmpfs /root \
-    --device "$dev" --device /dev/davinci_manager --device /dev/devmm_svm --device /dev/hisi_hdc \
-    -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro \
-    -e ASCEND_RT_VISIBLE_DEVICES=0 -e CARD="$card" -e CANN_ENV="$envfile" \
-    --entrypoint bash "$image" -c '
-        ulimit -c 0
-        echo "CANN_ENV=$CANN_ENV"
-        source "$CANN_ENV" && cat >/tmp/probe.py && exec timeout 150 python3 -Bu /tmp/probe.py
-    ' <<'PY' || rc=$?
+idle || { echo "STOP: NPU $card busy, unhealthy or not visible as an idle A2" >&2; exit 4; }
+export MR_MODE="$mode"
+echo "=== A2 VMM MR | physical NPU $card | mode=$mode ==="
+if (( plog )); then
+    echo "[plog] CANN error messages enabled on console"
+    export ASCEND_SLOG_PRINT_TO_STDOUT=1 ASCEND_GLOBAL_LOG_LEVEL=3
+fi
+export CARD="$card"
+start=$(TZ="${DEVICE_TZ:-CST-8}" date +%Y-%m-%d-%H:%M:%S)
+work=$(mktemp -d "${TMPDIR:-/tmp}/a2-vmm.XXXXXXXX")
+trap 'rm -f -- "$work/probe.py"; rmdir -- "$work"' EXIT
+cat >"$work/probe.py" <<'PY'
 import ctypes as C
 import mmap
 import os
@@ -52,6 +62,8 @@ from contextlib import ExitStack
 PHY = int(os.environ["CARD"])
 ROLE = "Proxy" if len(sys.argv) > 1 else "Provider"
 SIZE = 2 << 20
+with open("/proc/meminfo") as mem:
+    POOL_SIZE = max(SIZE, next(int(line.split()[1]) * 1024 for line in mem if line.startswith("Hugepagesize:")))
 HOST_UVA = 1 << 10
 PATTERN = bytes(range(256)) * 256
 REPLY = PATTERN[::-1]
@@ -94,6 +106,13 @@ def check(f, *args):
         raise RuntimeError(f"{f.__name__} ret={rc}")
 
 
+MODE = os.environ["MR_MODE"]
+
+
+def stage(label):
+    print(f"\n=== {ROLE} | {label} ===", flush=True)
+
+
 def register_pair(hal, logic, va):
     rt = C.CDLL("libruntime.so", mode=C.RTLD_GLOBAL)
     ra = C.CDLL("libra.so", mode=C.RTLD_GLOBAL)
@@ -134,6 +153,7 @@ def register_pair(hal, logic, va):
                 check(dereg, dev, handle)
             return rc
 
+        stage("Ordinary host memory | before")
         normal = stack.enter_context(mmap.mmap(-1, SIZE, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS))
         hva, dva = ptr(C.addressof(C.c_char.from_buffer(normal))), ptr()
         C.memset(hva, 23, SIZE)
@@ -141,27 +161,46 @@ def register_pair(hal, logic, va):
         stack.callback(check, bind(hal, "halHostUnregisterEx", ptr, u32, u32), hva, logic, 3)
         if attempt("control-before", dva):
             raise RuntimeError("Ordinary MR failed before VMM")
-        result = attempt("VMM-HOST-UVA", va)
+        if MODE == "hostregister":
+            stage("VMM | halHostRegister -> DVA")
+            mapped = ptr()
+            rc = bind(hal, "halHostRegister", ptr, u64, u32, u32, ptr)(va, SIZE, 3, logic, ref(mapped))
+            log(f"halHostRegister VA={va.value:#x} bytes={SIZE} flag=3 ret={rc} DVA={mapped.value or 0:#x}")
+            if rc == 0:
+                stack.callback(check, bind(hal, "halHostUnregisterEx", ptr, u32, u32), va, logic, 3)
+            if rc or not mapped.value:
+                log("VMM RaRegisterMr SKIPPED: halHostRegister returned no valid DVA")
+                result = 5
+            else:
+                stage("VMM | RaRegisterMr on DVA")
+                result = 2 if attempt("VMM-DVA", mapped) else 0
+        else:
+            stage("VMM | RaRegisterMr on Host UVA")
+            result = 2 if attempt("VMM-HOST-UVA", va) else 0
+        stage("Ordinary host memory | after")
         if attempt("control-after", dva):
             raise RuntimeError("Ordinary MR failed after VMM")
         return result
 
 
 def run(stack):
+    stage("Create and export VMM" if ROLE == "Provider" else "Import VMM and verify CPU access")
     acl = C.CDLL("libascendcl.so", mode=C.RTLD_GLOBAL)
     hal = C.CDLL("libascend_hal.so", mode=C.RTLD_GLOBAL)
     check(bind(acl, "aclInit", ptr), None)
     stack.callback(check, bind(acl, "aclFinalize"))
-    check(bind(acl, "aclrtSetDevice", C.c_int), 0)
-    stack.callback(check, bind(acl, "aclrtResetDevice", C.c_int), 0)
     host, logic = u32(), u32()
     check(bind(hal, "halGetHostID", ptr), ref(host))
     check(bind(hal, "drvDeviceGetIndexByPhyId", u32, ptr), PHY, ref(logic))
-    log(f"phy={PHY} logic={logic.value} host={host.value}")
+    visible = os.getenv("ASCEND_RT_VISIBLE_DEVICES", "")
+    index = [int(i) for i in visible.split(",")].index(logic.value) if visible else logic.value
+    log(f"phy={PHY} logic={logic.value} acl={index} host={host.value} pool={POOL_SIZE} bytes")
+    check(bind(acl, "aclrtSetDevice", C.c_int), index)
+    stack.callback(check, bind(acl, "aclrtResetDevice", C.c_int), index)
     handle, share, va = ptr(), (C.c_ubyte * 128)(), ptr()
     if ROLE == "Provider":
         prop = Prop(0, 0, 0, 1, 1, 0)
-        check(bind(hal, "halMemCreate", ptr, u64, ptr, u64), ref(handle), SIZE, ref(prop), 0)
+        check(bind(hal, "halMemCreate", ptr, u64, ptr, u64), ref(handle), POOL_SIZE, ref(prop), 0)
     else:
         share[:] = sys.stdin.buffer.read(128)
         check(bind(hal, "halMemImportFromShareableHandleV2", u32, ptr, u32, ptr),
@@ -169,10 +208,9 @@ def run(stack):
     stack.callback(check, bind(hal, "halMemRelease", ptr), handle)
     check(bind(hal, "halMemAddressReserve", ptr, u64, u64, ptr, u64), ref(va), 1 << 30, 0, None, HOST_UVA)
     stack.callback(check, bind(hal, "halMemAddressFree", ptr), va)
-    check(bind(hal, "halMemMap", ptr, u64, u64, ptr, u64), va, SIZE, 0, handle, 0)
+    check(bind(hal, "halMemMap", ptr, u64, u64, ptr, u64), va, POOL_SIZE, 0, handle, 0)
     stack.callback(check, bind(hal, "halMemUnmap", ptr), va)
     query = bind(hal, "halMemGetAccess", ptr, ptr, ptr)
-    grant = bind(hal, "halMemSetAccess", ptr, u64, ptr, u64)
     device = Location(logic.value, 1)
 
     def permissions(loc):
@@ -190,8 +228,9 @@ def run(stack):
         check(bind(hal, "halMemShareHandleSetAttribute", u64, u32, ShareAttr), sid, 0, ShareAttr(1))
         log("export OK, sending handle to child by pipe")
         child = subprocess.run([sys.executable, "-Bu", __file__, "proxy"], input=bytes(share), timeout=80).returncode
-        if child not in (0, 2):
+        if child not in (0, 2, 5):
             raise RuntimeError(f"Proxy exit {child}")
+        stage("Verify Proxy write")
         if C.string_at(va, len(REPLY)) != REPLY:
             raise RuntimeError("Provider readback mismatch")
         log("verified Proxy write, 65536 bytes")
@@ -200,12 +239,21 @@ def run(stack):
     else:
         log("CPU import verified before explicit device grant")
 
-    check(grant, va, SIZE, ref(Access(3, device)), 1)
+    if MODE == "hostregister":
+        if ROLE == "Proxy":
+            C.memmove(va, REPLY, len(REPLY))
+        log("Skipping halMemSetAccess and ACL copies in hostregister mode")
+        return max(child, register_pair(hal, logic.value, va))
+
+    stage("VMM | halMemSetAccess")
+    grant = bind(hal, "halMemSetAccess", ptr, u64, ptr, u64)
+    check(grant, va, POOL_SIZE, ref(Access(3, device)), 1)
     flags = permissions(device)
     log(f"halMemSetAccess OK, device={flags:#x}")
     if flags != 3:
         raise RuntimeError("Expected device read/write access")
     if ROLE == "Proxy":
+        stage("ACL | H2D and D2H")
         hbm, size = ptr(), len(PATTERN)
         check(bind(acl, "aclrtMalloc", ptr, u64, u32), ref(hbm), size, 0)
         stack.callback(check, bind(acl, "aclrtFree", ptr), hbm)
@@ -221,8 +269,7 @@ def run(stack):
         if C.string_at(va, size) != REPLY:
             raise RuntimeError("D2H mismatch")
         log("ACL H2D and D2H verified, 65536 bytes each")
-    mr = register_pair(hal, logic.value, va)
-    return 2 if mr or child else 0
+    return max(child, register_pair(hal, logic.value, va))
 
 
 try:
@@ -234,17 +281,30 @@ except Exception as exc:
     log("ERROR", repr(exc))
     sys.exit(3)
 PY
-
-echo "Probe exit $rc (0=registered, 2=VMM MR failure with controls OK, other=setup/check failed)"
-if [[ ${2:-} == --logs ]] && (( rc == 2 )); then
+rc=0
+if (( plog )); then
+    timeout 150 python3 -Bu "$work/probe.py" 2>&1 | grep -Ev '^\[(INFO|DEBUG|EVENT)\]' || rc=${PIPESTATUS[0]}
+else
+    timeout 150 python3 -Bu "$work/probe.py" || rc=$?
+fi
+case $rc in
+    0) echo "All registrations passed" ;;
+    2) echo "VMM RaRegisterMr failed. Ordinary controls passed." ;;
+    5) echo "VMM halHostRegister failed to return a valid DVA. See each process above." ;;
+    *) echo "Setup, verification or cleanup failed" ;;
+esac
+if (( logs && (rc == 2 || rc == 5) )); then
+    echo "=== Device logs | msnpureport | NPU $card ==="
     idle || { echo "Card no longer idle, skipping log export"; exit "$rc"; }
     python3 -B - "$card" "$start" <<'LOG' || echo "Device logs unavailable" >&2
-import datetime, gzip, pathlib, re, subprocess, sys, tempfile
+import gzip, pathlib, re, subprocess, sys, tempfile
 card, start = sys.argv[1:]
-stamp = datetime.datetime.fromtimestamp(int(start) - 2).strftime("%Y-%m-%d-%H:%M:%S")
 with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="mf-mr-") as tmp:
-    subprocess.run(["/usr/local/Ascend/driver/tools/msnpureport", "report", "--type", "1", "-d", card, "--print", "1"],
-                   cwd=tmp, stdout=subprocess.DEVNULL, check=True, timeout=70)
+    result = subprocess.run(["/usr/local/Ascend/driver/tools/msnpureport", "report", "--docker", "--type", "1", "-d", card, "--print", "1"],
+                   cwd=tmp, stdout=subprocess.PIPE, timeout=70)
+    if result.returncode:
+        print(result.stdout.decode(errors="replace")[-500:])
+        sys.exit(1)
     hits = set()
     for p in pathlib.Path(tmp).rglob("*"):
         if not p.is_file() or p.stat().st_size > 100000000:
@@ -252,8 +312,8 @@ with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="mf-mr-") as tmp:
         with (gzip.open if p.suffix == ".gz" else open)(p, "rt", errors="ignore") as f:
             for line in f:
                 t = re.search(r"\d{4}-\d\d-\d\d-\d\d:\d\d:\d\d", line)
-                if t and t[0] >= stamp and re.search(
-                    r"Can not find vma|svm_peer_mem_acquire|failed to get umem|rs_drv_exp_mr_reg|devmm_check_addr_valid", line
+                if t and t[0] >= start and re.search(
+                    r"Can not find vma|svm_peer_mem_acquire|failed to get umem|rs_drv_exp_mr_reg|devmm_check_addr_valid|host_register", line
                 ):
                     hits.add(line[t.start():].strip()[:350])
     print("\n".join(sorted(hits)[:20]) or "No matching device logs in this time window")
