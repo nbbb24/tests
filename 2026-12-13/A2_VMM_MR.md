@@ -46,6 +46,33 @@
 
 在 A2 物理卡 4 上复测 `HOST_UVA + halMemSetAccess`。以下分别核对 Host 进程的 Linux 虚拟内存区域（VMA）和设备侧 RDMA 校验时实际查找的 VMA 表。两张表的用途和覆盖范围不同。
 
+### 地址范围与源码对照
+
+以下区间左闭右开，单位为 TiB。链接固定到公开驱动 `abcc7d1f`。地址宏按本次 A2 非 ASAN 配置解释，实际分支以实机 HDK 26.3.0.b071 为准。**只有 [16, 24) 是普通 SVM 基础窗口**，[24, 32) 由本机的双页表偏移推得。两者都不能当作全部 MR 的合法地址集合。
+
+| 地址或区间 | 源码和计算依据 |
+|---|---|
+| `0x6ffffc00000` | 普通页 [halHostRegister 的 V2 模式](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/pkg_inc/ascend_hal_define.h#L927) 本次返回的 DVA，低于 7 TiB 起点 4 MiB。驱动[记录映射返回的 dst_va](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/svm_master_remote_map.c#L483)。这个数值不是固定地址边界。 |
+| [7, 8) | [DEVMM_DEFAULT_HOST_UVA_START](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L94) = `0x70000000000`，[DEVMM_HOST_PIN_SIZE](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L112) = `0x10000000000`。[驱动按互联类型选择起点](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/pmaster/msg/svm_device_msg_client.c#L126)，[范围判断](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L317) 要求 VA 小于结束地址。 |
+| [8, 9) | 同一配置下，HCCS 分支使用 [DEVMM_HCCS_HOST_UVA_START](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L95) = `0x80000000000`，长度同为 1 TiB。这是源码分支，本次 PCIe 实验未使用。 |
+| [16, 24) | [DEVMM_SVM_MEM_START](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L98) = `0x100000000000`。[DEVMM_SVM_MEM_SIZE](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L114) = (1ULL << 37) × [64 个物理设备槽位](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L57) = 8 TiB。[基础区间判断](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L312) 和 [Host 初始化参数](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/comm/svm_master_mem_mng.c#L140) 均使用这两个宏。 |
+| [16, 18) 内的 DVPP 条目 | [DVPP 宏](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L145) 和 [逐设备区间判断](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mmu_notifier.c#L95)。每槽预留 32 GiB，表内每条仅覆盖 16 GiB。 |
+| [18, 18.25) 与 [18.25, 18.75) | [只读区和设备只读区定义](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L153)。前者为 64 × 4 GiB，后者为 64 × 8 GiB。 |
+| [18.75, 24) | [DEVMM_NORMAL_ADDR_START 与 SIZE](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L168)。起点为 `0x12c000000000`。默认预留返回的 `0x12c180000000` 比起点高 6 GiB，落在第 66 条。 |
+| [24, 32) | [偏移查询枚举](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/pkg_inc/ascend_hal_define.h#L958)、[HAL 查询实现](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/devmm/devmm_svm.c#L3308)、[减去偏移再校验的逻辑](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mmu_notifier.c#L183)。本机查询值为 8 TiB，逐条比对也得到 8 TiB。此处 `0x80000000000` 是偏移量，和 HCCS 的地址起点含义不同。 |
+
+**地址如何进入校验。** [公开版 devmm_get_addr_type](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L23) 在普通 SVM 基础窗口外还会[查动态地址树](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_dynamic_addr.c#L205)。[页大小查询](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L181) 与[地址校验](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_query.c#L55) 都按分类分流。进入静态 VMA 查找时，[匹配条件](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_mem_mng.c#L89) 为 `vm_start <= vaddr && vaddr < vm_end`。设备侧 134 条记录来自本次日志，公开的 Host 初始化函数不能证明设备端具体创建过程。
+
+实机 b071 的 `/usr/local/Ascend/driver/kernel/svmdrv/common/svm_mem_query.c:35–42` 比上述公开版本多出 Host UVA 分类。下面摘录进程查找成功时的关键判断，省略外围代码。
+
+```c
+struct devmm_svm_heap *heap = devmm_get_heap_by_va(svm_proc, addr);
+*addr_flag = ((heap != NULL) && (heap != svm_proc->host_pin_heap))
+    ? DEVMM_SVM_ADDR : DEVMM_SHM_ADDR;
+```
+
+[按 VA 查堆](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/devmm_common.c#L510) 优先选有效索引堆，未命中才回退到默认堆。[两类堆的注释](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/devmm_dev.c#L920) 区分 `SUB_RESERVE_TYPE` 和 `SUB_HOST_TYPE`。[VMM 映射的范围校验](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/master/comm/svm_master_mem_map.c#L398) 要求前者。
+
 ### Host 映射何时出现
 
 在探针进程内逐步读取 `/proc/self/maps`。在 `aclInit`、`halGetHostID`、`drvDeviceGetIndexByPhyId` 后均未发现 7–8 TiB 映射。调用 `aclrtSetDevice` 后首次出现以下条目，Provider 和 Proxy 在预留、映射及授权后也都能看到它。
