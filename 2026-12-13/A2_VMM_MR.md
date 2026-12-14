@@ -2,7 +2,20 @@
 
 **2026-12-14 实测** · Ascend 910B3，物理卡 4，HDK 26.3.0.b071，Firmware 9.2.0.3.202，CANN 9.2.1。
 
-**结论**　三组实验中，Provider 和 Proxy 直接用 VMM 地址调用 `RaRegisterMr` 均返回 `128102`，普通内存对照全部成功。改用默认地址或跳过设备授权都未解决注册失败。只有两组 Host UVA 实验明确记录了 `Can not find vma`。
+## 结论
+
+**A2 上，Host VMM 的设备授权成功了，但 RDMA 注册时找不到覆盖该地址的 VMA。** 对同一个 `0x70000000000`，`halMemSetAccess` 返回 0，Device 权限变为 `0x3`。随后 `RaRegisterMr` 返回 `128102`。Device 日志最早明确报错的是 `devmm_svm_check_addr_valid:364` 的 `Can not find vma`。Provider、Proxy 各打印 134 条 VMA，覆盖该地址的条目均为 0。普通内存对照前后都注册成功。
+
+**为什么授权成功仍会查不到？** PCIe 和 HCCS 的 Agent 初始化代码对 Host UVA 采用了不同的登记方式。HCCS 将区间加入静态预留列表，校验通过后保存 VMA 指针。PCIe 跳过该追加步骤，另有按 PASID 预留影子地址空间（SVSP）的代码。**一种可能是设备映射和 RDMA 校验查的是两套地址记录。** 目前能证实 PCIe 的查表失败，尚不能证明 Device 只查了普通 VMA，也没有 HCCS 注册成功的实测结论。
+
+| 证据 | 可以确认的事实 |
+|---|---|
+| [Host 进程映射](#host-映射何时出现) | `aclrtSetDevice` 后，Host 已有覆盖 7–8 TiB 的 VMA。 |
+| [设备侧查表](#设备侧查找的地址表) | Device 打印的两组各 67 条记录都在 16–32 TiB 内，未覆盖 7 TiB。 |
+| [PCIe 与 HCCS 流程和代码](#pcie-与-hccs-如何登记-host-uva) | Host 与 Agent 分别维护段表。Agent 的追加条件可以解释为什么两端记录可能不同。 |
+| [注册日志](#setaccess-模式的原始实测) | 失败从 Device 地址校验传到 Peer Memory、hns3 和 HCCP。 |
+
+以下三组对照中，默认地址组只观测到 `Acquire error`，上述 VMA 结论仅适用于两组明确打印 `Can not find vma` 的 Host UVA 实验。
 
 ## 地址预留与设备授权对照
 
@@ -121,7 +134,52 @@ flowchart TD
     X -.->|"待确认 MR 校验是否查询 SVSP"| C
 ```
 
-图上方以实机 b071 随附的 Agent 源码为依据，下方为 PCIe 实测。虚线表示尚需匹配版本的 Device 内核源码或运行时跟踪确认的关系。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
+图中初始化分支以实机 b071 随附的 Agent 源码为依据，从 `halMemMap` 到报错的分支为 PCIe 实测。虚线表示尚需匹配版本的 Device 内核源码或运行时跟踪确认的关系。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
+
+#### 两个分支的代码证据
+
+2026-12-15 复核实机安装包，驱动为 `26.3.0.b071`，固件为 `9.2.0.3.202`。下面摘录同一版本的关键行，省略锁和日志。
+
+**1. 哪个区间会进入 Agent 的静态段表？** `comm_agent/comm/agentmm_channel.c:188–198` 的外层条件只匹配 HCCS 的 8 TiB 起点。PCIe 的 7 TiB 起点不满足该条件。
+
+```c
+if (va == DEVMM_HCCS_HOST_UVA_START) {
+    // ...
+    if (inited_flag == 0) {
+        devmm_svm->mmap_para.segs[devmm_svm->mmap_para.seg_num].va = va;
+        devmm_svm->mmap_para.segs[devmm_svm->mmap_para.seg_num].size = DEVMM_HOST_PIN_SIZE;
+        devmm_svm->mmap_para.seg_num++;
+        // ...
+    }
+    // ...
+}
+```
+
+**2. 哪个分支会继续初始化 SVSP？** `comm_agent/comm/agentmm_proc_info.c:1250–1263` 在非仿真构建下遇到 HCCS 就返回。PCIe 则把 PASID 交给后续线程。第 1336–1341 行还用 `#ifndef HOST_AGENT` 限定了调用位置。
+
+```c
+svm_proc->ssid = svm_get_pasid(svm_proc->devpid, dev_init_process_para->process_id.devid);
+// ...
+if (DEVMM_HOST_PIN_START == DEVMM_HCCS_HOST_UVA_START) {
+#ifndef EMU_ST
+    return 0;
+#endif
+}
+task.pasid = svm_proc->ssid;
+```
+
+**3. 怎样确认登记和查找的是哪张表？** 以下三行按执行阶段摘录，分别来自 `comm/common/svm_module_ops.c:152,187` 和 `/usr/local/Ascend/driver/kernel/svmdrv/common/svm_mem_mng.c:98`。
+
+```c
+// 按段起点在当前进程的 mm 中查找
+vma = devmm_find_vma_from_mm(ka_task_get_current_mm(), va);
+// 通过标记和范围校验后，保存到调用者传入的 svm_proc->vma
+svm_vma[seg_id] = vma;
+// 查表时要求地址落在某个已登记区间内
+(vaddr >= ka_mm_get_vm_start(vma[index])) && (vaddr < ka_mm_get_vm_end(vma[index]))
+```
+
+**证据边界。** 在实机 `/usr/local/Ascend/driver/kernel/` 下搜索 `devmm_svm_check_addr_valid`，找到的函数定义位于 `svmdrv/pmaster/svm_master_query.c:53`，检查的是 Host 侧 heap 和页位图。设备日志报错位置为同名函数第 364 行。两者不可混用。随附源码中还能查到 `DEVMM_VMM_ACCESS_VA_MAP_ID` 的发送端，但未找到与固件匹配的接收处理函数。因此图中保留虚线，不能从这份源码断言 RDMA 漏查了 SVSP。
 
 #### 从预留区间到 VMA 指针
 
