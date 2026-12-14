@@ -136,6 +136,22 @@ static inline bool devmm_va_is_in_svm_range(unsigned long long va)
 
 **PCIe 有普通 VMA 表，缺的是表中覆盖这段 Host UVA 的条目。** 两种互联方式都使用 `svm_proc` 管理进程信息。下表只比较 Device 侧，Host 进程自己还有一份独立的映射记录。
 
+##### Device 侧 svm_proc 树状结构
+
+```text
+HCCS                          PCIe
+svm_proc                      svm_proc
+├── vma[]                     ├── vma[]
+│   ├── 普通 SVM              │   ├── 普通 SVM
+│   └── Host UVA              │   └── 其他普通 VMA
+│                             │
+└── mm                        └── mm
+                                  └── SVSP
+                                      └── Host UVA
+```
+
+左侧展示 HCCS 静态区间校验通过后的登记路径。右侧展示本次 A2 的 PCIe 路径，MR 查询的是上方的 `vma[]`，Host UVA 映射在下方的 SVSP 中。
+
 | Device 侧记录 | HCCS（源码对照） | PCIe（本次 A2） |
 |---|---|---|
 | `svm_proc->vma[]` 与 `vma_num` | 维护普通 VMA 指针和条目数 | 同样维护，实测 134 条 |
