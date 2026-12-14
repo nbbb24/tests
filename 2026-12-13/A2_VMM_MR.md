@@ -119,23 +119,37 @@ struct devmm_svm_heap *heap = devmm_get_heap_by_va(svm_proc, addr);
 
 **本次报错发生在 A2 的 PCIe 路径。** Host 进程有覆盖 7–8 TiB 的 VMA，Device 在注册 MR 时查到的 134 条记录却都不覆盖这个区间。要解释这个差异，需要分开看地址空间初始化和随后发起的 MR 注册。HCCS 仅作源码对照，未实测其注册结果。
 
+#### 普通 VMA 与 SVSP 的区别
+
+理解这次失败，先分清**地址在哪个空间建立映射**，以及 **MR 校验去哪里查地址**。VMA 是描述一段虚拟地址范围的内核对象，SVSP 是供设备使用的影子地址空间。下表比较的是普通进程地址空间中的 VMA 登记流程与 SVSP 映射流程。两者可以在同一个进程中并存。
+
+| 对比项 | 普通进程地址空间中的 VMA | SVSP 影子地址空间 |
+|---|---|---|
+| 管理什么 | Linux 用 VMA 描述一段地址的起止边界和权限。驱动用 `svm_proc->vma[]` 保存选定区域的指针。 | 设备通过 SMMU 使用的地址映射。PASID 标识对应的进程地址空间。 |
+| 初始化时做什么 | 按 `mmap_para.segs[i]` 给出的地址和长度，在进程 `mm_struct` 中查找并校验已有 VMA，成功后保存到 `svm_proc->vma[i]`。 | `svm_svsp_mmap` 按 PASID 预留虚拟区间。A2 PCIe 在此预留 7–8 TiB，实际池仅使用其中一部分。 |
+| Host UVA 如何处理 | HCCS 的 Agent 分支将 8–9 TiB 加入静态段表，后续登记取决于校验结果。 | PCIe 的 Agent 跳过该追加步骤。授权时，Device 的映射分支通过 `svm_svsp_remap_range` 建立映射。 |
+| 本次 MR 如何查找 | `devmm_find_vma_proc` 遍历已登记的区间，判断 `vm_start <= VA < vm_end`。 | 本次校验在普通 VMA 未命中后直接返回，没有转到 SVSP 继续查找。 |
+
+**用同一个地址看两条路径。** A2 上的 `0x70000000000` 在 Host 的 `/proc/self/maps` 中可见。Device 授权时处理的是 SVSP 映射，Device 注册 MR 时先检查普通 VMA。授权前后都查不到该地址，因此即使权限已变为可读写，注册仍失败。
+
 ```mermaid
 flowchart TD
-    A["Agent 初始化 Host UVA"] --> H["HCCS · 8–9 TiB"]
-    A --> P["PCIe · 7–8 TiB（本次 A2）"]
-    H --> S["追加到 Agent 的 mmap_para.segs[]"]
-    S --> V["按段查找普通 VMA，校验通过后保存指针"]
-    P --> T["跳过上述追加，按 PASID 调用 svm_svsp_mmap"]
-    T --> X["PCIe Host UVA 映射调用 svm_svsp_remap_range"]
-    B["A2 实测 · halMemMap 后 halMemSetAccess 成功"] --> R["RaRegisterMr 提交 0x70000000000"]
-    R --> C["Device · devmm_svm_check_addr_valid"]
-    C --> F["查找的 134 条 VMA 均未命中"]
-    F --> E["Can not find vma → RaRegisterMr 返回 128102"]
-    B -->|"授权对应的 Device 映射分支"| X
-    C -->|"查表失败直接返回，无 SVSP 回退"| Z["跳过 devmm_get_va_to_pa"]
+    subgraph Init["Device 进程初始化 · 两种 Host UVA 处理方式"]
+        H["HCCS · 8–9 TiB（代码对照）"] --> S["加入普通静态段表 mmap_para.segs"]
+        S --> V["校验成功后保存 VMA 指针"]
+        P["PCIe · 7–8 TiB（本次 A2）"] --> T["跳过该段表追加，调用 svm_svsp_mmap"]
+    end
+    T --> A["A2 授权 · halMemSetAccess"]
+    A --> X["svm_svsp_remap_range 更新影子映射"]
+    X --> B["设备权限 0x0 → 0x3"]
+    B --> R["A2 注册 · RaRegisterMr 提交同一 UVA"]
+    R --> C["devmm_find_vma_proc 查普通 VMA 表"]
+    C --> F["134 条记录均未覆盖该地址"]
+    F --> E["第 364 行报错，未回退查询 SVSP"]
+    E --> Z["跳过地址转换，RaRegisterMr 返回 128102"]
 ```
 
-图中初始化分支以实机 b071 随附的 Agent 源码为依据，从 `halMemMap` 到报错的分支为 PCIe 实测。映射和校验的分支已通过下文 Device 模块静态分析核对。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
+图中 HCCS 路径止于初始化，未对其 MR 结果作推断。PCIe 的权限、查表和报错来自实测，内部函数调用由[设备模块分析](#同进程对照与-device-模块证据)核对。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
 
 #### 两个分支的代码证据
 
