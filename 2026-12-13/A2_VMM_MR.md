@@ -102,6 +102,51 @@ struct devmm_svm_heap *heap = devmm_get_heap_by_va(svm_proc, addr);
 
 实机驱动报告 `support_mem_host_uva=1`。b071 的 `svmdrv/pmaster/svm_vmm_access_master.c` 第 673 行要求非 HCCS 的 D2H 授权使用 Host UVA，第 411 行对 PCIe 的 Host UVA 调用 `svm_vmm_access_dma_map_d2h`，再调用 `svm_vmm_access_va_map_remote`。本次 Proxy 的 64 KiB H2D、D2H 均通过。MR 直注册则在设备侧查找 `0x70000000000` 时失败。现有证据不能区分设备侧应补建 VMA，还是应走单独的地址校验路径。
 
+### PCIe 与 HCCS 如何登记 Host UVA
+
+**本次报错发生在 A2 的 PCIe 路径。** Host 进程有覆盖 7–8 TiB 的 VMA，Device 在注册 MR 时查到的 134 条记录却都不覆盖这个区间。要解释这个差异，需要分开看地址空间初始化和随后发起的 MR 注册。HCCS 仅作源码对照，未实测其注册结果。
+
+```mermaid
+flowchart TD
+    A["Agent 初始化 Host UVA"] --> H["HCCS · 8–9 TiB"]
+    A --> P["PCIe · 7–8 TiB（本次 A2）"]
+    H --> S["追加到 Agent 的 mmap_para.segs[]"]
+    S --> V["按段查找普通 VMA，校验通过后保存指针"]
+    P --> T["跳过上述追加，按 PASID 调用 svm_svsp_mmap"]
+    T -.-> X["推测该区间由 SVSP 管理"]
+    B["A2 实测 · halMemMap 后 halMemSetAccess 成功"] --> R["RaRegisterMr 提交 0x70000000000"]
+    R --> C["Device · devmm_svm_check_addr_valid"]
+    C --> F["查找的 134 条 VMA 均未命中"]
+    F --> E["Can not find vma → RaRegisterMr 返回 128102"]
+    X -.->|"待确认 MR 校验是否查询 SVSP"| C
+```
+
+图上方以实机 b071 随附的 Agent 源码为依据，下方为 PCIe 实测。虚线表示尚需匹配版本的 Device 内核源码或运行时跟踪确认的关系。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
+
+#### 从预留区间到 VMA 指针
+
+Host 和 Agent 各自管理地址区间。Host 会把 PCIe 的 7 TiB 起点写进本侧的段表并发送给设备。Agent 的 `comm_agent/comm/agentmm_channel.c:186–198,237` 则只在收到 HCCS 起点时，通过该分支把 Host UVA 追加到本侧段表。PCIe 仍会维护普通 SVM 的 VMA 表。
+
+| 阶段 | 数据结构与操作 |
+|---|---|
+| 列出要预留的区间 | `mmap_para.segs[i]` 记录第 i 段的起始地址和长度。 |
+| 查找已有的 VMA | `comm_agent/comm/agentmm_proc_info.c:1353` 将 `svm_proc->vma` 传给 [devmm_check_and_set_svm_static_reserve_vma](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/common/svm_module_ops.c#L162)。函数按段起点在当前进程的 `mm_struct` 中查找 VMA，校验 SVM 标记和完整起止边界。 |
+| 保存指针 | `comm/common/svm_module_ops.c:168–190` 中的 `svm_vma[i] = vma` 把已有 VMA 的指针写入同一索引。此处不分配物理内存。Host PIN 区间校验失败时允许跳过，因此段表有记录也不保证登记成功。 |
+
+#### PCIe 的影子地址空间
+
+[openEuler 的 Ascend 内核补丁](https://mailweb.openeuler.org/archives/list/kernel@openeuler.org/thread/3FULNC3YLX6FBYSK6QP2IYNBBYELIRXR/?sort=thread) 将 SVSP 定义为进程影子虚拟地址空间，供设备通过 SMMU 做地址转换。它允许设备使用与 CPU 普通进程页表隔离的映射。该补丁说明设计原理，实机接口以 b071 为准。
+
+在 `comm_agent/comm/agentmm_proc_info.c:1237–1284` 的 `#ifndef HOST_AGENT` 分支中，驱动获取标识地址空间的 PASID。HCCS 跳过下面的调用，PCIe 通过内核线程执行它。
+
+```c
+task->ret = svm_svsp_mmap(DEVMM_HOST_PIN_START, DEVMM_HOST_PIN_SIZE, task->pasid, PROT_READ);
+```
+
+这里请求的是从 7 TiB 开始、长度为 1 TiB 的虚拟区间。它发生在进程初始化阶段。随后应用调用 `halMemSetAccess` 时，Host 驱动通过 `DEVMM_VMM_ACCESS_VA_MAP_ID` 发送原始 VA、长度、访问类型和物理地址段（`svmdrv/pmaster/svm_vmm_access_master.c:103–117`）。授权成功只能说明这次请求成功，不能据此推断设备的普通 VMA 表新增了条目。
+
+**待验证的根因**　PCIe 的映射可能保存在 SVSP 中，而 MR 校验仅查了普通进程的 VMA 表。实机 `inc/driver/svm_kernel_api.h` 提供了 `svm_svsp_remap_range` 和 `svm_svsp_of_mm` 的声明。要证实该推断，需要在相同的进程和设备上下文中核对两处实现，一处是 Device 收到映射消息后实际更新了哪个地址空间，另一处是 `devmm_svm_check_addr_valid` 查找失败时是否也查询了 SVSP。当前日志只证明本次查表未命中，不能据此断定所有设备映射都不存在。
+
 ## 普通 DVA 为什么能在 16–32 TiB 之外注册
 
 **16–32 TiB 是这次 SVM 校验打印的表的外边界，不能把它当成所有 RDMA 地址的白名单。** 普通内存的 DVA 距 7 TiB 起点低 4 MiB，注册长度为 2 MiB，整段都在 Host UVA 区间之外。
