@@ -119,6 +119,31 @@ struct devmm_svm_heap *heap = devmm_get_heap_by_va(svm_proc, addr);
 
 **本次报错发生在 A2 的 PCIe 路径。** Host 进程有覆盖 7–8 TiB 的 VMA，Device 在注册 MR 时查到的 134 条记录却都不覆盖这个区间。要解释这个差异，需要分开看地址空间初始化和随后发起的 MR 注册。HCCS 仅作源码对照，未实测其注册结果。
 
+#### SVM 和 UVA 是同一级概念吗
+
+**SVM 管内存，UVA 描述地址。** 昇腾驱动的 [SVM（Shared Virtual Memory，共享虚拟内存）](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/README.md#L5) 是负责内存申请、映射、查询和共享的模块。UVA（Unified Virtual Address，统一虚拟地址）让 Host 和 Device 可以用相同的地址值引用一块内存。两侧仍可分别建立映射，权限也可以不同。
+
+文中有两个容易混淆的用法。说 **SVM 模块** 时，指整套内存管理逻辑。说 **普通 SVM 区间** 时，特指本机的 16–24 TiB 基础窗口。只有在比较地址区间时，才把普通 SVM 窗口和 Host UVA 窗口并排列出。[驱动的范围判断](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/sdk_driver/svm/v2/command/ioctl/svm_define.h#L331) 同时考虑这两个区间。
+
+```c
+static inline bool devmm_va_is_in_svm_range(unsigned long long va)
+{
+    return devmm_is_in_mapped_range(va) || devmm_is_in_host_pin_range(va);
+}
+```
+
+例如 `0x70000000000` 落在 PCIe Host UVA 窗口中。它能通过上面的范围判断，接下来仍要检查具体进程的映射记录。
+
+**PCIe 有普通 VMA 表，缺的是表中覆盖这段 Host UVA 的条目。** 两种互联方式都使用 `svm_proc` 管理进程信息。下表只比较 Device 侧，Host 进程自己还有一份独立的映射记录。
+
+| Device 侧记录 | HCCS（源码对照） | PCIe（本次 A2） |
+|---|---|---|
+| `svm_proc->vma[]` 与 `vma_num` | 维护普通 VMA 指针和条目数 | 同样维护，实测 134 条 |
+| 这张表中的 Host UVA | 8–9 TiB 加入静态段表，校验成功后登记 | 134 条中有 **0 条**覆盖 7–8 TiB |
+| `svm_proc->mm` | 指向普通进程地址空间 | 同样指向普通进程地址空间，可通过 `svm_svsp_of_mm()` 取得关联的影子空间 |
+
+在本机 Device 的 `svm.ko` 中，`svm_svsp_bind_core` 调用 `mm_alloc` 创建影子地址空间，`svm_svsp_of_mm` 读回保存的指针。`drv_devmm.ko` 中的 `devmm_get_mem_side` 会先取影子空间再调用 `find_vma`。本次 MR 校验走的是另一条路径，普通表未命中后就返回了。此处依据模块静态分析，未直接读取运行中进程的影子页表。
+
 #### 普通 VMA 与 SVSP 的区别
 
 理解这次失败，先分清**地址在哪个空间建立映射**，以及 **MR 校验去哪里查地址**。VMA 是描述一段虚拟地址范围的内核对象，SVSP 是供设备使用的影子地址空间。下表比较的是普通进程地址空间中的 VMA 登记流程与 SVSP 映射流程。两者可以在同一个进程中并存。
