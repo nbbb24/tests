@@ -6,7 +6,7 @@
 
 **A2 上，Host VMM 的设备授权成功了，但 RDMA 注册时找不到覆盖该地址的 VMA。** 对同一个 `0x70000000000`，`halMemSetAccess` 返回 0，Device 权限变为 `0x3`。随后 `RaRegisterMr` 返回 `128102`。Device 日志最早明确报错的是 `devmm_svm_check_addr_valid:364` 的 `Can not find vma`。Provider、Proxy 各打印 134 条 VMA，覆盖该地址的条目均为 0。普通内存对照前后都注册成功。
 
-**为什么授权成功仍会查不到？** PCIe 和 HCCS 的 Agent 初始化代码对 Host UVA 采用了不同的登记方式。HCCS 将区间加入静态预留列表，校验通过后保存 VMA 指针。PCIe 跳过该追加步骤，另有按 PASID 预留影子地址空间（SVSP）的代码。**一种可能是设备映射和 RDMA 校验查的是两套地址记录。** 目前能证实 PCIe 的查表失败，尚不能证明 Device 只查了普通 VMA，也没有 HCCS 注册成功的实测结论。
+**为什么授权成功仍会查不到？** A2 的 PCIe Host UVA 映射走 SVSP（设备影子地址空间），RDMA 注册却先查进程的普通 VMA 表。此次地址在表里找不到，校验函数直接报错返回，未回退查询 SVSP。同一进程授权前后，Device 权限从 `0x0` 变为 `0x3`，但查表打印的 134 条区间逐项相同。这个结论由[同进程对照和 Device 模块分析](#同进程对照与-device-模块证据)共同支持，范围限于本机 b071 的这条路径。HCCS 只做代码对比。
 
 | 证据 | 可以确认的事实 |
 |---|---|
@@ -126,15 +126,16 @@ flowchart TD
     H --> S["追加到 Agent 的 mmap_para.segs[]"]
     S --> V["按段查找普通 VMA，校验通过后保存指针"]
     P --> T["跳过上述追加，按 PASID 调用 svm_svsp_mmap"]
-    T -.-> X["推测该区间由 SVSP 管理"]
+    T --> X["PCIe Host UVA 映射调用 svm_svsp_remap_range"]
     B["A2 实测 · halMemMap 后 halMemSetAccess 成功"] --> R["RaRegisterMr 提交 0x70000000000"]
     R --> C["Device · devmm_svm_check_addr_valid"]
     C --> F["查找的 134 条 VMA 均未命中"]
     F --> E["Can not find vma → RaRegisterMr 返回 128102"]
-    X -.->|"待确认 MR 校验是否查询 SVSP"| C
+    B -->|"授权对应的 Device 映射分支"| X
+    C -->|"查表失败直接返回，无 SVSP 回退"| Z["跳过 devmm_get_va_to_pa"]
 ```
 
-图中初始化分支以实机 b071 随附的 Agent 源码为依据，从 `halMemMap` 到报错的分支为 PCIe 实测。虚线表示尚需匹配版本的 Device 内核源码或运行时跟踪确认的关系。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
+图中初始化分支以实机 b071 随附的 Agent 源码为依据，从 `halMemMap` 到报错的分支为 PCIe 实测。映射和校验的分支已通过下文 Device 模块静态分析核对。以下 Agent 文件路径相对于 `/usr/local/Ascend/driver/kernel/svm_agent_host/host/`。
 
 #### 两个分支的代码证据
 
@@ -179,7 +180,7 @@ svm_vma[seg_id] = vma;
 (vaddr >= ka_mm_get_vm_start(vma[index])) && (vaddr < ka_mm_get_vm_end(vma[index]))
 ```
 
-**证据边界。** 在实机 `/usr/local/Ascend/driver/kernel/` 下搜索 `devmm_svm_check_addr_valid`，找到的函数定义位于 `svmdrv/pmaster/svm_master_query.c:53`，检查的是 Host 侧 heap 和页位图。设备日志报错位置为同名函数第 364 行。两者不可混用。随附源码中还能查到 `DEVMM_VMM_ACCESS_VA_MAP_ID` 的发送端，但未找到与固件匹配的接收处理函数。因此图中保留虚线，不能从这份源码断言 RDMA 漏查了 SVSP。
+**区分同名函数。** 实机 `svmdrv/pmaster/svm_master_query.c:53` 是 Host 实现。Device 的同名函数没有随附 C 源码，下文改用设备软件包内的 `drv_devmm.ko` 核对。
 
 #### 从预留区间到 VMA 指针
 
@@ -203,7 +204,49 @@ task->ret = svm_svsp_mmap(DEVMM_HOST_PIN_START, DEVMM_HOST_PIN_SIZE, task->pasid
 
 这里请求的是从 7 TiB 开始、长度为 1 TiB 的虚拟区间。它发生在进程初始化阶段。随后应用调用 `halMemSetAccess` 时，Host 驱动通过 `DEVMM_VMM_ACCESS_VA_MAP_ID` 发送原始 VA、长度、访问类型和物理地址段（`svmdrv/pmaster/svm_vmm_access_master.c:103–117`）。授权成功只能说明这次请求成功，不能据此推断设备的普通 VMA 表新增了条目。
 
-**待验证的根因**　PCIe 的映射可能保存在 SVSP 中，而 MR 校验仅查了普通进程的 VMA 表。实机 `inc/driver/svm_kernel_api.h` 提供了 `svm_svsp_remap_range` 和 `svm_svsp_of_mm` 的声明。要证实该推断，需要在相同的进程和设备上下文中核对两处实现，一处是 Device 收到映射消息后实际更新了哪个地址空间，另一处是 `devmm_svm_check_addr_valid` 查找失败时是否也查询了 SVSP。当前日志只证明本次查表未命中，不能据此断定所有设备映射都不存在。
+### 同进程对照与 Device 模块证据
+
+**复测条件。** 2026-12-15 在 A2 空闲物理卡 0 上使用 CANN 9.2.1。先复现默认 `setaccess` 模式，再对内存中的脚本副本做配对实验。与文首卡 4 的 2 MiB 实验分开统计。本轮共享池 512 MiB，MR 注册首段 2 MiB，起点 `0x70000000000`。在原脚本的 `stage("VMM | halMemSetAccess")` 之前额外执行一次 `register_pair(hal, logic.value, va)`，保留授权后的原调用。设备日志过滤条件扩大到全部 `vma` 行。两次注册各自初始化 RA，进程和池保持不变。Proxy 在授权后还通过了 64 KiB 的 H2D、D2H 校验。
+
+| 角色和设备日志中的 hostpid | Device 权限 | hccp_ra 进程号 | 普通 MR 前 / 后 | VMM MR | VMA 条数 | 与 7–8 TiB 相交 |
+|---|---|---|---|---:|---:|---:|
+| Proxy 3460828 | 0x0 | 18605 | 0 / 0 | 128102 | 134 | 0 |
+| Proxy 3460828 | 0x3 | 18628 | 0 / 0 | 128102 | 134 | 0 |
+| Provider 3460773 | 0x0 | 18815 | 0 / 0 | 128102 | 134 | 0 |
+| Provider 3460773 | 0x3 | 18843 | 0 / 0 | 128102 | 134 | 0 |
+
+按每次打印的 `idx` 对齐 `(vm_start, vm_end)`，四组记录逐项相等。以整数构成字典 `d[idx] = (start, end)`，四组 `sha256(str(sorted(d.items())).encode()).hexdigest()[:12]` 均为 `a4d82a29f2b6`。这说明授权前后 MR 查询到的区间没有变化，无法仅凭这张表判断影子页表内容。
+
+```text
+[Proxy] halMemSetAccess OK, device=0x3
+[Proxy] VMM-HOST-UVA RaRegisterMr addr=0x70000000000 bytes=2097152 ret=128102 MR=False
+[devmm_find_vma_proc 114] <hccp_ra:18628,18633> Find vma info. (vaddr=0x70000000000; vma_num=134)
+[devmm_svm_check_addr_valid 364] <hccp_ra:18628,18633> Can not find vma. (addr=0x70000000000; hostpid=3460828; devid=0; vfid=0)
+```
+
+**Device 模块。** 从实机 `/usr/local/Ascend/driver/device/ascend_910b_device_sw.bin` 的 gzip/CPIO 内容中只读解析 `var/drv_devmm.ko`（1,201,477 字节），用 `nm` 和 `objdump -dr` 核对符号、分支和调用重定位。模块 SHA-256 为 `2dbbb9e50e44bbe963adebd52f0d127a78a2ca925b278122a06ca305eace9e23`。配套 `ascend_910b_device_sw.img` 的内核配置为 `CONFIG_SVSP=y`。以下是模块内偏移，仅适用于此版本。
+
+| 阶段 | 静态调用与分支 |
+|---|---|
+| 处理授权 | `svm_vmm_access_va_map_msg_handle.part.0` 在 `0x50288` 调用 `devmm_is_pcie_connect`，PCIe 分支在 `0x50374–0x50398` 检查 Host UVA 起点和 1 TiB 上界。区间内的映射在 `0x50400` 调用 `devmm_remote_map_iova_page`，后者在 `0x2d688` 调用 `svm_svsp_remap_range`。 |
+| 校验 MR | `devmm_svm_check_addr_valid` 先查进程、堆和长度，再调 `devmm_find_vma`。后者在 `0x5518–0x5520` 和 `0x5590–0x55a4` 判断 Host UVA 范围，命中后转到 `0x54d8`，在 `0x54ec` 调用 `devmm_find_vma_proc`。 |
+| 查表失败 | `0x317d4` 在返回指针为空时跳到错误处理，绕过 `0x317e8` 的地址转换。错误分支打印行号 364，释放引用，返回内部错误 `-99`。这条失败分支没有再次查询 SVSP。上层分别观察到 hns3 的 `-14`、HCCP 的 `-13` 和 RA 的 `128102`，各层错误码含义不同。 |
+
+关键指令摘录，省略无关指令。寄存器 `x0` 保存 VMA 查找返回值，`cbz` 在值为 0 时跳转。
+
+```asm
+317d0  bl   devmm_find_vma
+317d4  cbz  x0, 3194c
+317e8  bl   devmm_get_va_to_pa
+...
+319a0  mov  w3, #0x16c       // 364，与设备日志一致
+319ac  bl   _printk
+319d4  bl   devmm_svm_proc_and_heap_put
+319d8  mov  w19, #0xffffff9d // -99
+319dc  b    317fc
+```
+
+**结论范围。** 日志直接证明 MR 查表未命中，安装包模块解释了为什么失败后没有再查 SVSP。未对运行中的内核插桩或读取影子页表，未验证 HCCS 注册，也无法据此判断厂商是否承诺支持这条路径。即使通过 VMA 校验，后续地址转换和 RDMA 数据传输仍需单独验证。
 
 ## 普通 DVA 为什么能在 16–32 TiB 之外注册
 
