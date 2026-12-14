@@ -2,7 +2,45 @@
 
 **2026-12-14 实测** · Ascend 910B3，物理卡 4，HDK 26.3.0.b071，Firmware 9.2.0.3.202，CANN 9.2.1。
 
-**结论**　Provider 创建和 Proxy 导入的 Host VMM 内存都能读写，但两端向 HCOMM/HCCP 的 `RaRegisterMr` 提交 Host UVA 时都返回 `128102`。首个可定位的设备错误是 `devmm_svm_check_addr_valid` 找不到该地址的虚拟内存区域（VMA）。当前证据无法区分是还需要额外的地址映射，还是设备驱动缺少支持。
+**结论**　三组实验中，Provider 和 Proxy 直接用 VMM 地址调用 `RaRegisterMr` 均返回 `128102`，普通内存对照全部成功。改用默认地址或跳过设备授权都未解决注册失败。只有两组 Host UVA 实验明确记录了 `Can not find vma`。
+
+## 地址预留与设备授权对照
+
+在同一张 A2 卡上分别改变 `halMemAddressReserve` 的 flag 和是否调用 `halMemSetAccess`。三组均使用 CPU 完成 64 KiB 跨进程读写校验，随后直接注册 2 MiB。未执行 ACL 拷贝、建链或网络传输。下表地址为本次实际返回值。
+
+| 接口与参数 | 默认地址，尝试授权 | Host UVA，跳过授权 | Host UVA，正常授权 |
+|---|---|---|---|
+| `halMemCreate` · Provider | 2 MiB，Host，返回 0 | 2 MiB，Host，返回 0 | 2 MiB，Host，返回 0 |
+| `halMemImportFromShareableHandleV2` · Proxy | 0 | 0 | 0 |
+| `halMemAddressReserve` · flag | **`0x0`** | **`0x400`** | **`0x400`** |
+| 预留长度、对齐、指定地址 | 1 GiB、0、NULL | 1 GiB、0、NULL | 1 GiB、0、NULL |
+| 预留返回值 | 0 | 0 | 0 |
+| 返回 VA，也是 MR 起始地址 | `0x12c180000000` | `0x70000000000` | `0x70000000000` |
+| `halMemMap` · 长度、偏移、flag | 2 MiB、0、0 | 2 MiB、0、0 | 2 MiB、0、0 |
+| 映射返回值 | 0 | 0 | 0 |
+| `halMemGetAccess` · 初始 Host / Device | `0x3 / 0x0` | `0x3 / 0x0` | `0x3 / 0x0` |
+| `halMemSetAccess` · Device 读写，count=1 | **65534，继续注册** | 未调用 | **0** |
+| 注册前 Device 权限 | `0x0` | `0x0` | `0x3` |
+| `RaRegisterMr` · 长度、access | 2 MiB、7 | 2 MiB、7 | 2 MiB、7 |
+| Provider 注册返回值 | **128102** | **128102** | **128102** |
+| Proxy 注册返回值 | **128102** | **128102** | **128102** |
+| 两端普通内存注册（前 / 后） | 0 / 0 | 0 / 0 | 0 / 0 |
+
+三组的 `halMemCreate` 均使用 `page=1`、`memory=1`、`flag=0`。普通内存对照使用匿名 `mmap`，经 `halHostRegister(flag=3, deviceId=4)` 得到 DVA `0x6ffffc00000`，按相同长度和权限注册。两端各做一次前置和后置对照，共 12 次，全部成功。
+
+| 日志位置 | 默认地址，尝试授权 | Host UVA，跳过授权 | Host UVA，正常授权 |
+|---|---|---|---|
+| `devmm_svm_check_addr_valid:364` | 未观察到该行 | Can not find vma | Can not find vma |
+| `devmm_check_addr_valid:87` | Acquire error | Acquire error | Acquire error |
+| `svm_peer_mem_acquire:173` | acquire err | acquire err | acquire err |
+| `hns3` 获取 umem | -14 | -14 | -14 |
+| `RaHdcTypicalMrReg:845` | -13 | -13 | -13 |
+
+默认地址组最早观察到的是 `Acquire error`。缺少 VMA 报错不足以证明该组已通过 VMA 校验，也不能据此认定三组根因相同。
+
+**参数范围**　[HDK 头文件](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/pkg_inc/ascend_hal_define.h#L837) 定义了 `MEM_RSV_TYPE_HOST_UVA = 1 << 10 = 0x400`。本次未测 `DEVICE_SHARE`（`0x100`）和 `REMOTE_MAP`（`0x200`）。[公开驱动参数校验](https://gitcode.com/cann/driver/blob/abcc7d1f10fbfab67d4229f917b3cf9fc6ee8328/src/ascend_hal/svm/v2/devmm/devmm_svm.c#L6238) 要求这两种模式指定地址，且不能与 Host UVA 组合。
+
+**复现范围**　上述对照临时调整了 Demo 的执行流程，授权失败后仍尝试注册。下方原脚本的 `setaccess` 模式会检查授权并进行 ACL 拷贝，`hostregister` 模式会尝试转换地址。两种模式都不能直接复现全部三组对照。
 
 ## 在 A2 容器内复现
 
