@@ -22,7 +22,7 @@
 资源与选卡 HYBM Entity（Export/Import 兼容扩展多卡列表 + 双端对称确定性选卡，算得同一对卡）   HYBM Entity
               │                                                                              │
 拷贝层    HostComposeDataOp → DataOpDeviceRDMA / DataOpDeviceURMA / DataOpHostRdma / LocalCopy
-          （Proxy 拷贝与 A5 Provider 间迁移拷贝 100% 走同一套 DataOperator，消除 Entity 拷贝旁路）
+          （Proxy 拷贝与 A2/A5 Provider 间 KV 迁移拷贝 100% 走同一套 DataOperator，消除 Entity 拷贝旁路）
               │                                                                              │
 传输层    ComposeTransportManager（多卡 Provider 用极薄的多卡 TransportManager 适配器透明路由）
             ├── RdmaTransportManager + JoinableRanksQpManager（解除单卡硬编码后统一复用）
@@ -62,7 +62,7 @@
 | --- | --- | --- |
 | **1 卡 vs 1 卡**（融合部署 / Host RDMA / 单卡 Provider） | 直接 `(localCards[0], remoteCards[0])` | 融合原生 `Prepare + ConnectRank` |
 | **1 卡 Proxy vs N 卡 Provider**（Device RDMA / URMA） | ① 若为 URMA，先用对称的 `CanConnectEndpoints(card.privateData, proxy.privateData)` 筛出候选集；RDMA 直接用 `activeCards`；<br>② 候选集中存在 `card.phyDevId == proxy.phyDevId` 则选它；<br>③ 否则取 `candidates[proxyRank % candidates.size()]`。 | Proxy 用选中的 Provider 卡描述 `Prepare`；Provider 在被选中的那张卡实例上用 Proxy 描述 `Prepare`；双方按融合 `ConnectRank` 建链 |
-| **N 卡 Provider A vs M 卡 Provider B**（A5 迁移） | 取规范序 `(lowRank, highRank) = (min(A, B), max(A, B))`：`lowRank` 取首张与对端存在兼容卡的活跃卡 `cardLow`，`highRank` 按同 `phyDevId` 优先、否则 `lowRank % candidates.size()` 选出 `cardHigh`。 | 双方在 `(cardLow, cardHigh)` 上建立**同一条双向 URMA channel**（融合 `rankId > peerRank` 决定主被动角色），双方均可发起 G2G 读写，彻底消除 `providerPeerClient_` 与重复双链 |
+| **N 卡 Provider A vs M 卡 Provider B**（A2 Device RDMA + A5 Device URMA KV 迁移） | 取规范序 `(lowRank, highRank) = (min(A, B), max(A, B))`：<br>① **优先同平面（同 `phyDevId`）**：筛出双方都活跃且兼容（URMA 需满足 `CanConnectEndpoints`）的共同 `phyDevId` 集合 `common`，取 `common[(lowRank + highRank) % common.size()]`（确保 A2 同平面 RoCE 交换机可达且多对 Provider 迁移散列到不同卡，不挤占卡 0）；<br>② **无共同 `phyDevId` 时回退**：`lowRank` 取首张存在兼容对端卡的活跃卡 `cardLow`，`highRank` 从兼容候选集中取 `candidates[lowRank % candidates.size()]`。 | 双方在 `(cardLow, cardHigh)` 上建立**同一条双向通道**（Device RDMA 为融合 HCCP 全双工 RC QP，Device URMA 为融合 `rankId > peerRank` 双向 URMA channel），双方均可发起 G2G Push（写）/ Pull（读）迁移拷贝，彻底消除 `providerPeerClient_` 与重复双链 |
 
 #### 动态故障卡与退组排空如何不引入重型状态机
 1. **运行中单卡故障切换**：沿用 GM 现有[周期链路探测 `CONTROL_QUERY_LINK_STATE`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L507) 和重连机制。当 Provider 某张卡端口掉线导致链路降级或建链/IO 失败时，Provider 刷新 `activeCards[]` 并重新 `JOIN`（或利用成员状态更新），受影响 peer 自动按确定性选卡切到新卡重建——与融合部署故障恢复模型一致。
@@ -118,10 +118,12 @@
 
 核对源码发现，Proxy 侧所有协议目前已经走 `HostComposeDataOp`，唯一绕开 `DataOperator` 的只有两处，本次一并收口：
 
-1. **A5 Provider ↔ Provider 迁移拷贝收口进 `DataOpDeviceURMA`**：
+1. **A2（Device RDMA）+ A5（Device URMA）Provider ↔ Provider KV 迁移统一收口进 `DataOperator`**：
    - 删除 [`InitDataOperator`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/entity/hybm_entity_default.cpp#L2134-L2137) 中“Provider 不创建 `dataOperator_`”的跳过逻辑，以及 [`CopyData`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1455) / [`BatchCopyData`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1503) 中的 `if (auto *provider = GetUrmaProvider())` 旁路；
-   - Provider 同样初始化 `HostComposeDataOp`（持有统一的 `transportManager_`），本地池 DRAM 在分配/注册阶段已注册到各卡 MR，A5 G2G 单笔/批量拷贝直接走 `HostComposeDataOp → DataOpDeviceURMA → MultiDeviceTransportManager → 对应卡 DeviceUrmaTransportManager`；
-   - `SmemBmEntry` 入口保留业务限制校验（如不支持的拷贝方向拦截），不再在传输层或控制服务里另写一套 `DataCopy / BatchDataCopy / SubmitPeerBatch`。
+   - Provider 同样初始化 `HostComposeDataOp`（持有统一的 `transportManager_`），本地池 DRAM 在分配阶段已写入 [`HybmVaManager`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L230-L231)（`GVA → HVA`，`Local` 归属）并逐卡注册 MR：
+     - **A2 Device RDMA 迁移**：直接复用 [`DataOpDeviceRDMA`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L403-L408) 已有的单笔 `CopyGH2GH`（`SafePut`/`SafeGet`）和批量 [`BatchCopyGH2GH → BatchCopyG2G`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L1555-L1582)，同时支持 Push（写）与 Pull（读），命中 `QueryHasRegistered` 走零拷贝直通（开启 AICPU 时自动复用 `DeviceRdmaAicpuTransportManager` 批量加速；显式开启 `MF_HYBM_RDMA_USE_HCOMM=1` 时注意同步满足或放宽纯已注册路径的 `MF_HYBM_RDMA_SWAP_SPACE_SIZE` 校验）；
+     - **A5 Device URMA 迁移**：直接走 `HostComposeDataOp → DataOpDeviceURMA → MultiDeviceTransportManager → 对应卡 DeviceUrmaTransportManager`；
+   - 更新 [`SmemBmEntry::CheckProviderCopy`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L487-L498)，从仅放行 `HYBM_DOP_TYPE_DEVICE_URMA` 扩展为放行 **`HYBM_DOP_TYPE_DEVICE_RDMA | HYBM_DOP_TYPE_DEVICE_URMA`** 的同步 `HYBM_GLOBAL_HOST_TO_GLOBAL_HOST` 单笔与批量拷贝（本轮暂不放开 Host RDMA Provider 间迁移，继续由入口拦截），不再在传输层或控制服务里另写 `DataCopy / BatchDataCopy / SubmitPeerBatch`。
 2. **清理 DataOp 层的类型强转与 MM 段拷贝旁路**：
    - 删掉 [`hybm_data_op_device_urma.cpp`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L38) 中 `UsesProxy()` 与 `CopyWithSwap()` 对 `UrmaProxyTransportManager` 的 `dynamic_pointer_cast`，直接通过 `TransportManager` / `DeviceUrmaTransportManager::CurrentThreadPendingCount()` 保持未完成 IO 对中转缓冲区的生命周期持有；
    - 删掉 [`hybm_data_op_host_rdma.cpp`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.cpp#L38) 中 `standaloneTransport_` 强转，改用 `HcomTransportManager` 统一加锁；
@@ -134,7 +136,7 @@
 [`hybm_conn_based_provider.cpp`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/mm/hybm_conn_based_provider.cpp)（823 行）与 [`HybmHostShmSegment`](https://gitcode.com/Ascend/memfabric_hybrid/blob/e217ef3dee7308a3ff6579f1c843070e4f59a33b/src/hybm/csrc/mm/hybm_host_shm_segment.h#L47) 重复实现了 `/dev/hugepages`、`/dev/shm` 与 `memfd_create(MFD_HUGETLB)`（`/proc/<pid>/fd/<fd>`）的共享内存建池与映射。收敛方式：
 1. **抽取公共共享内存池工具 `HostShmPool`**：统一实现 memfd / hugetlbfs / `/dev/shm` 分配、NUMA 策略、对端打开与重启 inode 校验，供 `HybmHostShmSegment` 和“同机 SHM + 跨机网络”场景共用；
 2. **统一“同机 SHM + 跨机网络”段语义**：当 `dataOpType` 包含 `HOST_SHM` 时，同机 rank 映射共享池、跨机 rank 记录远端 GVA 窗口，无需区分融合还是独立部署；去掉 `HYBM_DRAM_PROVIDER`、`ImportEntryKind::{ProviderPool, IgnoredProxy}`、`HybmIsHostProviderSlice`、`IsHostCombo / IsHostProvider / IsHostProxy`、`CopyGroupClassifyContext::hostProxy` 等双轨标记；
-3. **分步落地以控制风险**：在阶段 1~5 完成控制面、Transport、DataOperator 统一并删除 25 个文件后，阶段 6 独立收敛 MM 段并删除 `hybm_conn_based_provider.cpp`（同步删掉无生产调用的死代码 `OpenProviderShmWithRetry`）。
+3. **分步落地以控制风险**：在阶段 1~4 完成控制面、Transport、DataOperator 统一并删除 25 个文件后，阶段 5 独立收敛 MM 段并删除 `hybm_conn_based_provider.cpp`（同步删掉无生产调用的死代码 `OpenProviderShmWithRetry`）。
 
 ---
 
@@ -204,7 +206,7 @@
 | **Gate 0. 硬前置 PoC 与基线修复** | ① 修复 GM `ParseRankLinkMetadata` 2 字节偏移、`CheckIn` 拓扑更新与同机纯 RDMA 掩码；<br>② 解除 `RdmaTransportManager` 8 处单卡硬编码与 `WaitQpReady` 漏等；<br>③ 改造 `JoinableRanksQpManager::FillHccpTag` 支持同 IP 多 rank，在 A2 真机验证同卡跨进程融合 HCCP 建链。 | 真实导出字节跨模块往返测试通过；A2 单机同卡双进程融合 RDMA 双向建链（覆盖两种 rank 顺序与端口占用递增）、native/AICPU 读写与 notify 完成全部通过。 |
 | **1. 整合 Host RDMA（先易后难，删 5 文件）** | 将 `ExplicitConnect`/`ioGate_`/`brokenChannels_`/`GetConnectedProtocols` 合入 `HcomTransportManager`；删除 `StandaloneHostRdmaTransportManager`、`HostRdmaProviderService`、DataOp 强转与 Host `isProxy` 分支。 | 融合与独立部署 Host RDMA（含 >4 GiB 切片、断链恢复、benchmark `host_rdma`）全量通过。 |
 | **2. 统一交换格式、确定性选卡与优雅 `Leave`** | 扩展 `EntityExportInfo` / `SliceExportTransportKey` 可选多卡列表；实现两端对称的 `SelectMatchedCards`；实现薄层 `MultiDeviceTransportManager`；`Leave` 增加对现有 `REMOVE_ACK` 的有界等待（默认 5s）。 | 0 新增 `ControlOp`、0 新增握手 API；多卡 Provider 与单卡 Proxy、双多卡 Provider 均算出一致卡对；慢节点/崩溃退组在 5s 内完成不死锁。 |
-| **3. 切换 Device RDMA 与 Device URMA（全走融合 Transport + DataOperator）** | Provider 初始化 `HostComposeDataOp` 并接入 `MultiDeviceTransportManager`；URMA 统一 `rankId > peerRank` 角色并收敛 `standalone_` 分叉；A5 G2G 迁移迁入 `DataOpDeviceURMA`，`TryLocalUrmaBatch` 迁入 `DataOperator`。 | A2 单机/多机纯 RDMA 与 `host_shm:device_rdma`、A5 跨机 URMA 与双向迁移（含双方同时退组、单卡端口故障重选）全部走融合 Transport 与 DataOperator 通过。 |
+| **3. 切换 Device RDMA 与 Device URMA（含 A2 + A5 KV 迁移）** | Provider 初始化 `HostComposeDataOp` 并接入 `MultiDeviceTransportManager`；URMA 统一 `rankId > peerRank` 角色并收敛 `standalone_` 分叉；放开 `CheckProviderCopy` 支持 Device RDMA + Device URMA 同步 G2G，A2/A5 Provider 间迁移统一走 `DataOpDeviceRDMA` / `DataOpDeviceURMA`，`TryLocalUrmaBatch` 迁入 `DataOperator`。 | A2 单机/多机纯 RDMA、`host_shm:device_rdma` 与 **A2 Provider ↔ Provider 双向 KV 迁移**（单笔/批量 Push/Pull、AICPU、同平面散列选卡），以及 A5 跨机 URMA 与 **A5 Provider ↔ Provider 双向迁移**（含双方同时退组、单卡端口故障重选）全部走融合 Transport 与 DataOperator 通过。 |
 | **4. 删除 Device 旧代码（删 20 文件 + 3 UT）** | 删除第 3.1/3.2 节 20 个旧文件、清理 `provider_service.h`、`LoadProviderSymbols` 弃用符号、Entity/Compose/DataOp 残留分支并迁移 UT。 | 融合部署、独立部署（RDMA/URMA/Host RDMA）与 TRANS 全量回归通过；Provider 自建控制监听数 = 0；稳态读写 Store 流量增量 = 0。 |
 | **5. 收敛内存段（删 `hybm_conn_based_provider.cpp`）** | 抽取 `HostShmPool` 复用 `HybmHostShmSegment` 能力，统一“同机 SHM + 跨机网络”段与地址分类，删除 `HYBM_DRAM_PROVIDER`、`ImportEntryKind` 双轨标记和 `hybm_conn_based_provider.cpp`。 | memfd、hugetlbfs、`/dev/shm` 回退、Provider 重启 inode 校验、同机+跨机混合批量拷贝全量通过。 |
 
@@ -226,5 +228,6 @@ mfcli benchmark bm --deployment-mode standalone --protocol host_rdma --ip "tcp:/
 ### 尚待硬件确认项
 
 1. **Gate 0（A2）**：修改 `FillHccpTag` 后，融合 HCCP `RaSocket` + `RaQpConnectAsync` 在同卡跨进程场景下能否稳定建链，以及解除 8 处单卡硬编码后单进程多卡 RDMA 并发稳定性。
-2. **A5 双向迁移**：双 Provider 在统一 `rankId > peerRank` 角色下共用单条双向 URMA channel 进行并发双向 G2G 拷贝与同时退组排空的实测表现。
-3. **HCOMM RDMA 后端**：显式开启 HCOMM 时的多卡绑定、导出与就绪检查。
+2. **A2 Device RDMA 双向 KV 迁移**：双多卡 Provider 按同平面散列选卡共用单条全双工 RC QP，实测单笔/批量 G2G Push & Pull、AICPU 批量加速以及双方同时退组排空。
+3. **A5 Device URMA 双向 KV 迁移**：双 Provider 在统一 `rankId > peerRank` 角色下共用单条双向 URMA channel 进行并发双向 G2G 拷贝与同时退组排空的实测表现。
+4. **HCOMM RDMA 后端**：显式开启 HCOMM 时的多卡绑定、导出、就绪检查与 Provider 侧 swap 配置策略。
