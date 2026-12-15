@@ -22,7 +22,7 @@
 | 测试日 | 2026-12-15。下文时间均为北京时间 UTC+8，容器内 mfcli 和主机侧 plog 记录 UTC，设备侧日志已是北京时间 |
 | 上游 | [Ascend/memfabric_hybrid PR 1919](https://gitcode.com/Ascend/memfabric_hybrid/pull/1919)，基于 [master 快照 cc6b0cfc](https://gitcode.com/Ascend/memfabric_hybrid/commit/cc6b0cfc1e337b2767f2149c5c5a244fd59e36c7) |
 | PR 头提交 | `6f63ffe1dcfdd3521c7fc815725e0a95984b80d3` |
-| 测试代码 | [nbbb24/memfabric_hybrid · codex/pr1919-urma](https://gitcode.com/nbbb24/memfabric_hybrid/tree/codex/pr1919-urma) |
+| 测试代码 | [nbbb24/memfabric_hybrid · A6](https://gitcode.com/nbbb24/memfabric_hybrid/tree/A6) |
 | 系统 | openEuler 24.03 LTS-SP4，aarch64，驱动 26.6.0.b011，CANN 9.3.0 |
 | 工具链 | GCC 12.3.1，CMake 4.4.4，Python 3.12.16，MemFabric Hybrid 1.5.0，Release，NPU |
 | 测试模式 | 单机双 rank，BM，进程内内存池，显式指定 `device_urma`。配置存储 `tcp://127.0.0.1:12050`，本地监听 `tcp://0.0.0.0:10005` |
@@ -44,7 +44,7 @@ git clone -o upstream https://gitcode.com/Ascend/memfabric_hybrid.git
 cd memfabric_hybrid
 git remote add origin https://gitcode.com/nbbb24/memfabric_hybrid.git
 git fetch upstream refs/merge-requests/1919/head:refs/remotes/upstream/pr-1919
-git switch -c codex/pr1919-urma cc6b0cfc1e337b2767f2149c5c5a244fd59e36c7
+git switch -c A6 cc6b0cfc1e337b2767f2149c5c5a244fd59e36c7
 git cherry-pick -x 18045384 d9ab1aa1 89d170e6 6f63ffe1
 ```
 
@@ -114,9 +114,9 @@ export HOME=/home/sxy TMPDIR=/home/sxy TEMP=/home/sxy TMP=/home/sxy PYTHONDONTWR
 cd /home/sxy
 cd memfabric_hybrid
 export ASCEND_PROCESS_LOG_PATH=/home/sxy/ascend/log ASCEND_CACHE_PATH=/home/sxy/.cache/ascend
-git fetch origin refs/heads/codex/pr1919-urma:refs/remotes/origin/codex/pr1919-urma
-git switch codex/pr1919-urma
-git merge --ff-only origin/codex/pr1919-urma
+git fetch origin refs/heads/A6:refs/remotes/origin/A6
+git switch A6
+git merge --ff-only origin/A6
 test "$(git rev-parse HEAD)" = "b6356b33a8896c3cacdaf13bcf28361c00fe079b"
 mkdir -p "$HOME"/{tmp,varlog,cann-upper,cann-work}
 export TMPDIR=$HOME/tmp TEMP=$HOME/tmp TMP=$HOME/tmp
@@ -272,7 +272,7 @@ timeout -k 20 540 python3 -m pytest -p no:cacheprovider -v -s test/integration/b
 
 ## 最终分支复测
 
-第三次构建和安装使用 [b6356b33](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b6356b33a8896c3cacdaf13bcf28361c00fe079b)。17:50:18 在测试分支上执行 `git switch codex/pr1919-urma`，确认已在目标分支，随后开始构建。17:50:47 生成 run 包，SHA-256 为 `895aad7d48607ee761261466c9f9011545610e9325a3cbb914141d5b78070f39`。17:54:58 完成安装，识别为 A6。17:54:58–17:55:22 执行 kernel 安装及检查，两项扩展成功，签名包的 SHA-256 与第二轮一致。运行日志中 `smem_init` 和 `hybm_init` 都打印本次提交号。
+第三次构建和安装使用 [b6356b33](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b6356b33a8896c3cacdaf13bcf28361c00fe079b)。17:50:18 在测试分支上执行 `git switch`，确认已在目标分支，随后开始构建。17:50:47 生成 run 包，SHA-256 为 `895aad7d48607ee761261466c9f9011545610e9325a3cbb914141d5b78070f39`。17:54:58 完成安装，识别为 A6。17:54:58–17:55:22 执行 kernel 安装及检查，两项扩展成功，签名包的 SHA-256 与第二轮一致。运行日志中 `smem_init` 和 `hybm_init` 都打印本次提交号。
 
 ### 全方向
 
