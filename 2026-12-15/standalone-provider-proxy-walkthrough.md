@@ -11,7 +11,71 @@
 | Config Store / Group Manager | 收集角色和内存描述，协调导入、建链、Active 与退组。 |
 | Provider 控制服务 | Device RDMA 与 Device URMA 在 Store 交换描述后使用的协议控制端点。Host RDMA 使用 HCOM 端点和池 key。 |
 
+## 独立部署与融合部署流程对比
+
+**先看谁持有池，再看谁发起拷贝。** 独立部署（`STANDALONE`）把两件事拆到不同进程，Provider 持有池，Proxy 用业务缓冲区读写池。融合部署（`IN_PROCESS`，默认）把两种职责放进同一个业务进程，每个进程既可以提供内存，也可以访问其他进程的池。融合指的是**每个进程内部的职责合并**，多张卡仍可以对应多个进程。两种模式的定义见 [smem_bm_def.h](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/include/host/smem_bm_def.h#L105)。
+
+下面用同一个 BM benchmark 对比。假设单机 A2 选中卡 0 和卡 1，使用 `device_rdma`，只测 `D2rH` 和 `rH2D`。图中的 rank 数、配对方式和退出顺序是这个 benchmark 的安排。图中两列是两次独立运行。
+
+~~~mermaid
+flowchart TD
+    A["同一台机器 · 两张 NPU · Device RDMA"] --> S0["独立部署 standalone"]
+    A --> F0["融合部署 in_process"]
+    S0 --> S1["3 个 rank<br/>0 供池，1 和 2 各绑定一张卡"]
+    F0 --> F1["2 个 rank<br/>0 和 1 各绑定一张卡，各自供池"]
+    S1 --> S2["create2：0 注册整池并启动服务<br/>1 和 2 打开 Proxy 传输"]
+    F1 --> F2["create2：两端各建本地池<br/>各自打开传输和拷贝算子"]
+    S2 --> S3["JOIN：1、2 分别连接 0<br/>跳过 1 与 2 之间的连接"]
+    F2 --> F3["JOIN：0 和 1 互相导入描述<br/>建立两端所需连接"]
+    S3 --> S4["ACTIVE 后写入<br/>1、2 分别写 0 号池的不同分片"]
+    F3 --> F4["ACTIVE 后写入<br/>0 从本卡写到 1 号池"]
+    S4 --> S5["读取：1、2 各自发起<br/>从 0 号池各自的分片读回本卡"]
+    F4 --> F5["读取：改由 1 发起<br/>从 0 号池读到 1 的卡上"]
+    S5 --> S6["两个 Proxy 先退出<br/>Provider 再离组并释放池"]
+    F5 --> F6["两个业务 rank 同步后退出<br/>没有单独的供池进程要回收"]
+~~~
+
+### 同一笔数据从哪里来，到哪里去
+
+设 `--block-size 64K --transfer-size 8M`，每批有 128 块，每个发起端搬 8 MiB。`P0` 和 `P1` 表示 rank 0、1 各自的 DRAM 池基址，`D0` 和 `D1` 表示卡 0、1 上的业务缓冲区。下表的箭头表示**数据流向**，发起调用的进程单独列出。
+
+| 模式和阶段 | 谁调用 `copy_data_batch()` | 数据流向 |
+| --- | --- | --- |
+| 独立 · 写 `D2rH` | Proxy 1、Proxy 2 | 卡 0 的 `D0 → P0 + 0`，卡 1 的 `D1 → P0 + 8 MiB` |
+| 独立 · 读 `rH2D` | 仍由 Proxy 1、Proxy 2 发起 | `P0 + 0 → D0`，`P0 + 8 MiB → D1` |
+| 融合 · 写 `D2rH` | rank 0 | `D0 → P1`，目标池属于 rank 1 |
+| 融合 · 读 `rH2D` | rank 1 | `P0 → D1`，本次读的是 rank 0 的池 |
+
+**为什么融合部署读的不是上一行写入的池？** 两个方向是分开测的。写阶段由写入方回读校验。进入读阶段后，融合部署由目标方 rank 0 调用 `seed_own_slot()` 预填自己的池，再由 rank 1 发起读。独立部署则由每个 Proxy 在 `prepare_initiator()` 中预先写好自己的分片。两种预填都发生在计时前。对应源码见 [BM 测试数据准备](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L65) 和 [公共测量流程](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/pairwise.py#L47)。
+
+同样选两张卡时，图中独立部署每个方向有两个发起端，融合部署每个方向只有一个。**比较带宽时要同时看单个发起端的带宽和并发发起端数量**，仅凭总带宽无法判断哪种部署的单次拷贝更快。
+
+### 按调用顺序找两种模式的分支
+
+| 阶段与源码入口 | 独立部署 | 融合部署 |
+| --- | --- | --- |
+| 1. [BenchmarkRunner._spawn()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/runtime.py#L97) | 每机先启动一个 Provider，再为每张选中卡启动一个 Proxy。单卡也能测。 | 直接启动每卡一个业务进程。单机按前后两组配对，至少两张卡，奇数张时最后一张闲置。 |
+| 2. [BmRank._create_pool()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/rank.py#L113) | Provider 的本地 DRAM 非零。Proxy 的本地 DRAM、HBM 池容量都为零，仍传相同的 DRAM 上限来预留地址窗口。 | 每个 rank 都传本地 DRAM 容量。只有测试方向需要对端 HBM 时才分配 HBM 池。 |
+| 3. [SmemBmResolveClusterRole()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm.cpp#L295) | 根据本地 DRAM 推导 HYBM 的 `PROVIDER` 或 `PROXY`，再校验容量和角色标志。 | HYBM 的 `clusterRole` 保持 `DEFAULT`。同一个进程既供池又执行拷贝。 |
+| 4. [InitTransManager()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L2047) 与 [InitDataOperator()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L2117) | Provider 初始化协议服务，在预留内存时注册整池并启动服务，跳过普通拷贝算子。Proxy 设置 `isProxy=true`，打开专用传输并创建算子。 | 本例两端各自打开常规 Device RDMA 传输并创建算子。无需额外的 Provider 控制服务。 |
+| 5. [SmemBmEntry::Join()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L282) 与 [ShouldLink()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L392) | 上报角色与实体，Provider 还上报池切片。GM 排除 Proxy–Proxy，激活时也不等待这类连接。 | 两端均有可导出的本地池，按角色、拓扑和协议层筛选需要的连接。测量时的配对关系由 benchmark 另行决定。 |
+| 6. [is_initiator()、slot_offset()、peer_of()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/params.py#L140) | Proxy 选目标 Provider，分片偏移为本机 Proxy 序号乘以对齐后的最大单批负载。同一 Proxy 可发起读和写。 | 目标为另一组中相同序号的 rank，分片偏移为 0。第 0 组发起写，第 1 组发起读。 |
+| 7. [run_rank()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L161) 与 [_teardown_provider()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L137) | 注销业务缓冲区并同步。各机确认 Proxy 已退出后，Provider 执行 `leave → destroy → uninitialize`，再互相确认清理结果。 | 业务 rank 注销缓冲区、同步、提交结果后退出。此 benchmark 让进程退出回收剩余原生资源，应用代码应按自身生命周期管理句柄。 |
+
+**两种模式共用的入组流程。** `Join()` 发出请求后，[OnAddToWhitelist()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L862) 先导入实体和已有切片，[OnEstablishConnection()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L975) 再执行 `hybm_mmap()` 和 `hybm_transport_connect()`。GM 确认所需链路就绪后发出 `PROMOTE_TO_ACTIVE`。因此，只看到 JOIN 请求成功还不能开始业务拷贝。
+
+**排查日志时要分清两个角色字段。** [DeriveRankRole()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.h#L108) 只看本地 DRAM 和 HBM 是否全为零，因此本例的融合 rank 也会向 GM 报告 `PROVIDER`。要判断进程是否承担独立 Provider 的职责，看 [IsStandaloneProvider()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L477) 检查的 `deploymentMode` 和 `clusterRole`。只有这个判断成立，才会进入独立 Provider 主动拷贝的限制检查，本版本仅允许同步 Device URMA 的全局 Host 池间迁移。
+
+### 换成双机或其他协议后，哪些地方会变
+
+- **双机各一卡**。独立部署中 A 机是 Provider 0 和 Proxy 1，B 机是 Provider 2 和 Proxy 3。每个方向分两轮，先由 1 访问 2，再由 3 访问 0。融合部署中 A、B 各一个业务 rank，写由 0 发起，读由 1 发起。见 [PairwiseBenchmark.run()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/pairwise.py#L29)。
+- **同机路径**。独立部署使用纯 `device_rdma` 时，同机仍走 RDMA。`device_urma` 和 `host_rdma` 可通过 `HOST_SHM` 映射同机池。融合部署不会因为选择这两个协议就自动附加这条独立部署规则。见 [SmemBmNeedsLocalShm()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm.cpp#L354)。
+- **协议实现**。沿 [OpenTransport()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L146) 看 `isProxy`。以 Device URMA 为例，独立部署的 Proxy 通过 `UrmaProxyTransportManager` 进行 Provider 握手，融合部署直接选 `DeviceUrmaTransportManager`。Host RDMA 的对应分支见 [OpenHostTransport()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L95)。
+- **可测方向**。本版本的独立部署 benchmark 只测 `D2rH` 和 `rH2D`。融合部署的设备协议可选 8 个读写方向，Host 协议限定为目标池在 DRAM 的 4 个方向。见 [_resolve_phases()](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/params.py#L303)。
+
 ## 总流程图
+
+下图和后面的时序图聚焦独立部署。
 
 ~~~mermaid
 flowchart TD
@@ -81,6 +145,7 @@ sequenceDiagram
 
 ## 文件索引
 
+- [独立部署与融合部署流程对比](#独立部署与融合部署流程对比)
 - [1. Benchmark 入口与进程生命周期](#1-benchmark-入口与进程生命周期)
 - [2. SMEM 接口、角色与 BM 实例](#2-smem-接口、角色与-bm-实例)
 - [3. Config Store 与 Group Manager](#3-config-store-与-group-manager)
