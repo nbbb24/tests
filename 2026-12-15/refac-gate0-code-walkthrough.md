@@ -1,172 +1,195 @@
-# BM 独立部署复用融合传输 | PR !1949 (`refac`) 代码串讲
+# BM 独立部署如何复用融合传输 · PR !1949 代码串讲
 
-2026-12-16 · [设计文档](./standalone-provider-config-store-design.md) · [A2/A5 实测报告](./PR1949-A2-A5-benchmark.md) · [草稿 PR !1949](https://gitcode.com/Ascend/memfabric_hybrid/merge_requests/1949) · [Issue #868](https://gitcode.com/Ascend/memfabric_hybrid/issues/868)
+2026-12-16 · [GitCode PR !1949](https://gitcode.com/Ascend/memfabric_hybrid/pull/1949) · [Issue #868](https://gitcode.com/Ascend/memfabric_hybrid/issues/868) · [设计文档](./standalone-provider-config-store-design.md) · [A2/A5 实测报告](./PR1949-A2-A5-benchmark.md)
 
-代码基线为 `Ascend/memfabric_hybrid master@912a0d902`。当前 `refac` 分支最新 HEAD 为 [`b3e25b495`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b3e25b495ddaa82c3f2db606685ffb64d1061858)，共包含 3 次提交：
+**Proxy 现在用普通 Transport 吗？** 底层已经共用。PR 已删除 `RdmaProxyTransportManager` 和 `UrmaProxyTransportManager`。当前提交 `b3e25b495` 的 Device Proxy 仍经一层 `MultiDeviceTransportManager`，里面只有一张本地卡。Host RDMA Proxy 直接使用 `HcomTransportManager`。
 
-| 提交 | 内容 |
-| --- | --- |
-| [`49b457648`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/49b457648f96bb6ea63c08e43ec892a262871680) | 核心重构：独立部署复用 Config Store、融合 Transport 与 DataOperator，删除 26 个源码文件与 3 个专属 UT（净删 7,346 行） |
-| [`b982ae46a`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b982ae46a6aa211526c8c875002df74405374940) | 修复 A2 独立部署同卡 HDC 冲突（改用每进程 `OpenNetService("--hdcType=18")` + `HDC_TYPE_RDMA_V2`）以及 A5 `host_shm:device_urma` 本地 Provider 建链 |
-| [`b3e25b495`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b3e25b495ddaa82c3f2db606685ffb64d1061858) | `hybm_urma_eid_query` 跳过查询失败的 URMA 索引并校验本地端点唯一性 |
+**为什么实测报告写着“Proxy 单卡直连”？** 12 月 16 日复测在上述提交上另加了本地补丁，把 Proxy 解包和选卡移到 Compose。下面的源码链接均指向 PR 已提交版本，补丁差异和测试结果单列在第 4 节。
 
----
+## 1. 先看对象关系，再跟一次读写
 
-## 1. 独立部署 vs 融合部署：完整流程图与核心差异
+| 串讲顺序 | 融合部署 IN_PROCESS | 独立部署 STANDALONE |
+| --- | --- | --- |
+| ① 谁供内存 | 业务进程可同时供池和读写 | Provider 供 DRAM 池，零容量 Proxy 发起读写 |
+| ② 谁管设备 | Device 路径直接创建单卡管理器 | Provider 和 Proxy 都经多卡适配器，Host RDMA 单独走 HCOM |
+| ③ 谁选卡 | 单卡端点直接交给 Transport | GM 按角色和拓扑筛选 peer，两端各自按同一规则选卡 |
+| ④ 谁搬数据 | HostComposeDataOp 选取可达协议 | 复用相同入口，同机可映射共享池，跨机由选中卡传输 |
+| ⑤ 退组等什么 | GM 直接回复 | 满足等待条件时，GM 等成功回执或 5 秒期限到达 |
 
-> 原版串讲图只画了笼统的“本端 BM / 对端 BM”，看不出独立部署里 **零容量单卡 Proxy**、**持池多卡 Provider**、**GM 剪枝**、**多卡选卡** 和 **同机 SHM 分流**，且把仅独立部署生效的 `LEAVE` 等待混进了统一时序。下面直接按 `b3e25b495` 真实代码拆开画清。
+### 从 Compose 看三种设备路径
 
-### 1.1 当前状态下独立部署（`STANDALONE`）完整流程
+`MemEntityDefault` 持有一个 `ComposeTransportManager`。看 [Entity 怎么填设备列表](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1790-L1812)，再看 [Compose 怎么创建管理器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L93-L166)，就能分清各角色的路径。
+
+```mermaid
+flowchart TD
+    C["ComposeTransportManager"] --> F["融合部署 · Device"]
+    C --> X["独立部署 · Device Proxy"]
+    C --> P["独立部署 · Device Provider"]
+    C --> H["Host RDMA"]
+    F --> S["OpenSingleDevice"]
+    X --> M1["MultiDeviceTransportManager · 指定 1 张卡"]
+    P --> MN["MultiDeviceTransportManager · 可见设备中可用的卡"]
+    M1 --> S
+    MN -->|"每张卡各一次"| S
+    S --> R["RdmaTransportManager 或 RdmaAicpuTransportManager"]
+    S --> HC["DeviceRdmaHcommTransportManager"]
+    S --> U["DeviceUrmaTransportManager"]
+    H --> HM["HcomTransportManager"]
+```
+
+**单卡 Proxy 为什么还需要选卡？** 它只管一张本地卡，但对端 Provider 可能给出多套 NIC、端点和内存密钥。假设 Proxy 在物理卡 3，Provider 提供卡 1 和 3，且都兼容。Proxy 要把对端卡 3 的 NIC、私有数据和每个切片的 key 一起交给本地单卡管理器。Provider 则要把这个 Proxy 的 rank 路由到本地卡 3。两侧复用同一套选卡逻辑。
+
+### 一次跨机写入的时序
+
+以节点 A 的 Proxy 向节点 B 的 Provider 写入为例。图中省略其他 rank 的批量通知。GM 是 Config Store 的组管理器，负责交换成员信息和推进建链。
 
 ```mermaid
 sequenceDiagram
-    participant P1 as 节点A Proxy<br/>(rank 1 · 零容量 · 单卡)
-    participant PA as 节点A Provider<br/>(rank 0 · 持DRAM池 · 多卡)
-    participant GM as Config Store / GM
-    participant PB as 节点B Provider<br/>(rank 2 · 持DRAM池 · 多卡)
-
-    Note over PA,PB: 【1. 启动与开卡 (create2 / AllocLocalMemory)】<br/>• HybmConnBasedSegment 经 HostShmPool 建共享 DRAM 池<br/>• Compose → MultiDeviceTransportManager 逐卡打开融合 Transport：<br/>  A2 RDMA 走 OpenNetService(RDMA_V2) + ReserveListenPort 并按 PortActive 筛卡；<br/>  A5 URMA 走 OpenDeviceOnUserDevice；Host RDMA 设 listenOnly=true<br/>• AllocLocalMemory 时对每张活跃卡 HalHostRegister 得独立 DVA 并注册 MR<br/>• Provider 与 Proxy 一样初始化 HostComposeDataOp（支持 A2/A5 迁移）
-    Note over P1: 【1. Proxy 启动】<br/>• DRAM=0 且 HBM=0 → 自动判为 role=PROXY<br/>• MultiDeviceTransportManager 仅开 1 张指定卡，无池切片<br/>• RDMA 通过 GetPrivateData() 携带 RdmaNotifyKey
-
-    P1->>GM: JOIN (protocol=STANDALONE, role=PROXY, 单卡端点, 无切片)
-    PA->>GM: JOIN (protocol=STANDALONE, role=PROVIDER, 多卡 CARD_LIST + 各卡池 memKey)
-    PB->>GM: JOIN (protocol=STANDALONE, role=PROVIDER, 多卡 CARD_LIST + 各卡池 memKey)
-
-    Note over GM: 【2. GM 剪枝与下发】<br/>• 跳过 Proxy↔Proxy 建链（仅建 Proxy↔Provider、Provider↔Provider）<br/>• 互相下发 ADD（包含实体与池切片）
-
-    GM->>P1: ADD (PA, PB 实体与池切片)
-    GM->>PA: ADD (P1, PB 实体与池切片)
-    GM->>PB: ADD (P1, PA 实体与池切片)
-
-    Note over P1,PB: 【3. 导入、同机 SHM 与确定性选卡 (ADD 回调)】<br/>• 同机 P1↔PA：若含 HOST_SHM，P1 映射 PA 本地共享池(LOCAL_PROVIDER_SHM)；纯 RDMA 不映射<br/>• MultiDeviceTransportManager::PrepareRanks 解包 CARD_LIST<br/>• 双端独立运行 SelectMatchedCards（同 phyId 优先，多卡按 rank 和散列）<br/>• 路由到对应单卡融合 TransportManager::Prepare（写入远端 MR 与 notify）
-
-    P1-->>GM: ADD_ACK
-    PA-->>GM: ADD_ACK
-    PB-->>GM: ADD_ACK
-
-    GM->>P1: ESTABLISH
-    GM->>PA: ESTABLISH
-    GM->>PB: ESTABLISH
-
-    P1<-->PB: 【4. 建链】跨机 Proxy↔Provider：对应卡融合 ConnectRank (HCCP QP / URMA / HCOM)
-    PA<-->PB: 【4. 建链】A2/A5 Provider↔Provider：选定卡对建单条双向 QP / URMA channel<br/>(Host RDMA Provider 因 listenOnly=true 不主动拨号)
-    Note over P1,PA: 同机 P1↔PA：A5 (host_shm:device_urma) 两端均执行 ConnectRank (b982ae46a)；<br/>Host RDMA / A2 (host_shm:device_rdma) Proxy 跳过 ConnectRank
-
-    rect rgb(235, 248, 235)
-    Note over P1,PB: 【5. 稳态拷贝（0 Config Store 流量，100% 走 HostComposeDataOp）】<br/>• P1 读写同机 PA 池（配 HOST_SHM）：命中 LOCAL_PROVIDER_SHM 走本机拷贝 / TryLocalUrmaBatch<br/>• P1 读写远端 PB 池（或同机纯 RDMA）：DataOp → MultiDeviceTransportManager 切上下文转发单卡 Transport<br/>• PA↔PB KV 迁移（A2 RDMA / A5 URMA 同步 G2G）：CheckProviderCopy 放行 → 同套 DataOp 双向 Push/Pull
-    end
-
-    Note over PA,GM: 【6. 退组（仅独立部署触发 GM pendingLeaves_，最多等 5 秒；融合部署不等待）】
-    PA->>GM: LEAVE
-    GM->>P1: REMOVE (PA)
-    GM->>PB: REMOVE (PA)
-    P1-->>GM: REMOVE_ACK (RemoveRanks 排空并拆链)
-    PB-->>GM: REMOVE_ACK (RemoveRanks 排空并拆链)
-    GM-->>PA: LEAVE 回复（收齐成功回执或达到 5 秒上限）
-    Note over PA: PA CloseDevice；若硬件释放失败走 RetainUnreleasedTransport 兜底保留池内存
+    participant X as A · Proxy
+    participant G as Config Store / GM
+    participant P as B · Provider
+    X->>G: JOIN 单卡端点、零容量
+    P->>G: JOIN 活跃端点、池切片和每卡密钥
+    Note over G: 按角色、拓扑和协议判断是否建链
+    G->>X: ADD Provider 实体和切片
+    G->>P: ADD Proxy 实体
+    X->>X: 解包、选远端卡、导入对应切片密钥
+    P->>P: 选本地卡、记录 Proxy rank 路由
+    X-->>G: ADD_ACK
+    P-->>G: ADD_ACK
+    G->>X: ESTABLISH
+    G->>P: ESTABLISH
+    Note over X,P: 双方执行 ConnectRank 并确认就绪
+    X-->>G: ESTABLISH_ACK
+    P-->>G: ESTABLISH_ACK
+    X->>P: DataOperator 通过已选通道写入 DRAM
+    X->>X: 等待完成
+    P->>G: LEAVE
+    G->>X: REMOVE
+    X-->>G: REMOVE_ACK 携带清理结果
+    G-->>P: 收齐成功回执或等待到期后回复
 ```
 
-### 1.2 融合部署（`IN_PROCESS`）与独立部署（`STANDALONE`）逐阶段对照
+同机时还要看 `HOST_SHM`。Proxy 可以直接映射本地 Provider 的共享池。A5 的 `host_shm:device_urma` 仍需双方推进网络通道就绪。**是否执行建链和这笔数据走哪条路径，是两个独立判断。**
 
-```mermaid
-flowchart LR
-    subgraph F["融合部署 IN_PROCESS"]
-        F1["1 进程 = 1 卡<br/>既供池又发起拷贝"] --> F2["Compose 直接持单卡 Transport<br/>A2 用 OpenTsd + RDMA(6)"]
-        F2 --> F3["JOIN 单卡端点/切片<br/>GM 全互联 ADD/ESTABLISH"]
-        F3 --> F4["融合 Transport + HostComposeDataOp<br/>单卡直连读写"]
-        F4 --> F5["LEAVE 立即回复<br/>异步通知对端 REMOVE"]
-    end
+## 2. 按调用顺序串讲代码
 
-    subgraph S["独立部署 STANDALONE (PR !1949)"]
-        S1["Provider: 多卡持 DRAM 池<br/>Proxy: 单卡零容量"] --> S2["Compose 经 MultiDevice 适配多卡<br/>A2 用 OpenNetService + RDMA_V2(18)"]
-        S2 --> S3["JOIN 打包多卡 CARD_LIST<br/>GM 剪枝 Proxy↔Proxy<br/>双端 SelectMatchedCards 选卡"]
-        S3 --> S4["复用同一套融合 Transport + HostComposeDataOp<br/>同机配 HOST_SHM 走本地池<br/>A2/A5 Provider 间双向 G2G 迁移同路"]
-        S4 --> S5["GM pendingLeaves_ 等待<br/>REMOVE_ACK 收齐或满 5s 后回复 LEAVE"]
-    end
-```
+### 2.1 创建角色、打开设备、注册内存
 
-| 阶段 | 融合部署（`IN_PROCESS`） | 独立部署（`STANDALONE`，当前 `b3e25b495`） |
+1. [BM 推导角色](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L147)。本地 DRAM 和 HBM 都为零时为 Proxy。独立部署的 Provider 提供 DRAM 池。[Entity 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L94-L113) 依次准备内存段、Transport 和 DataOperator。删除 `providerServer_`、`providerPeerClient_` 后，Provider 也创建 [HostComposeDataOp](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1821-L1847)。
+2. [打开设备](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L109-L152)。Provider 枚举可见设备，Proxy 传入指定的 `deviceId`。适配器逐张调用 [OpenSingleDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L156-L212)，保存物理号、逻辑号、上下文和管理器，按物理号排序。原生 RDMA 在支持端口查询时过滤非 ACTIVE 端口，无可用卡则失败。
+3. [建池与映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/common/hybm_host_shm_util.cpp#L128-L188)。`HostShmPool` 供两个内存段共用，负责 memfd、共享文件路径、打开对端和 NUMA 映射。`HybmConnBasedSegment` 保留池所有权、[对端重启后的 inode 校验](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1119-L1199)和远端地址窗口管理。
+4. [分配本地切片](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L227-L270)时向 Transport 注册内存。[多卡注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L178-L215)把同一主机地址 HVA 映射到各卡的设备地址 DVA，再分别注册内存区 MR。单卡已有映射时可复用，A5 Host RoCE 直接使用 HVA。这里的逐卡映射分支只覆盖 `REG_MR_FLAG_DRAM`，A2 swap 另见第 4 节。
+
+**卡号容易混淆。** [OpenDevice 第 130–145 行](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L130-L145)用用户卡号 `id` 分别查询 `logic` 和 `phy`。`logic` 用于设备映射，`phy` 用于跨节点选卡。`aclrtGetPhyDevIdByLogicDevId` 的入参实际是用户卡号，见 [CANN 接口说明](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/920beta1/API/runtimeapi/aclcppdevg_03_2060.html)和 [RDMA 的同一调用](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L143-L168)。查物理号失败时当前代码回退到逻辑号。AICPU 内核接收哪个卡号是另一处问题。
+
+### 2.2 JOIN 交换什么，GM 如何剪枝
+
+[SmemBmEntry::Join](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L282-L327) 在已有 `protocol` 字段中标记 `SMEM_RANK_PROTOCOL_STANDALONE`，`role` 表示供池或零容量角色。[链路状态响应](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L483-L543)也带回独立部署标记。整个流程沿用现有 ControlOp，没有增加 Provider 私有握手。
+
+| 信息 | 单卡 | 多卡 Provider |
 | --- | --- | --- |
-| **进程职责** | 每个业务 rank 绑定 1 张 NPU，同时提供内存并发起拷贝 | Provider 绑定可见多张 NPU 持有共享 DRAM 池；Proxy 零容量、绑 1 张 NPU 发起拷贝 |
-| **设备与传输打开** | `ComposeTransportManager` 直接持单卡 `TransportManager`；A2 走 `OpenTsd` + `HDC_TYPE_RDMA(6)` | 设备传输经 `MultiDeviceTransportManager` 管单卡/多卡；A2 走 `OpenNetService("--hdcType=18")` + `HDC_TYPE_RDMA_V2(18)` 并按 `PortActive()` 跳过坏口；Host RDMA 复用 `HcomTransportManager`（Provider 设 `listenOnly=true`） |
-| **信息交换与拓扑** | 单卡 NIC / `privateData` / `memKey`，GM 全互联 | 多卡 Provider 将各活跃卡打包进 `CARD_LIST`，各卡池 key 依次拼接；GM 剪枝 `Proxy ↔ Proxy`；双端独立执行 `SelectMatchedCards` 算得同一卡对 |
-| **建链与读写** | 单卡融合 `TransportManager` + `HostComposeDataOp` | **完全复用同一套融合 `TransportManager` + `HostComposeDataOp`**（多卡按 rank 透明路由；Proxy 读写与 A2/A5 Provider 间同步 G2G 迁移共用同一路径） |
-| **退组 `LEAVE`** | GM `Checkout` 立即回复 `LEAVE` | GM 建 `pendingLeaves_`，等待所有已连 peer 回成功 `REMOVE_ACK` 或满 5s 上限后再回复 `LEAVE` |
+| [实体描述](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L514-L552) | NIC、物理卡号、拓扑和协议私有数据 | [在变长私有数据中写入 CARD_LIST](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L247-L270)，按物理号排列每卡 NIC、IP 和私有数据 |
+| [池切片](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L581-L608) | 一份内存 key，零容量 Proxy 无池切片 | [按实体相同的卡序写入长度和 key](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L272-L291)，靠位置关联每张卡 |
+| [原生 RDMA 完成通知](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L1256-L1262) | BM 有有效通知地址时，实体携带 `RdmaNotifyKey` | 每卡独立携带通知信息，零容量对端也可参与建链 |
 
----
+[GM 解析实体头](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L60-L88)时按 `magic → rankId → phyDevId → nic → layerCount` 读取，去掉误读的两字节 `role`。[CheckIn](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L207-L235) 在首次判断前更新拓扑。[ShouldLink](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L414-L447) 跳过 Proxy 与 Proxy，按可用拓扑和协议筛选其余组合。同机两端都只配 RDMA 时仍可建链。融合部署也经过这套判断。
 
-## 2. 关键代码路径逐层串讲
+### 2.3 ADD 先导入实体，再补齐切片
 
-### 2.1 打开与注册
+[OnAddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L865-L886) 先调用 `ImportPeerEntities`，再调用 `ImportPeerSlices`。第一步拿到端点即可 [准备 Transport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L875-L909)。有切片时，先导入内存段，再把 key 按 rank 汇总，调用 [Prepare 或 UpdateRankOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1597-L1635)。这解释了为什么首次导入、后续更新和零切片对端都需要测。
 
-1. [`MemEntityDefault::InitTransManager`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp) 统一创建 `ComposeTransportManager`（删除了 `providerServer_`、`providerPeerClient_` 与 `InitProviderService`）。独立部署设备传输传入 `devices`（Provider 取本机可见全部 NPU，Proxy 取指定单卡）。Provider 和 Proxy 都会进入 `InitDataOperator` 创建 `HostComposeDataOp`。
-2. [`ComposeTransportManager::OpenTransport`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp) 调用共享的 `OpenSingleDevice`。融合路径直接持有单卡管理器；独立路径经 `MultiDeviceTransportManager` 统一管理单卡/多卡打开、注册与路由。
-3. [`MultiDeviceTransportManager`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp) 保存每张卡的 `phyId`、`logicId`、`context` 与单卡 `TransportManager`。对同一池的 HVA，按卡调用 `HalHostRegister` 保存映射所有权并将各卡独立 DVA 传入对应单卡管理器；单卡已有调用方映射时直接复用；A5 Host RoCE 使用 HVA。
-4. [`HostShmPool`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/common/hybm_host_shm_util.cpp) 抽取了 `HybmHostShmSegment` 与 `HybmConnBasedSegment` 共用的 memfd 大页、具名文件路径、NUMA interleave 映射和对端打开逻辑；[`HybmConnBasedSegment`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/mm/hybm_conn_based_segment.cpp) 吸收了原 `hybm_conn_based_provider.cpp` 的池所有权、同机映射、inode 重启校验与远端窗口分类。
+[Compose](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L409-L463) 先按协议拆分 NIC 与 key。[DecodeCards](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L62-L105) 校验端点长度、物理号顺序和切片边界。[SelectMatchedCards 与 PrepareRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L324-L395) 对 URMA 先调用 [CanConnectPeer](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L854-L866) 过滤候选，然后选择一对卡。下表假定列出的卡均兼容。
 
-### 2.2 交换与确定性选卡
-
-- [`SmemBmEntry::Join`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp) 在 `JOIN` 中携带实体描述、切片、角色和部署协议（独立部署标记 `SMEM_RANK_PROTOCOL_STANDALONE`）。零容量 Proxy 无池切片，但通过 `RdmaTransportManager::GetPrivateData()` 在实体描述中附带 `RdmaNotifyKey`。
-- [`SmemGroupManagerServer`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp) 修复了 `ParseRankLinkMetadata` 2 字节偏移与 `CheckIn` 拓扑更新，兼容无 `HOST_SHM` 的同机纯 RDMA 场景，并继续跳过 `Proxy ↔ Proxy` 建链。
-- 单卡沿用原有 NIC 与 key 布局（RDMA 在 `HYBM_SCENE_DEFAULT` 下新增写入 `RdmaNotifyKey`）。多卡描述封装在变长 `privateData.key` 中（魔数 `CARD_LIST`），设备按 `phyId` 升序排列；每份切片的各卡 key 按长度依次拼接。`DecodeCards` 校验长度、卡序和切片边界；`SelectMatchedCards` 先用 URMA `CanConnectPeer` 过滤兼容端点，再按以下对称规则选卡：
-
-| 输入示例 | 两端各自得出的结果 |
-| --- | --- |
-| rank 4 只有卡 3，rank 1 有卡 1、3 | 双方选卡 3 |
-| rank 1 有卡 1、3、5，rank 4 有卡 3、5 | 共同卡为 3、5；`(1 + 4) % 2 = 1`，双方均选卡 5（跨对散列） |
-| rank 1 有卡 2、4，rank 4 有卡 1、3，全部兼容 | 无共同 `phyId`；低 rank (1) 取首个可用卡 2，高 rank (4) 按 `1 % 2 = 1` 选卡 3 |
-
-### 2.3 三类传输协议与数据路径
-
-- **Device RDMA**：[`device_rdma_transport_manager.cpp`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp) 复用 native、AICPU 和可选 HCOMM 路径；按 `deviceId` 管理设备句柄、流与线程通知，独立部署下通过 `OpenNetService("--hdcType=18")` + `HDC_TYPE_RDMA_V2` 避免同卡进程间冲突（`b982ae46a`）。[`JoinableRanksQpManager`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp) 的 BM 建链 tag 改为 `BM_TAG_<minRank>_<maxRank>_<lowRankPort>`，解决同 IP 多 rank 冲突。
-- **Device URMA**：[`device_urma_transport_manager.cpp`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp) 统一由 `rankId_ > peerRank` 决定通道主被动角色并去掉 `passive_` 与动态 `channelPort`；保留未完成传输跟踪与 `BeginRankDrain`；[`hybm_urma_eid_query.cpp`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/hybm_urma_eid_query.cpp) 跳过查询失败的设备索引（`b3e25b495`）。
-- **Host RDMA**：[`host_hcom_transport_manager.cpp`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp) 吸收独立部署的 `listenOnly_`、显式连接、断链回调与 `ioGate_` 拷贝保护；融合部署保留原有 `ReconnectMode::BACKGROUND`。
-- **DataOperator**：Proxy 与 Provider 共用 [`HostComposeDataOp`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp)。`SmemBmEntry::CheckProviderCopy` 放行 **Device RDMA 与 Device URMA** 的同步 G2G 拷贝（单笔与批量），仍拦截外部流、异步和 Host RDMA Provider 间拷贝。
-
-### 2.4 退组与故障
-
-- [`AccStoreServer::HandleControlLeave`](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp) 将正常退组回复交给 GM 的 `ReplyAfterRemoval`。仅当存在独立部署 `providerRanks_` 时创建 `pendingLeaves_`，按实际 `REMOVE` 批次请求号核对成功 `REMOVE_ACK`，收齐或满 5 秒后由驱动线程回复（融合部署直接立即回复）。超时只表示不再等待，不代表对端已完成硬件排空。
-- 开卡阶段跳过不可用设备，运行中支持链路查询。**运行中自动刷新健康卡集合、重新发布各卡密钥并重建受影响路由尚未实现**，当前卡集合变化需重新开卡入组。新旧版本不兼容，需按组升级与回滚。
-
----
-
-## 3. 删除的冗余实现（26 个源码文件 + 3 个专属 UT）
-
-完整文件列表见[设计文档第 3 节](./standalone-provider-config-store-design.md)。
-
-| 原文件族 | 原职责 | 现在的落点 |
+| 本端与对端 | 规则 | 结果 |
 | --- | --- | --- |
-| `rdma/urma_proxy_transport_manager`、`*provider_control_server`、`provider_control_io`、`urma_provider_protocol` | 独立端口、TCP 控制协议与链路表 | Config Store 成员交换 + 融合 `TransportManager` |
-| `rdma/urma_provider_device`、`provider_device_context`、`rdma_provider_link`、`rdma_provider_completion` | 设备切换、手工 QP/MR 与完成等待 | `MultiDeviceTransportManager` + 融合单卡管理器 |
-| `provider_service`、`host_rdma_provider_service`、`standalone_host_rdma_transport_manager` | Host 监听、显式拨号与资源回收 | `HcomTransportManager` |
-| `hybm_conn_based_provider.cpp` | 建池、本地映射与地址分类 | `HostShmPool` + `HybmConnBasedSegment` |
-| `provider_rdma_path_test`、`provider_urma_path_test`、`rdma_provider_completion_test` | 旧私有协议与控制服务测试 | 迁入现有传输、GM、Entity 与 BM 测试集 |
+| rank 4 有卡 3，rank 1 有卡 1、3 | 优先相同物理号 | 双方用卡 3 |
+| rank 4 有卡 0，rank 1 有卡 1、3 | 无共同卡，按单卡端 rank 取模 | `4 % 2 = 0`，配对 0 和 1 |
+| rank 1 有卡 1、3、5，rank 4 有卡 3、5 | 共同卡按双方 rank 之和取模 | `(1 + 4) % 2 = 1`，双方用卡 5 |
+| rank 1 有卡 2、4，rank 4 有卡 1、3 | 两边多卡且无共同卡，低 rank 取首张有候选的卡 | 低 rank 用卡 2，高 rank 按 `1 % 2` 用卡 3 |
 
----
+选完后，`groups[本地卡下标]` 只接收选中远端卡的描述。单卡管理器准备成功才写入 `routes_[peerRank]`。后续 [Dispatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L420-L435) 查表并切换上下文，读写时无需再向 GM 询问选哪张卡。
 
-## 4. 验证进展与合入前待办
+### 2.4 ESTABLISH 和三个协议的差异
 
-### 4.1 已完成的验证
+[BM 收到 ESTABLISH](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L978-L1010) 后先执行 `hybm_mmap`，再调用 `hybm_transport_connect`。[Entity](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L846-L868) 逐 rank 建链，将成功连接的协议缓存给 DataOperator。具体行为由下层实现决定。
 
-- **静态与编译检查（针对 `49b457648`）**：改动文件通过 `pre-commit` 与 `git diff --check`；Windows 下用 Zig 0.13 Clang（`C++17` / `ASCEND_NPU` / `x86_64-linux-gnu`）编译通过 23 个生产源文件并完成 14 个 UT 文件语法检查；独立 C++ 程序对模拟对称兼容矩阵验证了 80,724 组选卡组合。
-- **首版硬件验证（详见 [PR1949-A2-A5-benchmark.md](./PR1949-A2-A5-benchmark.md)）**：
-  - `49b457648` 原版：A2/A5 融合部署全通过（152/152），独立部署因 A2 同卡 HDC 重复创建和 A5 本地 Proxy 跳过 URMA 建链失败；
-  - 验证补丁版在 A2 同机/物理双机、A5 同机/单机双组模拟 8/8 场景（760/760 测试点）通过；上述两项修复已整理合入 `b982ae46a`（`b982ae46a` + `b3e25b495` 仍需在 Linux 环境重新构建并跑全量 UT 与真机复验）。
+| 协议 | 打开和建链 | 读写、完成与状态 |
+| --- | --- | --- |
+| Device RDMA · native / AICPU | [按物理卡管理 RDMA 句柄和引用](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L700-L764)。需要新建服务时，融合走 OpenTsd 和 HDC 6，独立走 [OpenNetService 和 HDC 类型 18](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L786-L823)。[先预留监听端口再导出 NIC](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L207-L221)，[BM tag](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L967-L981) 包含双方 rank 和低 rank 的监听端口 | [ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L443-L491) 等指定 rank 的 QP，零容量对端也要等。状态查询检查端口和 QP。[线程流](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/ts_engine/hybm_stream_manager.cpp#L119-L143)和 [AICPU 待完成批次](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager.cpp#L312-L353)按逻辑卡号隔离 |
+| Device RDMA · HCOMM | [工厂](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L166-L210) 检查 `MF_HYBM_RDMA_USE_HCOMM` 和 ACL 版本。未选择 HCOMM 时，通常优先 AICPU，指定设备打开 AICPU 失败可回退 native | [注册地址](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager.cpp#L668-L688) 优先用本卡 DVA，Host RoCE 用 HVA。[初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L81-L103) 仍校验非零 swap 配置 |
+| Device URMA | [EID 查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/hybm_urma_eid_query.cpp#L292-L323) 跳过查询失败的索引，数量非法或没有有效 EID 仍报错。[通道角色](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2029-L2048) 由 `rankId_ > peerRank` 决定，高 rank 为客户端。当前端口取 `peer.listenPort` | [ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2091-L2113) 等待该实例已创建的通道。`passive_` 已删除，`standalone_` 仍控制 [在途请求跟踪](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2804-L2848)、注销和清理 |
+| Host RDMA | [同一个 HcomTransportManager](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L151-L161) 在融合部署使用后台重连，在独立部署使用显式连接。[Provider 只监听，Proxy 主动连接](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L673-L696)，与 rank 大小无关 | `ioGate_` 保护拷贝与拆链，`brokenChannels_` 记录断链。[就绪查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L1786-L1805) 检查通道，Proxy 还检查对端池 MR |
 
-### 4.2 合入前待修与待验证项
+### 2.5 同机、跨机和 Provider 迁移分别怎么走
 
-- **代码走查待修项（见 PR !1949 行内评审意见）**：
-  1. `HcomTransportManager::HcomChannelDisconnected`（L1467）独立部署分支缺少 `return;`，会穿透进融合断链逻辑；
-  2. `host_shm:device_rdma`（A2 带 `HOST_SHM`）场景 Proxy 跳过同机 Provider 而 Provider 未跳过同机 Proxy；
-  3. `MultiDeviceTransportManager::TransferRemoteBatchAsync`（L527）失败漏同步当前卡 `submitted`，且未重写 `SynchronizeRanks`；
-  4. `DeviceUrmaTransportManager::CanConnectPeer` 多 endpoint 场景下需改为严格对称交集判断（模拟单测未覆盖真实 `CanConnectPeer`）；
-  5. `MultiDeviceTransportManager` 补齐 `mutex_` 保护、开卡/`PrepareRanks` 失败回滚与 `REG_MR_FLAG_ACL_DRAM` 支持；
-  6. `SmemGroupManagerServer::pendingLeaves_` 补齐收齐 ACK 唤醒 `driverThread_`、等待中 peer 掉线摘除及 `ReplyAfterRemoval` 生命周期确认。
-- **硬件与 UT 验收矩阵**：先跑通 Linux 下 `ComposeTransportManagerTest`、`GroupManagerTest`、`SmemBmProviderCopyTest`、`HybmConnBasedSegmentTest` 及三类协议管理器全量 UT，再完成真机验收：
+[单笔 CopyData 与批量 BatchCopyData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1198-L1270) 先定位地址和 rank，再交给 `HostComposeDataOp`。普通读写使用已建立的连接，不为每笔请求访问 Config Store。GM 的周期探测仍会产生控制消息。
 
-| 方向 | 验收要点 |
+- **同机 Proxy 访问共享池。** [地址分类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L45-L61) 将 `LOCAL_PROVIDER_SHM` 归到本 rank。配置 `host_shm:device_rdma` 时，Proxy 跳过已映射本地 Provider 的 `ConnectRank`。A5 的 `host_shm:device_urma` 会继续建链。[批量分发](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L295-L313) 在满足条件时调用内存段的 [TryLocalUrmaBatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L993-L1043)，未命中时继续尝试常规拷贝。
+- **跨机访问或同机纯 RDMA。** 对应 DataOp 调用设备适配器或 HCOM。设备路径按 peer 查 `routes_`。URMA [批量提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L501-L536) 先按本地卡分组，再合并已提交的 rank、需本地拷贝的下标和未注册分组。[DataOp 在每个切片末尾同步](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L743-L782)。
+- **Provider 间迁移。** [CheckProviderCopy](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L480-L497) 放行 Device RDMA 或 Device URMA 的同步全局主机内存到全局主机内存拷贝，要求 `stream == nullptr` 且 `flags == 0`。单笔和批量都走公共 DataOperator。Host RDMA Provider 间迁移、外部流和异步请求仍受限。
+
+### 2.6 链路故障与退组
+
+[Entity 查询链路](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1882-L1913)时，设备路径检查底层连接，同机映射另查可达性。[GM 周期响应](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L493-L517)发现断链可将状态降为 IDLE，但该分支在更新 `rankBase_` 和 `rankExternal_` 之前返回。运行中掉卡后，**自动刷新健康卡列表、重新发布密钥和切换卡对仍待实现**。当前设备集合变化需要重新开卡、入组。
+
+1. [Checkout](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L341-L391) 记录要通知的 peer 并发送 REMOVE。正常 LEAVE 请求有非零请求号、存在独立 Provider、退出者为 Provider 或 Proxy 且需要通知对端时，GM 创建 `pendingLeaves_`。融合部署直接回复。
+2. 对端 [OnRemoveFromWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L958-L976) 调用 `hybm_remove_imported`，先移除传输资源，再清理映射。GM 用[实际发送的批次请求号](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1034-L1056)核对[成功的 REMOVE_ACK](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L896-L912)，忽略失败和过期回执。
+3. [驱动线程](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L789-L811) 在回执收齐或 5 秒期限到达后安排[回复 LEAVE](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1963-L1981)。这是 GM 的等待期限，不能据此断定硬件已排空。独立部署 [CloseDevice 失败时保留底层资源](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/entity/hybm_entity_default.cpp#L1991-L2010)。
+
+## 3. 三次提交改了哪些文件
+
+相对与 master 的共同基线 `912a0d902`，PR 共涉及 **90 个文件**，其中 HYBM 65 个、SMEM 7 个、UT 和桩 18 个。新增 2 个、修改 59 个、删除 29 个，合计新增 2,878 行、删除 10,055 行，净减 7,177 行。
+
+| 提交 | 主要改动 |
 | --- | --- |
-| A2 | `b982ae46a` 同卡跨进程（`OpenNetService` + `RDMA_V2`）、同 IP 不同 rank、零容量 Proxy、**双多卡 Provider 双向 KV 迁移 Push / Pull**，逐字节核对 |
-| A5 | 同机 SHM、**物理双机跨节点 URMA**（此前补测因节点端点不匹配未通过）、单次与批量 G2G 迁移、传输中退组及重入 |
-| Host RDMA | 正常建链、断链回调早于连接返回、重连、注销失败时的内存生命周期 |
-| 融合部署 | 单卡、动态入组与多层协议选择，核对延迟、带宽和完成语义 |
+| [`49b457648`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/49b457648f96bb6ea63c08e43ec892a262871680) | 统一成员交换、建链和拷贝，新增 `multi_device_transport_manager.h/.cpp`，删除 26 个专用源码文件和 3 个专属 UT |
+| [`b982ae46a`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b982ae46a6aa211526c8c875002df74405374940) | A2 独立部署按进程打开 HCCP 服务，A5 同机 SHM 场景让 Proxy 也推进 URMA 建链 |
+| [`b3e25b495`](https://gitcode.com/nbbb24/memfabric_hybrid/commit/b3e25b495ddaa82c3f2db606685ffb64d1061858) | DCMI 查询某个 URMA 索引失败时继续扫描，补充有效端点、全部失败和歧义端点的测试与桩 |
+
+### 旧代码的去向
+
+| 删除范围 | 现在由谁负责 |
+| --- | --- |
+| 15 个 Device 控制、Proxy、私有协议和完成通知文件 | Config Store 交换信息，Compose 和单卡 Transport 建链并处理完成通知。移除旧 Provider 控制协议后，新旧独立部署节点需整组升级或回滚 |
+| 5 个 Device 封装文件 | 适配器切换上下文，单卡管理器管理资源。[HCCP 动态加载](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/under_api/vendor/ascend/dl_hccp_api.cpp#L120-L130) 移除旧的 Typical QP 专用符号，保留端口探测 |
+| 5 个 Host 传输和 ProviderService 文件 | HCOM 接管监听、拨号、断链处理与回收 |
+| `hybm_conn_based_provider.cpp` | 共用池工具和连接型内存段接管建池、导入和地址分类。移除 `HYBM_DRAM_PROVIDER` 及按切片猜角色的逻辑 |
+| `provider_rdma_path_test`、`provider_urma_path_test`、`rdma_provider_completion_test` | 旧专属用例删除，部分行为改由下列模块测试覆盖。[设计第 3 节](./standalone-provider-config-store-design.md)列出原文件清单 |
+
+### 走查测试时优先打开这些用例
+
+| 想确认的行为 | 对应 UT |
+| --- | --- |
+| GM 用真实实体字节判断拓扑，融合和独立退组不同 | [实体导出往返](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/smem/store/test_group_manager.cpp#L897-L927) · [回执匹配与超时](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/smem/store/test_group_manager.cpp#L279-L321) |
+| 两端选卡和异常输入 | [同平面、无共同卡、截断的端点与 key](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L1928-L1967)。选卡用例构造的是 RDMA 数据，未覆盖真实 URMA 端点匹配 |
+| A2 同卡与多卡 | [QP 状态、不同 DVA 和零容量 peer](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L553-L613) · [HCCP 服务生命周期](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L793) · [跨卡批次隔离](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager_test.cpp#L645) |
+| A5 同机与跨机 | [本地 Provider 建链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1436) · [EID 枚举](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L1605) · [角色和默认端口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5331) |
+| Host RDMA 和 Provider 迁移 | [HCOM 主被动、断链和大切片](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/hybm/transport/protocol/host/host_hcom_transport_manager_test.cpp#L1833) · [同步 G2G 入口限制](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/test/ut/testcase/smem/smem_bm_test.cpp#L1358) |
+
+## 4. 已提交代码与实测补丁的边界
+
+### 12 月 16 日复测包含哪些额外修改
+
+以下补丁由 [A2/A5 实测报告](./PR1949-A2-A5-benchmark.md)记录。核对时，GitCode 的 PR head 和 `refac` 均为 `b3e25b495`。
+
+| 位置 | PR 已提交版本 | 报告中的本地补丁 |
+| --- | --- | --- |
+| Device Proxy | [按 standalone 创建适配器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L142-L153)，单卡也经过 MultiDevice | Proxy 直接创建普通单卡管理器，Compose 在首次准备和更新时选取对端卡的完整信息。Provider 保留多卡管理 |
+| URMA 端点匹配 | 使用本地首个描述的 localId 解析对端，结合协议和本地端点判断 | 用拓扑本地 ID 解析，并反向检查本地端点，两侧都要求唯一匹配 |
+| A5 双机端口 | 取 `peer.listenPort` | 独立部署使用 `60001 + min(localRank, peerRank)` 避开同卡服务端冲突，同卡多作业复用相同 rank 仍需验证 |
+| A2 AICPU 提交 | [FillDoorbellParam](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager.cpp#L547-L571) 写入 `logicDeviceId_` | 内核参数改传物理 `deviceId_`，线程状态仍按逻辑卡号索引。容器中物理 3、4 映射为逻辑 0、1 的场景复测通过 |
+
+**本轮补丁版结果。** AArch64 DEBUG 下 7 组相关 UT 共 354 项通过。A2、A5 均完成同机和物理双机测试，覆盖独立、融合两种部署。每个独立场景 2 个方向 × 19 档，每个融合场景 8 个方向 × 19 档，合计 `4 × 38 + 4 × 152 = 760` 个测试点通过数据校验。
+
+- **A5 同机独立部署发生 ACL 回退。** 本地 URMA 通道超时，数据校验成功只能说明回退路径可用。本次 A5 物理双机已实际跑通，早期单机双组模拟结果未重复计入。
+- **独立部署只测 D2rH 写和 rH2D 读。** 这 760 点没有验证 Provider 间同步 G2G Push/Pull、Host RDMA 或运行中故障切卡。补丁版结果不能作为未加补丁的 PR head 通过全量验证的依据。
+- **保留首版记录。** `49b457648` 做过静态检查、23 个生产文件目标编译、14 个 UT 文件语法检查和 80,724 组模拟选卡。首轮独立部署曾在 A2 HDC 和 A5 本地建链处失败，早期验证版通过的 760 点包含 A5 模拟双组。各轮构建条件与完整带宽矩阵见实测报告。
+
+### 合入前优先核对
+
+1. **确定要提交的代码版本。** 对照上表逐项核对补丁，按最终提交重跑 Linux 构建、全量 UT、A2 同卡跨进程两种 rank 顺序及端口冲突、A5 物理双机与本地加速。单独验证 A2/A5 双多卡 Provider 双向单笔和批量 G2G，核对数据和完成顺序。
+2. **多卡注册和失败回滚。** [A2 swap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L172-L188) 使用 `REG_MR_FLAG_ACL_DRAM`，适配器目前只为普通 DRAM 逐卡映射。核对每卡 DVA、重复注册引用、开卡或 Prepare 中途失败的清理，以及导出与关闭的并发访问。
+3. **排空和重入。** [URMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2190-L2220) 发现仍有在途请求会立即返回错误，[RDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L428-L440) 等待移除超时后仍返回成功。验证双方同时退组、等待期间 peer 掉线、延迟回复和同 rank 重入。补测 Host RDMA 断链重连、融合部署及 TRANS 回归。
+4. **区分评审疑点与可复现故障。** [HCOM 断链回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L1450-L1481) 清空 channel 后还会进入下方检查，但有旧通道过滤。URMA [仅在整批成功时写回 batchRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2897-L2906)。需验证失败后实际在途任务、按卡批量同步及同机 SHM 两端的建链策略。
+5. **对照设计收尾。** 继续核对 URMA 的 `standalone_` 分支、[Host DataOp 强转](https://gitcode.com/nbbb24/memfabric_hybrid/blob/b3e25b495ddaa82c3f2db606685ffb64d1061858/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.cpp#L36-L43)、内存段中的本地批量拷贝、`MEMFABRIC_PROVIDER_PORT` 旧文档和跟踪项。性能验收还需同条件比较入组延迟、重连时间、吞吐和稳态 Store 消息增量。
