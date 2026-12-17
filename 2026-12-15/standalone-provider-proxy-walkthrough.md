@@ -149,9 +149,16 @@ sequenceDiagram
 - [1. Benchmark 入口与进程生命周期](#1-benchmark-入口与进程生命周期)
 - [2. SMEM 接口、角色与 BM 实例](#2-smem-接口、角色与-bm-实例)
 - [3. Config Store 与 Group Manager](#3-config-store-与-group-manager)
+  - [先分清三个 TCP 端口](#先分清三个-tcp-端口)
+  - [跟着一条有向边读完 Join](#跟着一条有向边读完-join)
 - [4. HYBM Entity、共享池与地址映射](#4-hybm-entity、共享池与地址映射)
 - [5. 公共传输层](#5-公共传输层)
 - [6. Device RDMA](#6-device-rdma)
+  - [逐轮对照两端的握手](#逐轮对照两端的握手)
+  - [手算第二个数据块的地址](#手算第二个数据块的地址)
+  - [一批写入什么时候完成](#一批写入什么时候完成)
+  - [按最后成功的一步定位问题](#按最后成功的一步定位问题)
+  - [最后一个 Proxy 退出后谁释放池](#最后一个-proxy-退出后谁释放池)
 - [7. Device URMA](#7-device-urma)
 - [8. Host RDMA](#8-host-rdma)
 - [9. 一笔业务拷贝如何分流](#9-一笔业务拷贝如何分流)
@@ -879,6 +886,40 @@ SmemBmEntry
 </details>
 
 ## 3. Config Store 与 Group Manager
+
+### 先分清三个 TCP 端口
+
+沿用单机单卡的例子，rank 0 是 Provider，rank 1 是 Proxy。假设 benchmark 的 `--ip` 指向 A 机的 12060 端口。读日志时先看对端端口，同一对进程之间有三类不同的通信。
+
+| 连到哪里 | 谁在监听 | 在这条连接上能看到什么 |
+| --- | --- | --- |
+| A 机 12061 | rank 0 的 [BenchmarkSync](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/sync.py#L29) | PyTorch `TCPStore` 用于测试阶段同步、收集结果和退出确认。端口取 [BM Store 端口加一](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/common/params.py#L362)，这是 benchmark 的约定。 |
+| A 机 12060 | rank 0 的 [BM Config Store](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry_manager.cpp#L96) | 配置一致性检查、JOIN、GM 下发的命令和回执。这个例子[固定 rank](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/rank.py#L102)，rank 0 用 `CSM_BOTH` [先启服务再连自己](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L310)，rank 1 用 `CSM_CLIENT`。 |
+| Provider 导出的 `ip:port` | rank 0 的 [RDMA 控制服务](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L54) | Proxy 主动连接，双方交换 QP 和 MR 信息。未指定监听端口时先看 [`MEMFABRIC_PROVIDER_PORT`](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/common/provider_control_io.cpp#L180)，仍为 0 则在 [9000 到 65535 之间选可监听的端口](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/common/provider_control_io.cpp#L132)。 |
+
+第三个地址如何到达 Proxy？Provider 在 [导出实体](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L589) 时将控制服务 URL 写进 `EntityExportInfo.nic`，随 JOIN 上报。GM 把这份描述下发给 Proxy。Proxy [准备链路](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L813) 时才把 URL 和自己看到的池基址配在一起。后面每块 64 KiB 的业务数据走 RDMA，三条 TCP 通道都无需转发这块数据。
+
+**同一个 Store 先后做了两件事。** 创建 BM 实例时，Store 先加 `BM_`，再加[实例前缀](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry_manager.cpp#L165)。[逐层拼接](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_prefix_config_store.h#L64) 后，实例 0 的一致性检查使用 `BM_(0)_check_rank_config_consistency`。[第一个 rank 用 CAS 写入配置](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L713)，其余 rank 比对[三个字段](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.h#L37)，即 `maxDRAMSize`、`maxHBMSize` 和 `enable56BitsGva`。所以 Proxy 可以实际供池 0 字节，同时与 Provider 使用相同的窗口上限。等到 Join，客户端使用 CONTROL 消息把各自不同的角色、实体和切片送给 GM。
+
+### 跟着一条有向边读完 Join
+
+假定 rank 0 已登记，现在跟着 rank 1 的 `handle.join()` 走。先在纸上分开记三项状态，`states_[1]` 是成员状态，`links_[2]` 是 1 → 0，`links_[1]` 是 0 → 1。[下标公式](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L375) 为 `srcRank × worldSize + dstRank`，这里 `worldSize = 2`。下表只跟踪 1 → 0，反向有自己的回执。
+
+| 顺序 | 跳到哪段源码 | 这一步完成后能确定什么 |
+| --- | --- | --- |
+| 1 | [SmemBmEntry::Join](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L282) → [PackJoin](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L362) | 先建好等待激活的 promise，再打包 `RankFullInfo`。`baseInfo` 是实体描述，`externalInfo` 是切片列表。Proxy 切片数为 0，消息尾部仍有 protocol 和 role。这里的 protocol 区分 BM 与 TRANS。 |
+| 2 | [TcpConfigStore::Join](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L176) → [SendMessageBlocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L847) | rank 1 的 JOIN `requestId` 高 32 位为 2，低位来自客户端计数器。ACC 另分配 `seqNo`，用它找到等这次响应的线程。后续 GM 主动下发的命令各有请求号。 |
+| 3 | [HandleControlJoin](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1908) → [CheckIn](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L211) | 保存 rank 1 描述，置 `CHECKED_IN`。对符合 `ShouldLink` 的 rank 0，两个方向都置 `EXCHANGING`，排入两条 ADD 任务。此时即可回复 JOIN，后台任务和回复的到达顺序可能交错。 |
+| 4 | [ProcessBatch](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L949) → [客户端收包](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1060) → [后台执行 ADD](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L221) | 对 1 → 0，命令发给 **1**，载荷描述 **0**。客户端先尝试匹配响应，主动下发的 CONTROL 消息再分派给执行器。 |
+| 5 | [OnAddToWhitelist](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L862) → [Proxy 保存准备信息](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L328) → [GM 收 ADD ACK](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L836) | 导入实体和切片后有了 `preparedProviders_[0]`。成功回执让该方向进入 `EXCHANGED`。此时可知道去哪连，尚不能据此提交 RDMA 读写。 |
+| 6 | [发送 ESTABLISH](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1094) → [OnEstablishConnection](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L975) → [回执](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L285) | 发送成功进入 `CONNECTING`。Proxy 经过 `hybm_mmap` 和 `hybm_transport_connect`，执行[第 6 节的握手](#逐轮对照两端的握手)。GM [处理成功回执](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L883) 后该方向进入 `CONNECTED`。 |
+| 7 | [检查激活条件](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L616) → [接收 PROMOTE](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1285) → [兑现 promise](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L844) | 收到 `PROMOTE_TO_ACTIVE` 后设置 `joined_ = true`，唤醒 [Join 的第二处等待](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L319)。到这里业务线程才能正常返回。 |
+
+如果日志出现 `timeout waiting for PROMOTE_TO_ACTIVE`，就已经走到了第二处等待。[默认超时为 900 秒](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/common/smem_types.h#L64)，可用 `MF_GROUP_JOIN_MAX_TIMEOUT` 调整。[超时分支](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L320) 会尝试 Leave，清理本次登记。这个计时从登记请求成功返回后开始，与第 6 节单次 RDMA 握手的 5 秒期限分开计算。
+
+**为什么控制图有两个方向，却只有 Proxy 主动连接？** 反向 0 → 1 也执行导入和建链命令。[独立 Device RDMA Provider 的连接分支](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L926) 可以直接返回成功，实际接入工作由早已启动的 [AcceptLoop](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L263) 负责。看到 Provider 的 ESTABLISH 成功，仍需单独查 Proxy 方向。
+
+**为什么 rank 0 有时先返回？** [HasEnoughConnectedLinks](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L647) 只统计当时已登记或已激活且应连接的对端。每个对端都要双向 CONNECTED，但对端数为 0 时直接满足条件。若 0 先完成激活，1 后来才登记，就能看到这个顺序。单机两卡再加入 Proxy 2 时，[ShouldLink](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L392) 跳过 1 ↔ 2。需要所有测试进程都到齐的地方，继续看 benchmark 自己的屏障。
 
 ### `smem_group_manager_def.h`
 
@@ -3211,6 +3252,67 @@ RdmaProviderDeviceContext
 </details>
 
 ## 6. Device RDMA
+
+### 逐轮对照两端的握手
+
+接上文单卡的 1 → 0。Provider 先在 [Init](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L85) 打开监听 socket，再用 [RegisterMemory](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L103) 把同一个 DRAM 池逐设备注册，最后由 [Start](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L125) 启动接入线程。因此看到监听日志时，仍要确认内存注册和线程启动是否成功。
+
+把 `rdma_proxy_transport_manager.cpp` 和 `rdma_provider_control_server.cpp` 并排打开，按表格逐轮对照。左边始终是主动连接的 Proxy 1，右边始终是持有池的 Provider 0。[报文结构与 5 秒握手期限](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_link.h#L27) 由双方共用，各端按本地 deadline 执行。
+
+| 消息与方向 | Proxy 1 | Provider 0 |
+| --- | --- | --- |
+| Hello，1 → 0 | [发出身份和需求](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L424)。携带 rank、物理卡号、设备号，`reserved` 指明是否请求完成通知。 | [检查固定标识、版本和通知选项](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L380)，再检查池和本次握手是否可用。 |
+| HelloAck，0 → 1 | [核对状态与 Provider rank](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L435)，记住池大小、Provider 报告的 GVA 和选中的物理卡号。 | [选卡](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L291) 优先选与 Proxy 物理号相同且端口 ACTIVE 的设备，否则按 Proxy rank 轮转查找可用端口，再[返回结果](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L390)。 |
+| QpInfo，双向 | [创建 AI QP 或普通 QP](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L442)，先发本端参数，再收对端参数，调用 `ModifyQp`。 | [创建普通 QP](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L401)，也先发后收，再配置自己的 QP。此时双方知道如何收发，Proxy 还缺访问池的地址和 key。 |
+| MrInfo，0 → 1 | [核对 MR 与 HelloAck](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L472)，检查大小、GVA、物理号和地址范围。启用通知时还要有通知源地址和 key。 | [取所选设备上的注册结果](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L419)，发池的 `npuAddrBase`、长度和 `rkey`。按需附带另一对 `notifySourceAddr` 和 `notifySourceRkey`。 |
+| Done，1 → 0 | [发送完成确认](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L492)，保存 `links_[0]`，后续按 Provider rank 找链路。 | [收到确认并复查取消状态](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L433)，处理旧 QP，再保存 `qps_[1]`，后续按 Proxy rank 找会话。 |
+
+读到 Done 还要回到 [ConnectRank](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L381)。它会调用 [GetConnectedProtocols](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L314) 复查链路。[RdmaProviderLinkReady](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_device.cpp#L132) 同时检查控制 socket 和 QP 状态，所以握手结束后两端仍持有控制 fd。Done 只在这两个进程间传递。通知 GM 的 ESTABLISH ACK 由上层命令执行器另发。
+
+### 手算第二个数据块的地址
+
+回到开头的[单机双卡例子](#同一笔数据从哪里来到哪里去)。现在跟 **Proxy 2 向 Provider 0 写第二块**。假设注册范围刚好从业务缓冲区首字节开始，128 块连续排列，每块 64 KiB。先从 [benchmark 构造拷贝参数](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L65) 看业务指针，再看 [Proxy 批量地址换算](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L1138)。
+
+| 要算的量 | 本地 NPU 缓冲区 | 远端 Provider 池 |
+| --- | --- | --- |
+| 从哪里起算 | `L = cachedReg->hostAddr`，本地注册项保存的原始地址 | `P0 = link.providerGvaBase`，Proxy 2 眼中 rank 0 的窗口起点 |
+| 业务指针 | `lAddr = L + 0x10000` | `rAddr = P0 + 0x800000 + 0x10000` |
+| 减掉起点 | `lAddr - L = 0x10000` | `rAddr - P0 = 0x810000` |
+| 加到设备可用的基址上 | `cachedReg->dva + 0x10000`，配本地 `lkey` | `link.npuAddrBase + 0x810000`，配远端 `rkey` |
+
+远端多出的 `0x800000` 正好是 Proxy 1 占用的 8 MiB。若误把 Proxy 2 的分片起点当成整个池的基址，减法就会消掉这 8 MiB，写入 Proxy 1 的区域。换成 `rH2D` 时沿用两边各自的偏移和 key，Proxy 2 发起 READ，数据从池回到本地。
+
+再看 [第 482 行](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L482)。Proxy 优先采用导入阶段得到的 `info.providerGvaBase`，缺失才回退到 `mr.providerGvaBase`。代码要求一致的是 **Provider 自己在 HelloAck 和 MrInfo 中两次报告的 GVA**。两个进程的虚拟地址可以不同，跨进程保留下来的是池内偏移。[地址换算 UT](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/test/ut/testcase/hybm/transport/protocol/device/rdma/provider_rdma_path_test.cpp#L217) 刻意把本地偏移设成 16、远端设成 32，便于检查两套减法是否各自正确。
+
+### 一批写入什么时候完成
+
+先看 [DataOpDeviceRDMA 的分流](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L1014)。本例每块 64 KiB 且已注册，走直传。改成小于 32 KiB 的批量读时，如果有可用的 swap 缓冲区，即便已注册也可能经过中转。进入直传的 Proxy 批量接口后，先[逐条检查整批地址范围](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L1111)，再走下面一种提交方式。
+
+| 谁提交 Device RDMA 请求 | 如何拆批 | 如何知道完成 |
+| --- | --- | --- |
+| [主机提交](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L1160) | 每个子批最多 1024 条，循环 `SubmitTransfer`，128 条只需一个子批。 | 每个子批调用一次 `WaitTransfer`。使用通知完成机制时，[SubmitFenceRead](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_completion.cpp#L210) 向通知源发起带 FENCE 的小读。 |
+| [AICPU 提交](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L764) | 根据发送队列剩余空间和完成队列预算拆分，将地址、长度和 key 组成的描述表交给设备。 | [设备侧](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/ops/hybm_kernel/hybm_rdma_aicpu.cc#L625) 在数据操作后追加通知 READ。若 128 条都装得下，[预期提交数](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L885) 为 129，批量路径返回前还会同步。 |
+
+所以在写请求末尾看到一条 READ，先看目标是不是 `notifySourceAddr`。这条读用来确认前面的操作完成，与 benchmark 随后读回整块数据做正确性校验是两件事。[开设备时](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L164) 默认尝试 AICPU，初始化失败可切到主机提交，两条路径用的都是 Device RDMA。[主机提交 UT](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/test/ut/testcase/hybm/transport/protocol/device/rdma/provider_rdma_path_test.cpp#L305) 中 1025 条写额外增加两次等待，正好对应 1024 加 1。
+
+### 按最后成功的一步定位问题
+
+| 已知现象 | 下一步看哪里 |
+| --- | --- |
+| JOIN 已收到成功响应，业务仍停在 `join()` | 从 [两条有向边](#跟着一条有向边读完-join) 分别追 ADD ACK 和 ESTABLISH ACK。两边都完成后，再核对 GM 是否发出 PROMOTE，客户端是否唤醒 promise。 |
+| ADD 成功，Proxy 日志出现 `stage=TCP connect` | 查 [Proxy 使用的 URL](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L419) 和 Provider 的监听地址。能访问 Config Store 只验证了第一个阶段。若已经收到 HelloAck，再查选卡、QP 修改和 MR 校验。 |
+| 出现 `provider batch entry outside registered range` | 查报错的 `index` 对应的本地起点和长度。若日志写的是 `outside provider GVA window`，改查远端分片偏移、池长和单条长度。两处检查都发生在提交之前。 |
+| 已经能写，后来报 `provider batch wait failed` | [等待失败](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L1174) 会触发 [InvalidateLinkLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L598)。清理成功则移除该链路，销毁失败会把 `totalSize` 清零。已提交部分的完成情况需要另行核实。 |
+
+**后续恢复分两步看。** 有已识别的 Provider 池时，GM [周期查询](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L797) 链路，Proxy [向实际传输层核实](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L2220)。[匹配本次查询的有效回包](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L454) 若报告某方向 IDLE，GM 可将原来 CONNECTED 的方向降为 IDLE。另一个 [RetryIdleLinks 扫描](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L673) 再把双方在线且仍需连接的 IDLE 方向置为 EXCHANGING，重新走 ADD 和 ESTABLISH。
+
+这两处各有约 30 秒的调度间隔，实际恢复还取决于回包、端口和资源状态。[失败后的 UT](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/test/ut/testcase/hybm/transport/protocol/device/rdma/provider_rdma_path_test.cpp#L358) 显式调用 `ConnectRank` 后再读写。重新建链只为后续请求恢复通道，已经报错的写没有在这条路径自动重放。
+
+### 最后一个 Proxy 退出后谁释放池
+
+1. 先看 [run_rank](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L175)。各 rank 上报结果、注销业务缓冲区，再过 `finished` 屏障。此时 Proxy 进程可能还在运行。正常路径只有 Provider 进入 `_teardown_provider`。Proxy 会刷新结果队列并通过 [os._exit](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L194) 退出。
+2. 看 [_teardown_provider](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py#L137)。每个 Provider 都先等本机 Proxy 退出事件，再通过 benchmark 的 TCPStore 确认其他 Provider 也等到了。随后 [cleanup_provider](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/rank.py#L133) 依次尝试 `leave`、`destroy` 和 `uninitialize`。rank 0 还要等其他 Provider 确认清理结果。
+3. 最后看 [UnReserveMemorySpace](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/entity/hybm_entity_default.cpp#L233)。Provider 先 [停止接入并回收 QP](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L191)，确认 `CleanupComplete()` 后才继续释放底层池。这样，单个 Proxy 离开时只需[清理对应会话](https://gitcode.com/Ascend/memfabric_hybrid/blob/49c2360e2e5ed107b5d9673aad838a2c29a37da7/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L147)，其他 Proxy 仍可使用同一个池。
 
 ### `rdma_provider_control_server.h`
 
