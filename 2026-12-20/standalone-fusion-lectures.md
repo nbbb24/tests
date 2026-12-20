@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第二讲。下一讲从 `hybm_reserve_mem_space()` 开始，跟踪一份 DRAM 池怎样得到地址、映射和有效切片。
+**进度**　已讲到第三讲。下一讲从 `RegisterMemoryRegion()` 开始，看一份切片怎样在多张卡上注册。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-本讲义对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c337150b](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c337150b65b5edea7010e58cf500fd82e52a8f3f)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。后续每讲在本文追加，并注明所依据的代码版本。
+前两讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c337150b](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c337150b65b5edea7010e58cf500fd82e52a8f3f)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。第三讲按 `c27a073a` 核对。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 01 | [全局架构](#lesson-1) | 哪些能力可以复用，哪些差异必须保留？ |
 | 02 | [初始化与对象创建](#lesson-2) | 谁创建多卡管理器，谁负责创建拷贝对象？ |
-| 03 | 内存申请与映射 | 为什么 Proxy 没有池，也要预留地址空间？ |
+| 03 | [内存申请与映射](#lesson-3) | 为什么 Proxy 没有池，也要预留地址空间？ |
 | 04 | 内存注册 | 同一份池为什么需要逐卡注册？ |
 | 05 | Export | 实体、切片和访问 Key 分别描述什么？ |
 | 06 | Join 与 Config Store | GM 如何识别角色并选择需要建链的成员？ |
@@ -258,4 +258,123 @@ localShmUrmaEnabled_ = options_.deploymentMode == HYBM_DEPLOYMENT_MODE_STANDALON
 
 ---
 
-**下一讲的入口**　从 [hybm_reserve_mem_space 调用处](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c337150b65b5edea7010e58cf500fd82e52a8f3f/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L170) 进入 [HybmConnBasedSegment::ReserveMemorySpace](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c337150b65b5edea7010e58cf500fd82e52a8f3f/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L131)。先找出地址窗口总长度和本地预留长度，再追到 [MapProviderShm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c337150b65b5edea7010e58cf500fd82e52a8f3f/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282) 与 [AllocLocalMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c337150b65b5edea7010e58cf500fd82e52a8f3f/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L214)，分清预留、映射和切片分配。
+<a id="lesson-3"></a>
+## 第三讲 · Proxy 没有池，为什么也要预留地址空间？
+
+本讲按 [refac @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/commit/c27a073aba62ace9dae209524b3b4f52b2ee469a) 阅读。相对前两讲，`InitTransManager` 中的局部变量 `provider` 改名为 `isProvider`，本讲的内存路径未变。离线导读可直接看阅读点 **05、06**。
+
+**带着两个问题读代码。** Proxy 1 本地贡献为零，怎样表达“我要写 Provider 2 的第 8 GiB 处”？Provider 已经把共享池映射好了，为什么还要调用 `AllocLocalMemory`？
+
+### 3.1 先算地址，再看内存
+
+沿用第二讲的两个节点、四个 rank。只看 Device RDMA 的 DRAM 路径，先关闭 56 位 GVA。设当前进程中这段全局虚拟地址（GVA）的起点是 `B`。[InitDramSegment](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1589) 把两个大小分别传给内存段。
+
+| 字段 | Provider 0、2 | Proxy 1、3 | 作用 |
+| --- | ---: | ---: | --- |
+| `maxSize` ← `maxDRAMSize` | 200 GiB | 200 GiB | 每个 rank 的窗口跨度 |
+| `size` ← `hostVASpace` | 200 GiB | 0 | 本进程贡献的池容量 |
+
+[GetProviderGvaBase](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.h#L191) 只用 rank 和窗口跨度算起点。下图的数字是相对 `B` 的偏移，单位为 GiB。
+
+```text
+0                 200               400               600               800
+|    rank 0        |    rank 1        |    rank 2        |    rank 3        |
+|   Provider       |     Proxy        |   Provider       |     Proxy        |
+|   贡献 200       |     贡献 0       |   贡献 200       |     贡献 0       |
+```
+
+Proxy 1 要表达的目标 GVA 是 `B + 2 × 200 GiB + 8 GiB = B + 408 GiB`。如果把没有池的 rank 1 从地址布局里删掉，rank 2 就无法再按 `rank × maxSize` 定位。**窗口按 rank 排，池按实际容量建。** 全组的 GVA 跨度为 800 GiB，两份池合计 400 GiB。此时只算出了地址，Proxy 还没有导入任何池，也没有建立设备连接。
+
+### 3.2 顺着调用栈走到第一个分叉
+
+从 [SmemBmEntry::Initialize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L170) 继续。下面按执行顺序读，缩进表示调用关系。
+
+```text
+hybm_reserve_mem_space
+└─ MemEntityDefault::ReserveMemorySpace
+   ├─ HybmConnBasedSegment::ReserveMemorySpace
+   │  ├─ ValidateOptions → ResolveStandaloneClusterRole
+   │  ├─ AllocReserveGva → 确定 GVA 范围和本地基址
+   │  └─ 仅 Provider 调用 MapProviderShm
+   └─ dataOperator_->UpdateGvaSpace
+
+SmemBmEntry::AllocDramMem
+├─ Proxy 的 hostVASpace 为 0，直接成功返回
+└─ Provider 调用 hybm_alloc_local_memory
+   └─ MemEntityDefault::AllocLocalMemory
+      ├─ 段的 AllocLocalMemory → 得到 MemSlice
+      └─ Transport 的 RegisterMemoryRegion → 第四讲
+```
+
+[C 接口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/hybm_big_mem_entry.cpp#L54) 找到 Entity。[Entity 的 DRAM 分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L189) 把工作交给内存段，成功后把 GVA 起点、窗口跨度和 rank 数交给 DataOperator。回想第二讲的 A5 问题，[预留入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L131) 此时才通过 [ValidateOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L63) 调用 [ResolveStandaloneClusterRole](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L114) 写入段角色。上一讲的 `InitDataOperator` 发生得更早。
+
+### 3.3 Reserve 返回时，双方手里分别有什么？
+
+先看 [长度计算](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L140)。这里的 `localSize` 是传给地址管理器的本地预留长度，和上表的 `options_.size` 含义不同。
+
+```cpp
+uint64_t totalSize = options_.rankCnt * options_.maxSize;
+uint64_t localSize = options_.enable56BitsGva ? options_.maxSize : totalSize;
+```
+
+| 本例传给 [AllocReserveGva](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_va_manager.cpp#L539) 的值 | 普通模式 | 56 位 GVA 模式 |
+| --- | --- | --- |
+| `totalSize` | 800 GiB | 800 GiB |
+| `localSize` | 800 GiB | 200 GiB |
+| 段使用的 `localVirtualBase_` | `B + rankId × maxSize` | 地址管理器返回的 `va[HVM_DVA]` |
+
+普通模式下，[第一次 mmap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L146) 用 `PROT_NONE` 和 `MAP_NORESERVE` 占住整段虚拟地址，暂不允许读写。56 位模式跳过这次整段 mmap，GVA 与本地基址要分别看。两种模式下，Proxy 都没有因此贡献池内存。
+
+接着看 [计数清零和 Provider 分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L167)。Provider 调用 [MapProviderShm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282)，按 `options_.size` 映射共享池。[HostShmPool::TryMapMemfd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213) 在开关允许时尝试大页 memfd，关闭或失败时走[文件映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L194)。底层 [Map](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L230) 使用可读写的共享映射。若建池失败，[失败分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L175) 回收预留范围并清理基址。
+
+**在 Reserve 成功返回处暂停。** 这是最有用的一个断点。
+
+| 观察项 | Provider 2 | Proxy 1 |
+| --- | --- | --- |
+| 普通模式的 `localVirtualBase_` | `B + 400 GiB` | `B + 200 GiB` |
+| 本地自有池 | 已映射 200 GiB | 无 |
+| `allocatedSize_` | 0 | 0 |
+| 自有 DRAM 切片数 | 0 | 0 |
+
+Provider 的 `localShmSize_` 已经是 200 GiB，而 `allocatedSize_` 仍为 0。前者记录映射的池有多大，后者记录已经分给切片多少字节。接下来就能解释为什么还有一次 Alloc。
+
+### 3.4 Alloc 给现有池建立一份切片记录
+
+回到 [SmemBmEntry::AllocDramMem](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L106)。Proxy 在 `hostVASpace == 0` 时返回成功，随后仍会[导出实体](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L205)。如果绕过 BM 直接要求段给 Proxy 分配本地内存，[段会拒绝](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L216)并返回 `BM_NOT_SUPPORTED`。正常跳过和主动请求分配是两种调用。
+
+Provider 按 `hostVASpace` 请求本地内存。顺着 [Entity 调用点](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L249) 进入 [段的 AllocLocalMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L214)，只跟下面三个动作。
+
+1. **检查容量。** Provider 只能持有一份池切片，第二次分配会被拒绝。上限取 `options_.size`，普通融合路径取 `options_.maxSize`。两者共用对齐和剩余容量检查。
+2. **关联地址。** [计算 GVA 和本地地址](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L232) 后，Provider 对已经映射的池调用 `AddVaInfo`，登记 GVA、本地地址和长度。普通融合分支走 `MapSlice`。这里没有给 Provider 再建一份池。
+3. **生成切片。** [更新计数并保存 MemSlice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L250)。本例 Provider 2 的 `allocatedSize_` 从 0 变成 200 GiB，切片数从 0 变成 1。[MemSlice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_mem_slice.h#L24) 同时保存 `gva_`、`vAddress_` 和 `size_`。普通模式下前两个值在这里可以相同，语义仍然不同。
+
+`AddVaInfo` 让地址管理器知道两个地址的关系。[接下来的 RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L256) 把切片的本地地址和长度交给传输层，解决设备如何访问这份内存的问题。**这两次登记的对象不同。** 传输注册失败时，Entity 会请求内存段释放刚才的切片并返回错误。
+
+### 3.5 讲 PR 时，哪些能力原来就有？
+
+| master 86e4ccd5 | 当前实现 | 讲解重点 |
+| --- | --- | --- |
+| [ReserveMemorySpace](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L121) | [ReserveMemorySpace](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L131) | 原来已经按 rank 划窗口，也已经在预留时给 Provider 建池 |
+| [hybm_conn_based_provider.cpp 中的 MapProviderShm](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L820) | [hybm_conn_based_segment.cpp 中的同名函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282) 和 [HostShmPool](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L194) | 同一个类的成员函数移回段文件，通用的 memfd、文件和映射操作由共享工具承担 |
+| [AllocLocalMemory 的 Provider 分支](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L204) | [共用的 AllocLocalMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L214) | 原有的单池限制和 Proxy 禁止分配保留，容量检查、地址计算和切片创建合并 |
+| [独立 Device 路径跳过通用注册](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L305) | [调用通用传输注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L263) | 这是下一讲的关键变化。设备数量由传输层处理，内存段只交出一份切片 |
+
+可对照两个测试阅读。[窗口测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L126) 检查起点、总长度和释放，[共享池测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L1237) 在构造好的段上检查映射、导出和资源清理。后者直接设置段角色，不能拿它证明完整初始化的先后顺序。
+
+### 3.6 讲给同事听
+
+> 我们按 rank 划分全局地址，每个 rank 都有固定跨度，所以 Proxy 虽然没有本地池，仍能定位其他 rank 的地址。Provider 在 Reserve 阶段把一份共享池映射到本地。Alloc 再把这份池登记为一份切片，交给传输层注册。原来的独立部署已经有这套窗口和建池机制。这次主要合并了重复的映射、切片创建和注册入口。
+
+<details>
+<summary>自测 · 把 Provider 2 缩到 128 GiB，窗口仍为 200 GiB。先自己算，再展开。</summary>
+
+1. **rank 2 和 rank 3 的窗口起点变吗？** 都不变，分别为 `B + 400 GiB`、`B + 600 GiB`。全组 GVA 跨度仍为 800 GiB，两份池合计变成 328 GiB。
+2. **Provider 2 的 Reserve 和 Alloc 先后完成后，计数是多少？** Reserve 后 `localShmSize_` 为 128 GiB，`allocatedSize_` 为 0。整池 Alloc 成功后两者都是 128 GiB，切片只有一份。
+3. **假设同机 Proxy 3 已映射池 2，允许 SHM。从 `B + 527 GiB` 起写 2 GiB，能走本地 SHM 吗？** 不能。窗口内偏移为 127 GiB，池内只剩 1 GiB。[本地分类条件](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1213) 要求整笔落在有效范围内。无法走本地 SHM 也不能据此认定网络写入会成功。
+4. **Provider 2 使用四张卡，切片变为四份吗？** 仍是一份。每卡的设备地址和注册信息留给 Transport 管理。
+
+</details>
+
+---
+
+**下一讲的入口**　从 [RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L263) 跟到 [MultiDeviceTransportManager](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L234)。只传入一份主机地址和长度，四张卡怎样分别注册？如果第二张卡失败，第一张卡的资源由谁撤销？
