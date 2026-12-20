@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第十一讲。下一讲串起一笔请求并逐项核对 PR 的修改。
+**进度**　十二讲已全部收录。第十二讲附按职责复盘的路线和核查方法。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[第十一讲 · 退组与异常处理](#lesson-11)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[第十一讲 · 退组与异常处理](#lesson-11)　·　[第十二讲 · 整体复盘](#lesson-12)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前十一讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+十二讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -23,7 +23,7 @@
 | 09 | [Establish](#lesson-9) | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
 | 10 | [Copy 与 BatchCopy](#lesson-10) | 归属、可达性和实际执行协议有什么关系？ |
 | 11 | [退组与异常处理](#lesson-11) | 失败后谁回收资源，谁等待完成？ |
-| 12 | 整体复盘 | 如何从一笔请求反查代码以及回归风险？ |
+| 12 | [整体复盘](#lesson-12) | 如何从一笔请求反查代码以及回归风险？ |
 
 ---
 
@@ -5655,4 +5655,222 @@ if (standaloneTransport) {
 
 ---
 
-**下一讲的入口**　从一个零容量 Proxy 的请求反推整条调用链，再从 master 删除的文件反查职责去向，检查哪些改动还需要单独说明。
+**继续阅读**　[第十二讲 · 整体复盘](#lesson-12)
+
+<a id="lesson-12"></a>
+
+## 第十二讲 · 整体复盘，从一次写入反查整个 PR
+
+**请先试着用一句话讲出设计。** Provider 可以理解成一个支持多卡、提供共享内存池的融合 rank。Proxy 可以理解成一个本地池容量为零、能导入其他 rank 内存的融合 rank。这个模型能解释为什么可以复用 Join 和 Copy。接下来要讲清楚哪些信息必须补给融合路径，才能真的复用它。
+
+这讲分两遍读。给同事讲主线，读 12.1 到 12.4 和 12.10。做代码评审，再读 12.5 到 12.9，拿[逐文件核查表](./standalone-fusion-coverage.md)对照具体改动。表里还列出测试全名的变化、旧用例的检查意图和新路径的验证边界。
+
+### 12.1 从最后一行调用倒着问
+
+延续第十讲，Proxy 1 用本地缓冲区给跨机的 Provider 2 写入一段。在已经选中 Device RDMA 且进入 [CopyRDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L544) 的条件下，先只给听众看这行。
+
+```cpp
+ret = transportManager_->WriteRemote(options.destRankId, src, dest, length);
+```
+
+| 倒着问 | 找答案的地方 | 必须已经成立的事情 |
+| --- | --- | --- |
+| 为什么目标是 2 | [执行 rank 分类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L45)、[池窗口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1203) | 目标属于已导入的远端池，源属于 1 |
+| 为什么选到 RDMA | [候选选择](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L395)、[协议缓存](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L841) | 已经有可用的 RDMA 候选，这笔还排除了本机 SHM |
+| 什么时候可以说连好了 | [原生 RDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L424)、[ESTABLISH](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990) | 本端成功通过所需检查，GM 再按应答更新链路 |
+| 1 怎么知道用 2 的哪张卡 | [单卡侧投影](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L425)、[配对](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L393) | 两边能从端点信息算出一致的卡对 |
+| 2 怎么知道该用哪张卡的地址和 Key | [每卡映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L195)、[导出 Key](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333) | 每卡注册得到的访问材料和端点列表对应 |
+| 为什么 1 没有池也能连接 | [实体导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L856)、[切片导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L740) | 端点可以先出现，切片描述的是另一件事 |
+| 1 和 2 怎样认识 | [入组标识](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L283)、[建链关系](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L428) | GM 知道角色和候选关系，向双方分发需要的信息 |
+
+这样倒着讲有一个好处。听众每遇到一个新对象，都能指出它究竟替最后这次写入补上了哪个参数。
+
+### 12.2 正放一次，跟踪一份池和四张卡
+
+回到第一讲的两节点。Provider 2 在节点 B 有一份 200 GiB 的池，四张可见卡。Proxy 1 在 A 上只使用本地一张卡。以下按依赖关系排列，后台建链与部分导入可以交错。
+
+```text
+2   一份池 → 逐卡映射和注册 → 端点表 + 同顺序的访问 Key
+1   零容量 → 仍打开本地端点 → 可用于建立传输的实体信息
+GM  识别角色 → 决定 1 与 2 需要交换 → ADD → ESTABLISH
+1   解析 2 的卡表 → 取出选中的对端卡 → 更新访问资源 → 等待可用
+2   解析 1 的端点 → 交给匹配的本地卡 → 记住通往 1 的路由
+1   解析目的地址 → 选协议 → 写向 2 → 按相应后端语义完成
+```
+
+这里最容易多画两条箭头。第一，GM 不需要参与每次 Copy。第二，Proxy 发起一次远端写不意味着 Provider 的 CPU 也要接到一次同名 Copy 调用。远端卡已经有访问本地池所需的注册。第八讲的配对在准备阶段完成，数据面沿已选路径提交。
+
+如果改成 Provider 0 主动把自己池中的数据迁移给 2，发起者拥有多卡，本地提交才需要沿 [Dispatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L489) 查自己的路由。还要先过 [Provider 的同步拷贝限制](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L490)。这正是最初“拷贝也能一样吗”需要补上的前提。
+
+### 12.3 用一段代码辨别 Prepare 和 Connect
+
+```cpp
+auto ret = ForEachCard(__func__, [&](const Card &card, size_t i) {
+    return update ? card.manager->UpdateRankOptions(groups[i]) : card.manager->Prepare(groups[i]);
+});
+if (ret != BM_OK) {
+    return ret;
+}
+for (size_t i = 0; i < groups.size(); ++i) {
+    for (const auto &[rank, info] : groups[i].options) {
+        routes_[rank] = i;
+    }
+}
+return BM_OK;
+```
+
+`groups[i]` 保存本地卡 i 负责的对端。先让所需的单卡管理器 Prepare 或 Update。成功之后，才把每个对端的下标写进 routes_。如果第二张卡准备失败，执行流在写路由的循环之前返回。看 [保留旧路由直到重试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2072)。
+
+沿着这几行追问。routes_[1] 已经有值，说明知道该找哪张卡。是否能立即写，还要看对应协议的建链结果。[GetConnectedMask](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/hybm_transport_manager.h#L87) 只把底层报告的协议归并成位图。
+
+```cpp
+uint32_t GetConnectedMask(uint32_t rankId) const
+{
+    uint32_t mask = 0;
+    for (auto protocol : GetConnectedProtocols(rankId)) {
+        mask |= protocol;
+    }
+    return mask;
+}
+```
+
+它既没有选择卡，也没有检查某个地址范围。再看 [检查实时 QP 并归还引用](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L553)、[零容量 rank 也要等 QP](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L593)。**选卡、链路就绪、地址有效**分别要找三处证据。
+
+### 12.4 哪些和融合一样，哪些还必须保留差异
+
+| 环节 | 沿用的机制 | 独立部署补充的条件 |
+| --- | --- | --- |
+| 创建 | BM 配置、Entity、段和传输对象 | 池容量决定角色，Provider 的设备网络路径可展开成多张卡 |
+| 注册与导出 | 实体描述端点，切片描述内存 | 一份后备内存对应多份设备视图，零容量端仍可有端点 |
+| Join | GM 的 ADD、ESTABLISH 与确认 | 角色和拓扑决定需要交换的对端，准备时匹配卡表 |
+| Copy | 单笔及批量算子、协议选择、后端读写 | 识别池的实际可访问范围，限制 Provider 调用，按需路由到卡 |
+| Leave | REMOVE、清传输和导入记录 | 等待匹配的确认或超时，保护尚未解除注册的资源 |
+
+用这张表判断改动是否发散。比如把每卡 DVA、路由和批量同步放在同一多卡管理器，能解释成同一个问题，即怎样把一个 rank 的请求交给正确设备。端口、标签、线程流和 HCOM 生命周期影响共用代码，应抽出来单独审。这些地方即使不启动独立部署，也值得做融合回归。
+
+### 12.5 旧文件去了哪里，哪些函数真的改名了
+
+先拿最像“整文件搬家”的 [hybm_conn_based_provider.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L57) 练习。旧文件里原本就有 HybmConnBasedSegment 的成员。按函数体文本比对，30 个定义中 7 个原样保留，14 个同名调整，9 个合并或替换。打开[离线对照页](./PR1949.html)看逐函数映射。这个统计只适用于该文件。
+
+| 从 master 开始找 | 现在接着读 | 为什么要跨文件 |
+| --- | --- | --- |
+| [TryLocalUrmaBatch](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L270) | [同名成员](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L929) | 仍由段保护本机映射和引擎生命周期 |
+| [旧地址分类](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L570)、[GetAddressScope](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L618) | [GetAddressInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1229)、[ClassifyCopyAddress](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L45) | 先由段判断整笔访问，再由分类器产生执行参数 |
+| [另一种 SHM 段的私有 memfd 入口](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.h#L86) | [HostShmPool](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.h#L28)、[TryMapMemfd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213) | 两类段可以共用后备文件工具，段各自管理映射和释放 |
+| [HybmIsHostProviderSlice](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/common/hybm_define.h#L231) | [ImportEntryKind](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_mem_segment.h#L27)、[收集导入结果](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L740) | 删除旧判别入口。通过 PeerSlice 与 Ignored 表达是否有实际切片 |
+
+再看彻底删除的服务对象。[ProviderService](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/common/provider_service.h#L20) 原本捆绑启动服务、注册和 Key 导出。[控制收发实现](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/common/provider_control_io.cpp#L26)、[收发接口](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/common/provider_control_io.h#L26) 支撑旧私有连接。现在成员关系归 GM，导入归 Entity，传输交给下面各后端。没有一个新类能与整个旧服务逐行对应。
+
+| 旧链条 | 现在去哪里找相同职责 |
+| --- | --- |
+| [RDMA 控制服务](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.h#L33)、[本地设备](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_device.h#L32)、[握手数据](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_link.h#L34)、[Proxy 管理器](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.h#L36) | [多卡注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L234) 管映射，[设备初始化和 QP 管理入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.h#L104) 管单卡，[单卡导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L425) 取出匹配项。旧私有握手随服务退出 |
+| [完成信号](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_completion.h#L26)、[信号初始化](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_completion.cpp#L39) | 现在按选中的后端追提交和完成。读 [AICPU 的 ThreadState](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager.h#L83)、[Hcomm 逻辑设备](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager.h#L340) 和 [原生 RDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L424)。没有给旧完成对象起一个统一新名字 |
+| [URMA 服务](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.h#L33)、[每卡打开](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_device.cpp#L32)、[设备对象](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_device.h#L18)、[上下文保护](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/common/provider_device_context.h#L30) | [逐卡创建](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L110) 持有各卡上下文，[单卡 URMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1924) 管通道。卡的数量与每卡的执行机制可以分别阅读 |
+| [URMA 私有消息](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_protocol.h#L18)、[编解码](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_protocol.cpp#L28)、[Proxy 类型](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.h#L21) | [端点](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308) 与 [Key](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333) 经现有交换路径分发。[URMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.h#L84) 通过 [公共接口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/hybm_transport_manager.h#L114) 报待完成数。不能据此承诺新旧格式混用 |
+| [Host 服务](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/host/host_rdma_provider_service.h#L19)、[导出](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/host/host_rdma_provider_service.cpp#L53)、[独立子类](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/host/standalone_host_rdma_transport_manager.h#L19) | [HCOM 公共类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.h#L115) 保留独立开关和存活查询，[建链](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L648) 区分监听与主动方。[Host 算子的保护对象](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.h#L110) 仍依赖具体 HCOM 类型 |
+
+### 12.6 三处容易被主流程掩盖的改动
+
+**第一处，哪个设备在执行。** [InitLocalDeviceInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/device_kernel_helper.h#L164) 可以额外返回用户设备号。[URMA 拓扑接口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/topo/urma_topo_manager.h#L55) 公开逻辑设备号，[GetLocalId](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/topo/urma_topo_manager.cpp#L604) 变为只读。[线程流入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/ts_engine/hybm_stream_manager.h#L25) 新增设备参数。要把“哪个 rank、哪张物理卡、当前线程取哪条流”分开。看同一个线程连续使用两张卡时，第二张卡能否误取第一张卡的资源。
+
+**第二处，哪些能力已删除，哪些仍被用到。** [旧 Typical QP 和发送封装](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/under_api/vendor/ascend/dl_hccp_api.h#L247) 随专属 RDMA 路径退出。[端口状态查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/under_api/vendor/ascend/dl_hccp_api.cpp#L125) 仍按可选符号加载。[ReserveListenPort](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/device_qp_manager.h#L72) 用引用返回实际端口，便于双方构造一致的连接标识。URMA 另有 [单索引查询失败](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/hybm_urma_eid_query.cpp#L297) 的处理，查询一项失败可以继续看其他项，但仍要满足最终的配对条件。
+
+```cpp
+if (ret != 0) {
+    BM_LOG_WARN("Skip failed URMA EID query, phyDeviceId=" << phyDeviceId << " logicalDeviceId="
+                                                          << logicalDeviceId << " index=" << deviceIndex
+                                                          << " ret=" << ret);
+    continue;
+}
+```
+
+**第三处，应答的生命周期。** [PendingLeave](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.h#L394) 保存 peer 请求号、截止时间和应答动作。[ReplyWithMessage](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.h#L212) 改为静态方法。对照 [捕获 context 的回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2017)，可以看到应答在处理函数返回后仍有执行入口。
+
+```cpp
+struct PendingLeave {
+    std::unordered_map<uint32_t, uint64_t> peers;
+    std::chrono::steady_clock::time_point deadline;
+    std::function<void()> reply;
+};
+```
+
+### 12.7 测试也要从断言反查
+
+看 [本机批量回退测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/data_operator/hybm_compose_data_op_test.cpp#L1160)。三次调用的结果分别为有值的错误、有值的成功、空值。先遮住 EXPECT_EQ 的右侧，自己填普通 SHM 的调用次数。
+
+```cpp
+MOCKCPP_NS::mockAPI("TryLocalUrmaBatch", reinterpret_cast<TryBatch>(&HybmConnBasedSegment::TryLocalUrmaBatch))
+    .expects(exactly(3))
+    .will(returnValue(std::optional<ock::mf::Result>{BM_ERROR}))
+    .then(returnValue(std::optional<ock::mf::Result>{BM_OK}))
+    .then(returnValue(std::optional<ock::mf::Result>{}));
+EXPECT_EQ(dataOp.BatchDataCopy(params, HYBM_LOCAL_DEVICE_TO_GLOBAL_HOST, batch), BM_ERROR);
+EXPECT_EQ(hostShmDataOpMock->batchDataCopyCount, 0U);
+EXPECT_EQ(dataOp.BatchDataCopy(params, HYBM_LOCAL_DEVICE_TO_GLOBAL_HOST, batch), BM_OK);
+EXPECT_EQ(hostShmDataOpMock->batchDataCopyCount, 0U);
+EXPECT_EQ(dataOp.BatchDataCopy(params, HYBM_LOCAL_DEVICE_TO_GLOBAL_HOST, batch), BM_OK);
+EXPECT_EQ(hostShmDataOpMock->batchDataCopyCount, 1U);
+```
+
+答案依次为 0、0、1。前两次本机优化已接管，只有第三次可以继续普通 SHM。理解这条断言比只知道 TryLocalUrmaBatch 被测过更有用。
+
+| 容易漏读的测试 | 请指出这条证据能证明到哪里 |
+| --- | --- |
+| [DCMI 桩](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/mock/dcmi_stub.cpp#L19)、[唯一互配](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5334) | 桩能制造部分失败、全失败和歧义。真实网卡枚举仍需机器验证 |
+| [Host 传输桩](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/data_operator/hybm_data_op_host_rdma_test.cpp#L232)、[Provider 监听](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/host/host_hcom_transport_manager_test.cpp#L2202) | 前者把旧子类桩换到公共 HCOM。后者才检查监听方不主动拨号 |
+| [地址分类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/entity/hybm_copy_group_classifier_test.cpp#L64)、[Entity 混合批次](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1320) | 前者给定段的判断，后者从实际输入检查分组。两者合起来更接近一次调用 |
+| [入口清理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/hybm_entry_test.cpp#L164)、[AICPU](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager_test.cpp#L647)、[Hcomm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager_test.cpp#L845) | 入口测试适配按卡保存的通知，另外两组继续验证设备或实例隔离 |
+| [随机端口候选](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/utils/mf_net_test.cpp#L62)、[实际监听](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/device_qp_manager.h#L72) | 跳过排除项与候选耗尽返回零只验证选数。监听冲突后发布实际端口要看 QP 层测试 |
+
+### 12.8 删除了三个测试文件，还能保证原场景吗
+
+不能从新用例数量推出这个结论。三份旧文件共有 31 个测试定义，范围如下。这里以旧测试的意图为起点，区分已经消失的对象和仍应保留的行为。
+
+| 旧测试 | 真正值得带到新路径的问题 | 当前能定位的部分证据 |
+| --- | --- | --- |
+| [Provider RDMA，9 个](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/rdma/provider_rdma_path_test.cpp#L217) | 重入后能否用新描述，越界是否会在提交前被挡住，一条链路失败是否只影响该链路 | [无内存也撤 QP](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L506)、[截断描述拒绝](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2201)。不能证明完整重入和所有越界都无投递 |
+| [专属完成机制，14 个](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/rdma/rdma_provider_completion_test.cpp#L265) | 原信号对象已经删除。后端等待失败时是否仍可能误报完成，释放失败时谁持有资源 | [第二卡失败同步首卡](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2116)、[无流时释放 QP](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L1124)。不能覆盖所有 wait、notify 销毁失败组合 |
+| [Provider URMA，8 个](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/urma/provider_urma_path_test.cpp#L244) | 旧私有控制握手不再使用。相同 rank 连续重入、旧消息迟到、故障后重新准备仍有意义 | [端口一致性](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5360)、[旧描述保留](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L883)。两条模块测试不足以证明双机连续重入 |
+
+[核查表](./standalone-fusion-coverage.md)按原用例列出了具体位置。这里说的是在 PR 差异和相关代码里找到的证据。没有找到一一对应的断言也不能据此判定实现错误。
+
+**还要查保留下来的测试文件。** 只看整文件删除会漏掉 34 个旧全名。把变更测试里的 TEST、TEST_F、TEST_P 按“套件名 + 用例名”比较，旧侧独有 65 个全名，新侧独有 49 个。旧侧 65 个包括上述 31 个和保留文件中的 34 个。这里统计的是名字集合，不能拿两数相减断言少测了多少行为。
+
+举三个具体例子。
+
+- [旧 RDMA 测试里的随机端口选择](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L1042) 在 [网络工具测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/utils/mf_net_test.cpp#L62) 仍有对应断言，覆盖的只是普通候选选择。[旧 Provider 的 QP QoS 对齐](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L1508) 则需要追新后端的实际参数，不能由选端口的测试证明。
+- [旧无流错误路径](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L1013) 曾暴露引用归还问题，[新用例](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L1124) 直接检查释放 QP。名称变化在这里伴随期望变化。
+- Host HCOM 有六个用例保留方法名、变更了所属测试套件。比如 [移除对端后保留本地注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/host/host_hcom_transport_manager_test.cpp#L2234) 仍然值得读，不能把它算作一项消失的能力。
+
+### 12.9 如何判断还差哪一步验证
+
+如果准备向评审演示，我会优先做以下三组实验。下面是验收观察点，未在本次文档核查中执行。
+
+1. **零容量端和连续重入。** 两台机器各启一个多卡 Provider 和一个单卡 Proxy。让 1 向 2 写入可校验内容，2 连续两次退出并以相同 rank 加入，期间确认 1 到 0 的访问仍正常。每轮都在新池验证数据，并对照 GM 的 REMOVE 编号和新的 ADD 描述。
+2. **映射边界和部分提交。** 分别使用纯 RDMA、显式 SHM，测试有效末字节与跨尾部访问。观察执行 rank、实际发出的请求和数据变化。另让多卡第二组提交失败，验证首组只同步一次，检查应用能否识别部分完成。
+3. **融合回归。** 不配置独立角色，复查共用 HCOM、QP 监听端口、同 IP 不同 rank 标签、线程切卡和正常 Leave。重点看默认路径是否被意外加上独立等待或只监听行为。
+
+### 12.10 给同事的收尾讲稿
+
+> 我们把一个计算 rank 的两种能力拆开看。提供池需要内存和注册，发起访问需要端点和算子。Provider 把一份池注册到多张卡，Proxy 不贡献池也有自己的端点。大家用原有组管理交换实体和切片，准备时把多卡信息选成一对真正通信的卡。拷贝时先判断整段地址能否直接访问，再交给公共算子。退出时要分开观察成员状态、对端清理和设备完成。最后三件事各有各的证据。
+
+**合上代码自测**
+
+1. 为什么四张卡对应一份 200 GiB 池，写入时却需要关注四份设备信息？
+2. Proxy 没有池，Provider 为什么还要准备它的端点？
+3. 已经有路由、已经连通、某次拷贝一定成功，三者能互相推出吗？
+4. 这次 PR 所有改动都能在讲义中定位，是否意味着旧的 31 个用例已经等价迁移？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 容量属于同一份后备内存，每张卡注册后使用自己的设备视图和 Key。
+2. Proxy 要发起访问，传输要认识对端。端点存在和是否贡献切片可以独立成立。
+3. 路由说明交给哪张卡，链路说明相应协议状态，具体请求还要满足地址、方向、流和执行条件。
+4. 文件和差异块核对证明能定位修改。等价验证需要逐项比对行为、断言和运行结果，已经移除的私有对象也应和仍然存在的行为分开评估。
+
+</details>
+
+---
+
+[回到第一讲](#lesson-1)　·　[逐文件核查表与旧测试清单](./standalone-fusion-coverage.md)　·　[实施指南](./standalone-fusion-implementation-guide.md)
