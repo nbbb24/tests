@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第十讲。下一讲跟踪退组、故障清理和相同 rank 重新加入。
+**进度**　已讲到第十一讲。下一讲串起一笔请求并逐项核对 PR 的修改。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[第十一讲 · 退组与异常处理](#lesson-11)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前十讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前十一讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -22,7 +22,7 @@
 | 08 | [多卡选卡](#lesson-8) | 两端如何独立选中同一对卡？ |
 | 09 | [Establish](#lesson-9) | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
 | 10 | [Copy 与 BatchCopy](#lesson-10) | 归属、可达性和实际执行协议有什么关系？ |
-| 11 | 退组与异常处理 | 失败后谁回收资源，谁等待完成？ |
+| 11 | [退组与异常处理](#lesson-11) | 失败后谁回收资源，谁等待完成？ |
 | 12 | 整体复盘 | 如何从一笔请求反查代码以及回归风险？ |
 
 ---
@@ -5333,4 +5333,326 @@ EXPECT_EQ(remote.at({TEST_RANK_3, TEST_RANK_1}), networkIndices);
 
 ---
 
-**下一讲的入口**　正在写入时如果 Provider 2 离开，Proxy 1 什么时候停止使用旧连接，服务端又在等谁确认？我们沿 REMOVE 和退组应答把这件事拆开。
+**继续阅读**　[第十一讲 · 退组与异常处理](#lesson-11)
+
+<a id="lesson-11"></a>
+
+## 第十一讲 · 退组与异常处理，收到 Leave 成功能证明什么
+
+上一讲有一笔从 1 发往 2 的写入。现在 2 主动退出。假设 1 还保存着 2 的访问 Key，0 的多卡管理器也还有一条通往 2 的路由。2 收到退组成功时，我们能不能告诉应用，所有旧连接都已经清理好了？
+
+**不能做这个承诺。** 先把三个观察点写在白板上。GM 移除成员、各个对端删除本地资源、退出者收到应答，分别发生在三个地方。最后一件事还有超时出口。
+
+### 11.1 先认清每一条消息的方向
+
+只画 1 和 2 这一对，其他需要清理的成员也会各自收到 REMOVE。
+
+```text
+Provider 2                 Store / GM                 Proxy 1
+    │ ── LEAVE ───────────────→ │                         │
+    │                           │ 保存旧描述，清成员和边   │
+    │                           │ ── REMOVE，目标 2 ─────→ │
+    │                           │                         │ 标记 2 已移除
+    │                           │                         │ 清传输、映射和导入记录
+    │                           │ ←─ REMOVE ACK ───────── │
+    │                           │ 等待名单清空或到期       │
+    │ ←─ LEAVE 应答 ─────────── │                         │
+    │ 清自己的导入状态           │                         │
+```
+
+图里 2 是退组人，1 是执行删除的人。1 回的 ACK 描述自己删除 2 的结果。图里没有写入的完成通知，第十讲的同步仍由数据面负责。
+
+### 11.2 为什么先保存旧描述，再删成员
+
+从 [SmemBmEntry::Leave](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L350) 到 [HandleControlLeave](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1987)，服务端解包后调用 [Checkout](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L355)。和 [master 的 Checkout](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L360) 对着看，重点读新增的等待条件和移除时携带的信息。
+
+```cpp
+const bool drain =
+    reqId != 0 && !providerRanks_.empty() &&
+    (rankRole_[rankId] == SMEM_GROUP_RANK_ROLE_PROVIDER || rankRole_[rankId] == SMEM_GROUP_RANK_ROLE_PROXY);
+const Bytes removedBaseInfo = rankBase_[rankId];
+ResetRankState(rankId, connectedPeers);
+aliveRanks_.erase(rankId);
+
+```
+
+`drain` 在重置前计算。即使 2 是最后一个 Provider，判断时集合里还有它。普通融合组、请求号为零的内部清理等情况不能套用同一等待条件。实际的内部调用见 [清理旧成员](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1832) 和 [服务端对账](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1884)。
+
+`removedBaseInfo` 也必须先拷贝。[ResetRankState](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L322) 随即清空 base、external、角色、拓扑字段并移出 Provider 集合。延迟发送时如果再去查表，可能是空值，也可能已经换成新实例。
+
+```cpp
+uint32_t fwdIdx = LinkIndex(rankId, i);
+uint32_t revIdx = LinkIndex(i, rankId);
+if (links_[fwdIdx] != LINK_IDLE || links_[revIdx] != LINK_IDLE) {
+    connectedPeers.push_back(i);
+}
+links_[fwdIdx] = LINK_IDLE;
+transitions_[fwdIdx] = {};
+links_[revIdx] = LINK_IDLE;
+transitions_[revIdx] = {};
+```
+
+`fwdIdx` 和 `revIdx` 是两个方向。对其他 ACTIVE 或 CHECKED_IN 成员，任意一方向不为 IDLE，就进入 `connectedPeers`。变量名容易让人只想到 CONNECTED。即使刚交换完信息，对端也可能已经有需要清掉的记录。
+
+### 11.3 服务端怎么做到先退出状态机，再等对端
+
+```cpp
+if (sender_ && !connectedPeers.empty()) {
+    if (drain) {
+        auto &leave = pendingLeaves_[rankId];
+        leave.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (auto peer : connectedPeers) {
+            leave.peers.emplace(peer, 0);
+        }
+    }
+    for (uint32_t peerId : connectedPeers) {
+        EnqueueSend({SendOp::REMOVE, peerId, rankId, LinkIndex(peerId, rankId), 0, 0, removedBaseInfo});
+    }
+}
+```
+
+有发送器且有需要通知的成员才进这段。满足 drain 时为 2 建一条 `pendingLeaves_[2]`，按 peer 建等待项，初始值 0，截止时间为当前单调时间加五秒。发送 REMOVE 本身在 drain 分支外，普通融合也可以收到删除通知。
+
+[TCP 服务端最后两行](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L2017) 和 [ReplyAfterRemoval](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L394) 必须连起来读。
+
+```cpp
+groupManager_->ReplyAfterRemoval(rankId,
+                                 [context] { ReplyWithMessage(context, StoreErrorCode::SUCCESS, "success"); });
+return SM_OK;
+```
+
+```cpp
+auto it = pendingLeaves_.find(rank);
+if (it != pendingLeaves_.end()) {
+    it->second.reply = std::move(reply);
+    return;
+}
+lock.unlock();
+reply();
+```
+
+第一段交给 GM 的是一个可以稍后执行的应答动作。第二段查到等待项就存起来，找不到就释放锁并直接调用。因此处理函数返回 SM_OK 时，客户端可能仍在等待。[CheckIn](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L181) 还会检查 pendingLeaves_，旧 2 正在等待时，即使成员状态已变 IDLE，新 2 也不能通过这次 CheckIn。
+
+### 11.4 Proxy 1 收到 REMOVE，要先做什么
+
+看 [三个回调的注册](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L808)。ADD、REMOVE、ESTABLISH 都拿 `peerMutex_`。互斥可以串行执行，但不同队列之间原来的入队先后顺序并不由这把锁保证。于是 [OnRemoveFromWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L967) 先改变本地判断依据。
+
+```cpp
+removedPeers_.insert(other.rankId);
+addedPeers_.erase(other.rankId);
+auto ret = hybm_remove_imported(entity_, other.rankId, 0);
+if (ret != SMEM_OK) {
+    if (coreOptions_.deploymentMode == HYBM_DEPLOYMENT_MODE_STANDALONE &&
+        (coreOptions_.bmDataOpType & HYBM_DOP_TYPE_STANDALONE_TRANSPORT_MASK) != 0U) {
+        SM_LOG_ERROR("SmemBmEntry::OnRemoveFromWhitelist remove rank " << other.rankId << " failed: " << ret);
+        return ret;
+    }
+    SM_LOG_WARN("SmemBmEntry::OnRemoveFromWhitelist remove rank " << other.rankId << " failed: " << ret);
+}
+```
+
+把 2 放到 `removedPeers_`，同时删除最近一次 ADD 的记录，再调用 HYBM。即使后者出错，旧 ESTABLISH 也不能凭“还没删完”又把 2 连回去。独立部署并带有独立传输掩码时，会把错误交回上层。其他路径这里可能只记录警告。
+
+设想一个时间顺序。旧 2 的 ESTABLISH 已排队，随后 REMOVE 先执行，之后新的 2 又完成 [ADD 记录更新](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L892)。此时 removed 标记已经被清掉，靠什么识别旧任务？
+
+```cpp
+for (const auto &p : peers) {
+    const auto added = addedPeers_.find(p.rankId);
+    const bool removed = removedPeers_.count(p.rankId) != 0U;
+    // 同 rank 重新 ADD 后，baseInfo 与最近一次 ADD 不一致的请求属于旧实例
+    const bool staleInstance =
+        added != addedPeers_.end() && !p.baseInfo.empty() && added->second.baseInfo != p.baseInfo;
+    if (!removed && !staleInstance) {
+        rankIds.push_back(p.rankId);
+    }
+}
+```
+
+答案在 [SelectEstablishTargets](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1034)。发现最近一次 ADD，且请求带了非空 baseInfo，二者内容不一致时才判旧实例。这个比较有前提，无法把空描述当成可靠代次。[全部被过滤](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1000) 时连 mmap 都不做。[部分被过滤](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1023) 时剩余项可以连接，整批仍回未就绪。
+
+### 11.5 删除一个 peer，具体删了什么
+
+进 [MemEntityDefault::RemoveImported](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1018)。这一次请顺着失败返回的位置读。
+
+```cpp
+if (transportManager_ != nullptr) {
+    auto ret = transportManager_->RemoveRanks(ranks);
+    if (ret != BM_OK) {
+        if (GetPoolSegment()) {
+            BM_LOG_ERROR("unable to remove provider transport ranks : " << ret);
+            return ret;
+        }
+        BM_LOG_WARN("unable to transport remove ranks : " << ret);
+    }
+}
+```
+
+传输在前，两个段在后。池场景传输删除失败会立即返回，避免继续撤掉仍可能被使用的地址。普通路径在这里记录警告后继续。顺着三个实现看同一个参数 `{2}`。
+
+| 层次 | 删除 2 时做的事 | 为什么顺序重要 |
+| --- | --- | --- |
+| [Compose](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L492) | 先删除 2 的已连接协议记录，再让各协议删除，记录最后一个错误 | 一个子管理器失败时，其他子管理器可能已经处理完 |
+| [多卡管理器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L466) | 例如 Provider 0 先用 routes_[2] 找到卡，在对应上下文删 2，成功再擦路由 | 提前删除路由会失去定位依据。单卡 Proxy 不经过这层 |
+| [Host HCOM](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L557) | 独立路径取得 I/O 独占锁，移除重连记录，跳过自身的本地 MR，逐个清理 peer | 对照 [拷贝读锁](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.cpp#L391)。这个互斥范围属于该实现，不能外推到所有协议 |
+
+多卡这几行最容易在讲解时漏掉。
+
+```cpp
+auto &card = cards_[it->second];
+if (!ctx.Switch(card.context)) {
+    return BM_ERROR;
+}
+auto ret = card.manager->RemoveRanks({rank});
+if (ret != BM_OK) {
+    return ret;
+}
+routes_.erase(it);
+```
+
+切上下文失败、子管理器失败都会提前返回。此处保留那条路由，同时 Compose 可能已经擦掉协议记录。**失败不能理解为所有对象都恢复到调用之前。**
+
+### 11.6 为什么 2 离开，不该拆掉 1 到 0 的共享映射
+
+[段的 RemoveImported](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L682) 先取得独占锁。看条件里有没有 `localProviderRank_`。
+
+```cpp
+if (LocalProviderMapped() && std::find(ranks.begin(), ranks.end(), localProviderRank_) != ranks.end()) {
+    const auto ret = TeardownLocalProviderShm();
+    if (ret != BM_OK) {
+        return ret;
+    }
+}
+for (const auto rank : ranks) {
+    const auto it = importedProviders_.find(rank);
+    if (it == importedProviders_.end()) {
+        continue;
+    }
+    const auto gva = it->second.gva;
+    if (mappedGvaMem_.erase(gva) != 0U) {
+        RemoveProviderGva(gva);
+    }
+    importedProviders_.erase(it);
+}
+```
+
+如果 1 映射的是 0，这次删除的是 2，第一支跳过。只清 2 对应的 GVA 记录和导入项。换成 0 离开才需要先走 [TeardownLocalProviderShm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1015)。这也解释了第十讲本机 URMA 为什么要在同步拷贝期间保护映射。
+
+段清理成功后，Entity 再做 [算子清理和导入信息擦除](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1050)。Provider 0 删除对端 2 时，0 自己提供给其他人的那份池还要保留。整个对象销毁在 11.9 单独看。
+
+### 11.7 三个数字讲清为什么有的 ACK 不算
+
+借用 [StandaloneLeaveWaitsForMatchingRemovalOrTimeout](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L293) 的数字。这条测试中退出者换成 0，对端为 1。LEAVE 请求号是 17。GM [真正组装 REMOVE 时](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1111) 才把对应的发送请求号写入等待项。假定这个值是 42。
+
+```cpp
+if (ackOp == CONTROL_REMOVE_FROM_WHITELIST_ACK) {
+    auto leave = pendingLeaves_.find(targetRankId);
+    if (leave != pendingLeaves_.end()) {
+        auto &peers = leave->second.peers;
+        auto it = peers.find(senderRankId);
+        if (it != peers.end() && requestId != 0 && it->second == requestId) {
+            peers.erase(it);
+        }
+    }
+    continue;
+}
+```
+
+上方 [非零结果直接跳过](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L967)。再看目标、发送人、非零请求号是否都匹配。
+
+| 回包 | 等待项 peers[1] 如何变化 |
+| --- | --- |
+| 1 报告删除 0 成功，编号 41 | 留下，旧请求无法确认 42 |
+| 1 报告删除 0 失败，编号 42 | 留下，编号正确但删除失败 |
+| 1 报告删除 0 成功，编号 42 | 擦掉 1，还需看是否有其他 peer |
+
+测试直接构造等待编号，再模拟这几种回包。
+
+```cpp
+auto &leave = gm_->pendingLeaves_.at(0);
+leave.peers.at(1) = 42;
+gm_->OnControlAck(CONTROL_REMOVE_FROM_WHITELIST_ACK, 1, {{0, 0}}, 41);
+gm_->OnControlAck(CONTROL_REMOVE_FROM_WHITELIST_ACK, 1, {{0, -1}}, 42);
+gm_->DrivePendingTransitions();
+EXPECT_EQ(replies, 0);
+if (timeout) {
+    leave.deadline = {};
+} else {
+    gm_->OnControlAck(CONTROL_REMOVE_FROM_WHITELIST_ACK, 1, {{0, 0}}, 42);
+}
+gm_->DrivePendingTransitions();
+gm_->DrivePendingTransitions();
+EXPECT_EQ(replies, 1);
+```
+
+[DrivePendingTransitions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L831) 在扫描时发现名单为空或时间已到，就取出回调、删除等待项，随后 [在锁外执行回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L869)。超时且仍有成员时会打印 `timeout waiting for REMOVE acknowledgements`。11.3 看到的回调仍回复 SUCCESS。
+
+因此五秒是等待项的截止间隔。实际回调还要看扫描时机。测试用 `deadline = {}` 模拟到期，连续驱动两次仍只应答一次。再读 [普通融合立即应答](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L326) 和 [同一 rank 先后退出时保留对应描述](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L883)，分别核对等待范围和实例信息。
+
+### 11.8 没有主动 Leave，只是数据链路断了
+
+这时看另一条路径。控制连接仍活着，GM 里的 CONNECTED 有可能已经过时。
+
+1. [收集周期查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L891) 要求组里有 Provider，按 [30 秒间隔](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L98) 选出存活的 Provider 和 Proxy。[发送前](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1160) 还会过滤无效或重复的请求。
+2. [BM 查询回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1051) 询问 Entity 能否提供数据链路状态。[QueryDataLinkStates](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1740) 对 Provider 遍历导入实体，排除自己，要求 [对端有 NIC](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L851)。零容量 Proxy 也可以在其中。Proxy 只遍历导入的 Provider，对本机映射查可达性，对其他 Compose 目标查当前活跃协议。
+3. [重连清理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1064) 如果发生 reset，即便先前查询为真，也上报 IDLE。未由池路径处理时才回到逐 rank 查询。
+4. [服务端匹配请求](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L497)，经 [过期过滤](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L576) 后才处理。周期查询中，对存活且应建链的目标，执行下面的转换。
+
+```cpp
+const auto idx = LinkIndex(rankId, entry.dstRankId);
+if (links_[idx] == LINK_CONNECTED && entry.state == LINK_IDLE) {
+    links_[idx] = LINK_IDLE;
+    transitions_[idx] = {};
+    STORE_LOG_WARN("[GM][Server][Event] data link lost, src=" << rankId << " tgt=" << entry.dstRankId);
+}
+```
+
+只把报告方向上原先 CONNECTED、现明确上报 IDLE 的边放回 IDLE。未出现的项不能当成明确断链。成员本身仍可留在组中，后续靠原有状态机推进。恢复查询还有 [回填成员信息、角色与重算关系](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L526) 的工作。[恢复后继续周期探测](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L1182) 和 [待确认成员的过滤例外](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L1237) 可以一起读。
+
+### 11.9 退出者自己最后还要做什么
+
+回到 [Leave 的后半段](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L371)。控制连接正常但远端 Leave 失败时会提前返回。Store 已断开时跳过远端调用。走到末尾才清 joined_ 和两个 peer 容器，并调用 `hybm_remove_all_imported`。这里失败只记 WARN，函数最后仍可返回 SM_OK。
+
+再往后是 [ReleaseResources](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1836)。这一步发生在实体资源释放阶段，不能和收到一次 REMOVE 画等号。
+
+```cpp
+const bool standaloneTransport = standalone && transportManager_ != nullptr;
+if (standaloneTransport) {
+    const auto ret = transportManager_->CloseDevice();
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("standalone transport close failed, retaining registered backing, ret=" << ret);
+        RetainUnreleasedTransport({std::move(dramSegment_), std::move(transportManager_), std::move(dataOperator_),
+                                   std::move(hbmSegment_), std::move(managedAllocations_)});
+        initialized_ = false;
+        return;
+    }
+}
+```
+
+独立路径优先关闭传输。关闭失败时，[RetainUnreleasedTransport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L51) 把段、管理器、算子和托管分配留在进程内的静态容器，避免仍有注册引用时释放底层内存。代价是这些资源不能沿正常路径及时回收。这里看不到自动重试释放的保证。
+
+关闭成功才继续看 [算子、映射、地址预留和对象清理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1855)。Unmap 清导入映射，UnReserveMemorySpace 处理预留空间。两者分开，才不会误以为释放本地切片就能顺带清掉所有远端地址记录。
+
+### 11.10 给同事讲这一段
+
+> 主动退组时 GM 先撤成员，再让有关对端按旧实例信息删除连接和映射。独立路径可延迟应答，成功确认全部返回或等待到期都能结束等待。链路故障时走查询和原有建链状态机，成员可以继续留组。真正销毁实体还要单独确认传输是否关得掉。
+
+**合上代码自测**
+
+1. 收到成功应答，但日志里有等待 REMOVE 超时，是否矛盾？
+2. 旧 ESTABLISH 在新 ADD 之后执行，哪两个字段有助于识别旧任务？
+3. 1 正在使用本机 0 的池，删除远端 2 时会拆掉本机映射吗？
+4. GM 收到某一方向数据链路为 IDLE 的周期报告，是否意味着目标成员已经退组？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 不矛盾。超时路径也调用同一个成功应答动作。排查时还要看未确认成员和对端清理日志。
+2. 先用 rankId 找最近一次 ADD，再比较非空的 baseInfo。另有 removedPeers_ 处理尚未重新加入的情况。
+3. 不会因删除 2 触发拆除 0 的条件。需要命中本机映射对应的 Provider。
+4. 不能这样推断。这条路径针对链路，主动退组另有 Checkout。
+
+</details>
+
+---
+
+**下一讲的入口**　从一个零容量 Proxy 的请求反推整条调用链，再从 master 删除的文件反查职责去向，检查哪些改动还需要单独说明。
