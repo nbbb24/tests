@@ -1,14 +1,14 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第四讲。下一讲跟踪实体和切片的导出，看端点、池描述与每张卡的 Key 如何传给对端。
+**进度**　已讲到第五讲。下一讲从 `groupMgr->Join(info)` 开始，看 GM 怎样识别角色并分发 ADD。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前四讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前五讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
-第一次阅读先看每讲的图、问题和讲给同事听的段落。第二次下载 HTML，用浏览器打开，按阅读点对照源码。合上源码后试着回答自测，再展开参考答案。各讲共用下面的例子。代码片段按讲解顺序摘录，非连续片段省略了部分检查与日志。
+第一次阅读先看每讲的图、问题和讲给同事听的段落。第二次下载 HTML，用浏览器打开，按阅读点对照源码。合上源码后试着回答自测，再展开参考答案。各讲共用下面的例子。代码片段按讲解顺序摘录，非连续片段省略了部分检查与日志。代码里的 … 表示省略了循环的后续处理。
 
 | 顺序 | 主题 | 听完能解释什么 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 02 | [初始化与对象创建](#lesson-2) | 谁创建多卡管理器，谁负责创建拷贝对象？ |
 | 03 | [内存申请与映射](#lesson-3) | 为什么 Proxy 没有池，也要预留地址空间？ |
 | 04 | [内存注册](#lesson-4) | 同一份池为什么需要逐卡注册？ |
-| 05 | Export | 实体、切片和访问 Key 分别描述什么？ |
+| 05 | [Export](#lesson-5) | 实体、切片和访问 Key 分别描述什么？ |
 | 06 | Join 与 Config Store | GM 如何识别角色并选择需要建链的成员？ |
 | 07 | Import 与 Prepare | 没有 Key 的 Proxy 为什么也能参与准备？ |
 | 08 | 多卡选卡 | 两端如何独立选中同一对卡？ |
@@ -425,6 +425,8 @@ for (uint32_t id = 0; id < count; ++id) {
         BM_LOG_WARN("skip unavailable transport device=" << id << " ret=" << ret);
         continue;
     }
+    …
+}
 ```
 
 `single` 来自同一份选项，随后关闭 `allVisibleDevices`，每次循环只给 `single.deviceId` 换一个值。这样四次尝试共用同一个 `OpenSingleDevice`。假设编号 2 在这一步失败，循环可以继续尝试 3。假设 0、1、3 都成功且上下文和逻辑设备号有效，最终会保存三个后端，Provider 仍然只有一个 rank。
@@ -552,6 +554,8 @@ MemEntityDefault
 本讲按 [refac @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/commit/c27a073aba62ace9dae209524b3b4f52b2ee469a) 阅读。第二讲的 `InitTransManager` 使用了[改名后的 `isProvider`](#is-provider)。下面 `AllocLocalMemory` 中的局部变量仍叫 `provider`。离线导读可直接看阅读点 **05、06**。
 
 [先算地址](#l3-window) · [跟调用栈](#l3-reserve) · [看两次 mmap](#l3-map) · [理解 Alloc](#l3-alloc) · [对照 master](#l3-diff) · [合上代码自测](#l3-test)
+
+**逐行读代码**　[入口检查](#l3-check) · [融合 MapSlice](#l3-mapslice) · [切片句柄与释放](#l3-id)
 
 ### 3.1 先想清楚一个问题
 
@@ -702,6 +706,34 @@ ValidateOptions
 
 回头看[第二讲的 A5 修复](#a5-fix)，就知道为什么不能把后面才准备好的段角色拿给前面的初始化使用。相同的角色信息存在两处，关键要看**在这行代码执行时，哪一处已经有效**。
 
+<a id="l3-check"></a>
+
+#### 从入口的六个检查，反推后面哪行代码依赖它
+
+在 [ReserveMemorySpace 入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L131) 设断点，先把传入的 `void **address` 想成 Entity 里 `dramGva_` 这个成员的地址。被调用者能通过 `*address` 把最终结果写回去。调用时它还没有指向任何池。
+
+```cpp
+BM_ASSERT_LOG_AND_RETURN(ValidateOptions() == BM_OK, "Failed to validate options.", BM_INVALID_PARAM);
+BM_ASSERT_LOG_AND_RETURN(globalVirtualAddress_ == nullptr, "Already prepare virtual memory.", BM_NOT_INITIALIZED);
+BM_ASSERT_LOG_AND_RETURN(address != nullptr, "Invalid param, address is NULL.", BM_INVALID_PARAM);
+BM_ASSERT_LOG_AND_RETURN(PrepareShareMemoryFd() == BM_OK, "PrepareShareMemoryFd failed.", BM_ERROR);
+BM_ASSERT_LOG_AND_RETURN(options_.rankId < options_.rankCnt,
+                         "rank(" << options_.rankId << ") but total " << options_.rankCnt, BM_INVALID_PARAM);
+```
+
+为什么还没看见分配，就先有这么多判断？从后面真正要做的运算往回读。
+
+| 代码 | 它保护的是哪一步 | 拿本例代入 |
+| --- | --- | --- |
+| [校验段类型、maxSize 和对齐](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L53) | 每个窗口需要合法跨度，后面要按跨度定位 | Proxy 可以 `size=0`，但此 DRAM 段的 `maxSize` 不能是 0 |
+| [UINT64_MAX / maxSize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L58) | 先用除法检查 `rankCnt × maxSize` 能否放进 64 位整数 | 如果先乘后检查，乘法可能已经溢出 |
+| [角色与容量约束](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L86) | 后面只给 Provider 建池，明确指定的角色要和容量一致 | 指定 Proxy 又传 200 GiB 会被拒绝。独立网络路径还检查协议、节点身份和池长上限 |
+| `globalVirtualAddress_ == nullptr` | 避免第二次预留覆盖第一次保存的地址 | 同一个段重复 Reserve 会失败，可对照[这个断言](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L138) |
+| `address != nullptr` | 最后要通过 `*address` 写回结果 | 这里检查的是输出参数本身 |
+| `rankId < rankCnt` | 本地窗口必须落在整个预留范围里 | 四个窗口编号 0 至 3，编号 4 已经指到范围末尾 |
+
+另外有一个容易看错的调用。[PrepareShareMemoryFd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L543) 检查调用方传进来的 `options_.shmFd`。未提供时它直接成功返回。如果提供了，它用 `fstat` 读长度，过小时才 `ftruncate`。Provider 稍后通过 `MapProviderShm` 取得并保存的 `localShmFd_` 是另一处状态。不要看到这个函数名就认定“共享池已经创建完成”。
+
 #### 3.4.2 三个大小，到底各管什么？
 
 接着看 [长度计算与地址预留](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L140)。
@@ -722,6 +754,51 @@ auto gvaInfo = HybmVaManager::GetInstance().AllocReserveGva(
 | `options_.size` | 200 GiB | 0 | 该进程实际贡献的池容量 |
 
 **把 56 位模式单独看。** 打开 `enable56BitsGva` 后，`totalSize` 仍是 800 GiB，传给 [AllocReserveGva](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_va_manager.cpp#L539) 的 `localSize` 变成一个窗口的 200 GiB。此时段跳过下面的整段 mmap，取 `gvaInfo.va[HVM_DVA]` 作为 `localVirtualBase_`。GVA 起点和进程实际映射用的本地基址要分开看。
+
+#### 跟进 AllocReserveGva，为什么会有两个地址槽？
+
+[地址管理器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_va_manager.cpp#L539) 收到 `{totalSize, localSize, ...}` 后，先给本地预留长度加上设备地址预留所需的 padding，再通过 `AllocReserveLvaInner` 找本地范围。前面的 800 GiB 和 200 GiB 指调用参数，管理器内部还会考虑 padding。
+
+```cpp
+uint64_t gva = lva;
+if (options.enable56BitsGva) {
+    uint64_t startAddr = HYBM_56BITS_GVA_START_ADDR;
+    uint64_t endAddr = HYBM_56BITS_GVA_END_ADDR;
+    if (options.scene == HYBM_SCENE_TRANS) {
+        startAddr = HYBM_TRANS_GVA_START_ADDR;
+        endAddr = HYBM_TRANS_GVA_END_ADDR;
+    }
+    uint64_t upperLimit = endAddr - startAddr;
+    if (options.size > upperLimit) {
+        BM_LOG_ERROR("Failed to reserve size:" << options.size << ", upper limit size:" << upperLimit);
+        return result;
+    }
+
+    BM_LOG_DEBUG("enable56BitsGva searching in GVA range " << VaToStr(startAddr) << "-" << VaToStr(endAddr));
+    auto [freeAddr, found] = FindFreeSpace(startAddr, endAddr, options.size, HVM_GVA);
+    if (!found) {
+        BM_LOG_ERROR("AllocReserveGva failed: no free space found for size=" << VaToStr(options.size));
+        return result;
+    }
+    gva = freeAddr;
+}
+
+result.va[HVM_GVA] = gva;
+result.va[t] = lva;
+result.size = options.size;
+result.memType = options.memType;
+reservedMap_[HVM_GVA][result.va[HVM_GVA]] = result;
+// 启用 56 位 GVA 时 lvaSize 与 gvaSize 不一致
+auto lvaResult = result;
+lvaResult.size = localSize;
+reservedMap_[t][lvaResult.va[t]] = lvaResult;
+```
+
+第一句先让 `gva = lva`。普通模式可以用同一数值表示两个起点。若打开 56 位模式，代码还会在另一段范围选择 `freeAddr` 给 GVA。返回时 `result.va[HVM_GVA]` 放全局起点，`result.va[t]` 放本地预留起点，这里的 `t` 是 `HVM_DVA`。`reservedMap_` 中两条记录按各自的长度保存。
+
+这里叫 `HVM_DVA` 的槽位很容易和第四讲的每卡 DVA 混淆。看看传参就能分清。这里拿到的是窗口预留结果，没有逐卡循环，连哪张卡的 `logicId` 都没有传。第四讲 `HalHostRegister` 返回的才是指定设备访问这块池时使用的地址。
+
+再看 [整段 mmap 失败时的代码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L150)。即使地址管理器已经返回范围，实际映射仍可能失败，或者返回的位置和请求位置不符。代码会撤销意外建立的映射，再调 `FreeReserveGva` 释放管理器的预留记录。只处理其中之一，就可能留下另一层状态。
 
 #### 3.4.3 第一次 mmap，为什么一次能预留 800 GiB？
 
@@ -846,6 +923,33 @@ if (localShmFd_ >= 0) {
 
 1. [TryMapMemfd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213) 在开关允许时尝试创建大页 memfd 并映射。成功后记录文件描述符、进程号和共享方式。
 2. memfd 未启用或尝试失败时，段按可用条件选择文件路径，取得文件后交给 [MapFile](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L194)。这条路径也失败时，[Reserve 的错误分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L175) 回收刚预留的地址范围并清理基址。
+
+#### 从 memfd 失败跟到文件映射，中间的 fd 归谁？
+
+先看 [TryMapMemfd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213) 的后半段。
+
+```cpp
+int fd = CreateHugeMemfd(name.c_str(), size);
+if (fd < 0) {
+    return -1;
+}
+if (Map(base, size, fd, interleave) != base) {
+    BM_LOG_WARN("cannot map memfd " << name << " size=" << size << " errno=" << errno << ", falling back to file");
+    close(fd);
+    return -1;
+}
+return fd;
+```
+
+`fd < 0` 表示没有取得可用的文件描述符。另一种失败是已经取得 fd，映射却没有落到请求的 `base`。这时要先关闭这次取得的 fd，再返回 -1。调用方看到负值后，才尝试文件路径。
+
+文件路径上有三个容易跳过的动作。
+
+1. [AcquireProviderShm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1264) 打开目录并加排他锁，串行处理创建文件和接管遗留文件。`make_scope_guard` 在函数退出时关闭目录 fd。这个临时 fd 与留在 `localShmFd_` 里的池文件 fd 用途不同。
+2. [MapFile](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L194) 的 `int &fd` 是引用。Provider 在这里传 `preallocate=false`，所以选 `ftruncate` 设置文件长度。[普通 Host SHM 段的调用](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L363) 传 true，选 `fallocate`。两条路径可以共用映射代码，同时保留这个差别。
+3. 文件操作或映射失败时，`MapFile` 删除路径、关闭 fd 并把调用方的 fd 改为 -1。外层 [Reserve](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L175) 再回收窗口。文件、内核映射和地址管理器里的记录各自有清理位置。
+
+还有一个 `interleave` 参数。[Provider 的条件](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1284) 在启用 Device RDMA 且没有设置性能模式标志时请求 NUMA 交织。[HostShmPool::Map](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L238) 会先查线程已有的内存策略。已有显式策略时沿用它，只有合适时才在允许的 NUMA 节点间临时请求交织。映射完成还要恢复线程策略。若恢复失败，即使 mmap 成功也会尝试撤销映射并报告失败。不能仅凭传了 true 就判断物理页实际按某种分布落下去了。
 
 #### 3.5.3 把两次 mmap 摆到一起
 
@@ -982,6 +1086,18 @@ sliceAddr = localShmBase_         + 0 = B + 400 GiB
 
 两个数现在相同。先别把它们合并为一个概念，下一节我们会看它们分别交给了谁。
 
+#### 再看一眼那句剩余容量检查
+
+```cpp
+const auto limit = provider ? options_.size : options_.maxSize;
+if (size % HYBM_LARGE_PAGE_SIZE != 0UL || allocatedSize_ > limit || size > limit - allocatedSize_) {
+    BM_LOG_ERROR("invalid allocate size: " << size << ", used " << allocatedSize_ << " of " << limit);
+    return BM_INVALID_PARAM;
+}
+```
+
+假设上限为 200 GiB，已用 160 GiB，再申请 64 GiB。先检查 `allocatedSize_ > limit`，成立时短路返回，避免无符号减法下溢。否则安全算出还有 40 GiB，再比较 `64 > 40`。这里的演算用于理解共用检查。对于已经持有切片的 Provider，前面的单池限制会更早拒绝第二次申请。
+
 #### 3.6.3 决定是否重新映射的那几行
 
 打开 [Provider 与融合路径的分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L236)。现在只盯着 `AddVaInfo` 和 `MapSlice` 这两个名字。
@@ -1032,6 +1148,46 @@ slices_.emplace(slice->index_, slice);
 
 这就回答了刚才的疑问。**同一份 200 GiB 共享池，现在有了一份正式的切片记录。** 两个 200 GiB 衡量的是同一块内存的两个状态，不能相加。
 
+<a id="l3-mapslice"></a>
+
+#### 如果走融合路径，MapSlice 具体比 Provider 多干了什么？
+
+把 [MapSlice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L570) 和上面的 Provider 分支并排打开。沿普通融合的 Device RDMA 非零申请往下读。
+
+```cpp
+mapped = AllocMemory(sliceAddr, lvOffset, size, allocMethod);
+if (mapped == MAP_FAILED) {
+    BM_LOG_ERROR("Failed to alloc size:" << size << " addr:" << sliceAddr << " mapped:" << mapped
+                                         << " error:" << errno << ", " << SafeStrError(errno));
+    return BM_ERROR;
+}
+if (options_.shmFd < 0) {
+    LvaShmReservePhysicalMemory(mapped, size);
+}
+```
+
+```cpp
+bool offloadReg = (options_.scene == HYBM_SCENE_OFFLOAD) && (options_.dataOpType & HYBM_DOP_TYPE_HOST_URMA);
+bool needReg = options_.dataOpType & (HYBM_DOP_TYPE_DEVICE_TRANSPORT_MASK | HYBM_DOP_TYPE_MTE);
+bool needDeviceMapping = needReg || offloadReg;
+if (needDeviceMapping) {
+    auto ret = DlHalApi::HalHostRegister(mapped, size, HOST_MEM_MAP_DEV, logicDeviceId_, &dva);
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("register host va failed, ret:" << ret);
+        FreeAllocatedMemory(mapped, size, allocMethod);
+        return BM_ERROR;
+    }
+}
+int ret = HybmVaManager::GetInstance().AddVaInfo({gva, (uint64_t)dva, (uint64_t)mapped, size, HYBM_MEM_TYPE_HOST});
+```
+
+- `mapped` 是引用输出。[AllocMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L631) 根据地址、大小、文件偏移与配置尝试映射。满足条件时先尝试 1 GiB 大页，随后有其他大页、特定 56 位场景的 HAL 分配和受开关或场景限制的普通页路径。`allocMethod` 记录实际用的分配方式，释放时要与取得方式配对。
+- 没有传入共享文件时，[LvaShmReservePhysicalMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L199) 按大页步长写入，并触碰最后一个字节。这一步触发对映射页的实际访问。普通模式 Reserve 时的 `PROT_NONE` 窗口不能直接这样写。
+- `needDeviceMapping` 成立时，段已经知道本地逻辑设备号，调用 `HalHostRegister` 得到 DVA，再把 GVA、DVA、实际映射地址一起交给 `AddVaInfo`。[登记失败](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L620) 时，先按取得状态撤销设备映射，再释放本次分配。
+- 回到 Provider，它早已有了共享池。[Provider 的 AddVaInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L237) 把 DVA 槽填成 0，因为一个槽无法表达后续所有卡分别返回的地址。逐卡映射留到第四讲的 Binding。
+
+因此评审时听到“为什么不把两个分支全部合并”，可以先问这一刻谁拥有映射、谁知道设备号。共用检查和切片构造很自然，强行把两边都送进 `MapSlice` 就会改变 Provider 已经建好池的前提。
+
 ### 3.7 MemSlice 到底是什么？
 
 打开 [hybm_mem_slice.h](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_mem_slice.h#L24)。今天先从这个对象里挑出三个成员。
@@ -1070,6 +1226,15 @@ info.flags =
     segment->GetMemoryType() == HYBM_MEM_TYPE_DEVICE ? transport::REG_MR_FLAG_HBM : transport::REG_MR_FLAG_DRAM;
 if (transportManager_ != nullptr && size > 0 && !(options_.bmDataOpType & HYBM_DOP_TYPE_AIV_SDMA)) {
     ret = transportManager_->RegisterMemoryRegion(info);
+    if (ret != 0) {
+        BM_LOG_ERROR("register memory region allocate failed: " << ret << ", info: " << info);
+        auto res = segment->ReleaseSliceMemory(realSlice);
+        if (res != BM_OK) {
+            BM_LOG_ERROR("failed to release slice memory: " << res);
+        }
+        return ret;
+    }
+}
 ```
 
 这几行可以直接用来回答评审时经常碰到的问题。
@@ -1082,6 +1247,42 @@ if (transportManager_ != nullptr && size > 0 && !(options_.bmDataOpType & HYBM_D
 | `RegisterMemoryRegion` | `transportManager_` | 怎样让选定的传输设备访问这块内存？ |
 
 第二步传入的 `info.addr` 来自 `realSlice->vAddress_`。如果传输注册失败，[错误分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L264) 会请求段释放刚创建的切片，随后把注册错误返回上层。至于四张卡各自要保存什么，我们第四讲再拆。
+
+<a id="l3-id"></a>
+
+#### 给上层返回的 slice，为什么不能直接当作池地址？
+
+顺着 [realSlice->ConvertToId()](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L256) 跟进 [MemSlice::ConvertToId](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_mem_slice.cpp#L30)。
+
+```cpp
+SliceIdUnion idUnion{};
+idUnion.detail.magic_ = magic_;
+idUnion.detail.index_ = index_;
+idUnion.detail.memType_ = memType_;
+idUnion.detail.memPageTblType_ = memPageTblType_;
+idUnion.detail.reserved = 0;
+return idUnion.address;
+```
+
+`realSlice` 是段里保存的 C++ 对象。`slice` 是交给 C 接口的句柄，编码了标记、索引、内存类型和页表类型。看到返回的成员叫 `address` 很容易误会。这里装入的是 ID 的各部分，创建时根本没有把 `vAddress_` 填进去。
+
+第五讲拿这个句柄导出时，[GetMemSlice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L310) 先解出索引查 `slices_`，再用 `ValidateId` 比较完整 ID。找到正确对象后才能读取真正的 GVA、HVA 和长度。这也解释了为什么 `slices_.emplace` 不是可省的记录动作。
+
+#### 注册失败后，释放一份切片和释放整份池分别做什么？
+
+在 [ReleaseSliceMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L755) 看三个动作。
+
+```cpp
+if (slice->size_ != 0U) {
+    HybmVaManager::GetInstance().RemoveOneVaInfo(slice->vAddress_, HVM_HVA);
+}
+exportMap_.erase(slice->index_);
+slices_.erase(pos);
+```
+
+`RemoveOneVaInfo` 删掉地址管理器里的对应关系，`exportMap_.erase` 丢弃旧描述，`slices_.erase` 让这个索引不再指向旧对象。不要从这几行推断整个共享池已经被解除映射，也不要假设这些行重置了所有分配计数。
+
+继续看 [FreeMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L501)。它清理切片和导入映射，判断 Provider 池是否落在整段预留范围内。范围内的映射可随普通模式的整段 `munmap` 一起撤销，范围外的池要单独处理。随后清理池文件、关闭 fd、释放地址管理器记录。这样才能区分“这份切片失效”和“整个段被拆掉”这两个时点。
 
 <a id="l3-diff"></a>
 
@@ -1213,6 +1414,8 @@ if (rank == localRank && offset < localSize && size <= localSize - offset) {
 
 [注册入口](#l4-entry) · [三种地址](#l4-va) · [单卡执行](#l4-card) · [失败回滚](#l4-fail) · [新旧对照](#l4-diff) · [合上代码自测](#l4-test)
 
+**逐行读代码**　[线程切卡与恢复](#l4-context) · [注册结果的构造参数](#l4-result) · [失败状态逐项推导](#l4-states)
+
 <a id="l4-entry"></a>
 
 ### 4.1 先看 Entity 到底交出去几份内存
@@ -1228,6 +1431,15 @@ info.flags =
     segment->GetMemoryType() == HYBM_MEM_TYPE_DEVICE ? transport::REG_MR_FLAG_HBM : transport::REG_MR_FLAG_DRAM;
 if (transportManager_ != nullptr && size > 0 && !(options_.bmDataOpType & HYBM_DOP_TYPE_AIV_SDMA)) {
     ret = transportManager_->RegisterMemoryRegion(info);
+    if (ret != 0) {
+        BM_LOG_ERROR("register memory region allocate failed: " << ret << ", info: " << info);
+        auto res = segment->ReleaseSliceMemory(realSlice);
+        if (res != BM_OK) {
+            BM_LOG_ERROR("failed to release slice memory: " << res);
+        }
+        return ret;
+    }
+}
 ```
 
 请在纸上写出这一笔调用的输入。把这块池的主机起始地址记作 `H`。
@@ -1318,11 +1530,48 @@ for (const auto &[protocol, manager] : transports_) {
         continue;
     }
     Result ret = manager->RegisterMemoryRegion(mr);
+    …
+}
 ```
 
 这里遍历的是 `transports_`，循环变量叫 `protocol` 和 `manager`。如果要求仅注册到 Host 协议，其他协议会被跳过。本例只跟 Device RDMA 这一条，Compose 把请求交给对应管理器。
 
 为什么这个管理器会是 MultiDevice？回到[第二讲的 isProvider 条件](#is-provider)。Device Provider 在 [初始化时设置 allVisibleDevices](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1662)，[OpenTransport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L142) 早已为这个协议创建多卡管理器。到注册时，Entity 无需再询问“我是 Provider 吗”。
+
+#### Compose 为什么也要记一张表？
+
+先把 `registeredProtocols` 和 `mrs_` 这两个名字分开。看 [协议层回滚](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L320) 和 [成功后保存记录](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L331)。
+
+```cpp
+for (auto it = registeredProtocols.rbegin(); it != registeredProtocols.rend(); ++it) {
+    auto rollbackRet = transports_.at(*it)->UnregisterMemoryRegion(mr.addr);
+    if (rollbackRet != BM_OK) {
+        BM_LOG_ERROR("Failed to rollback memory region, protocol: " << *it << ", mr: " << mr
+                                                                    << ", ret: " << rollbackRet);
+    }
+}
+```
+
+成功时再看下面这几行，第一行仍在协议循环中，后面是所有协议都返回成功之后写表的动作。
+
+```cpp
+registeredProtocols.push_back(protocol);
+```
+
+```cpp
+std::unique_lock<std::mutex> uniqueLock{mrsMutex_};
+auto [it, inserted] = mrs_.try_emplace(mr.addr, ComposeMemoryRegion{mr.flags});
+if (!inserted && options_.allVisibleDevices) {
+    ++it->second.references;
+}
+return BM_OK;
+```
+
+`registeredProtocols` 是这次调用的局部数组。假设协议 A 已成功，协议 B 返回失败，Compose 倒序通知 A 撤销本次注册。B 内部哪一张卡失败，要由 B 自己处理。我们在第四讲只选一种设备网络协议，这个两协议例子用来说明通用 Compose 的代码为什么这样写。
+
+`mrs_` 是 Compose 对象的成员。只有适用的协议都成功后才走到这里。[ComposeMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.h#L29) 只记标志和引用数，注销时要知道这个地址当初是否仅给 Host 注册，以及对应记录能否删除。下一层的 `registrations_` 则需要知道每一张卡究竟拿到哪些资源。
+
+有一个容易混淆的标志。`REG_MR_FLAG_DRAM` 说的是内存在主机上。`REG_MR_FLAG_HOST_ONLY` 说的是只交给主机传输协议。池位于主机，设备依然可以通过 Device RDMA 访问它。本例只设置前者，所以循环不会把设备协议过滤掉。
 
 #### 4.3.2 第二层，MultiDevice 遍历设备
 
@@ -1336,6 +1585,8 @@ for (size_t i = 0; i < cards_.size(); ++i) {
     if (ret == BM_OK) {
         continue;
     }
+    …
+}
 ```
 
 这里遍历的是 `cards_`。它在第二讲的 [OpenDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L110) 阶段已经形成，保存了成功打开的卡，并按物理号排序。本例假设四张卡的物理号依次是 0、1、2、3。一般情况下，数组下标 `i`、物理号 `phyId` 和映射用的逻辑号 `logicId` 各有含义，不要把下标直接当硬件编号。
@@ -1343,6 +1594,23 @@ for (size_t i = 0; i < cards_.size(); ++i) {
 把循环展开一次。到 `i = 1` 时，先切到这张卡的上下文，再调用 `entry.bindings[1].Register(card, mr, mapHost)`。切换失败时不会执行这张卡的 Register，代码转到失败分支。
 
 **两层循环怎么记？** Compose 的下标维度是协议。MultiDevice 的下标维度是同一协议下的设备。某个协议在第几张卡失败，只有里面这一层知道。
+
+<a id="l4-context"></a>
+
+#### 把三元表达式展开，当前线程何时切卡、何时回来？
+
+[循环里的这一行](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L261) 在一次表达式中完成两步。按执行顺序展开成等价的阅读示意。
+
+```cpp
+Result ret = BM_ERROR;
+if (ctx.Switch(card.context)) {
+    ret = entry.bindings[i].Register(card, mr, mapHost);
+}
+```
+
+先看 [DeviceContext](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L34) 的三个成员函数。构造时保存进入前的上下文。`Switch` 调用 `SetCurrentContext`，需要刷新设备状态时还要执行 `RefreshCurrentDevice`。任一步失败，这张卡的 Register 都不会被调用。对象离开作用域时，析构逻辑会在有原上下文且当前上下文不同的情况下尝试切回。
+
+为什么失败时也要看这段？以第二张卡失败为例，当前线程可能停在卡 1。回滚卡 0 时先要切到卡 0。全部处理完，调用者还希望线程回到进入循环前使用的设备。**回滚上一张卡**和**恢复调用者原有上下文**是两个动作。
 
 ### 4.4 先读数据结构，搞清楚一份和四份各存在哪里
 
@@ -1407,6 +1675,20 @@ registrations_[H]
 2. 仔细数 `Binding` 的数据成员，只有两个布尔值。**每卡 DVA、MR 句柄和 Key 存在哪里？** 第 4.6 节跟到单卡后端再回答。
 
 注意本节说的 `registrations_` 和后面选卡用的 `routes_` 也有区别。前者按内存地址组织资源，后者按对端 rank 选本地卡。此时还没见到远端 Proxy，注册已经可以完成。
+
+#### 把 try_emplace、引用和数组下标连起来读
+
+```cpp
+std::unique_lock<std::shared_mutex> lock(mutex_);
+auto [it, inserted] = registrations_.try_emplace(mr.addr);
+auto &entry = it->second;
+```
+
+`try_emplace(mr.addr)` 返回一对值。`it` 指向 H 的那条记录，`inserted` 只回答“这条记录是不是本次新建的”。`auto &entry = it->second` 取的是原记录的引用，后面对 `references` 和 `bindings` 的修改会留下来。若这里漏掉引用符号，改动会发生在一个副本里。
+
+新建时 [references 的成员初值](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.h#L71) 就是 1，`resize(cards_.size())` 为每张卡建一个默认 Binding，两个 bool 由 `{}` 初始化为 false。假如可用卡的物理号是 1 和 3，数组也只需要两个元素。`bindings[1]` 对应 `cards_[1]`，在这个例子中它代表物理卡 3。调用 HAL 时继续使用该对象的 `logicId`。
+
+这也解释了为什么 [写锁](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L236) 要把查表、创建、逐卡处理和失败回滚包在同一操作内。在成功返回前，刚建好的记录可能只有前两张卡完成。另一笔使用同一把锁的注册不能此时把它当成已完成的结果复用。
 
 <a id="l4-card"></a>
 
@@ -1488,6 +1770,12 @@ addr = mr.deviceVa != 0 ? mr.deviceVa : HybmVaManager::GetInstance().TransformVa
 
 上层给了 `deviceVa` 就优先使用它。没有给时，再从地址管理器查已有转换关系。回到卡 1 的例子，上层已经给了 D1，后端就用 D1 填写传给硬件的 `info.addr`。
 
+#### 单卡分支已经查到 DVA，为什么没有写回 mr.deviceVa？
+
+回头看 [单卡优化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L254)。局部变量 `dva` 只参与设置 `mapHost`，没有写进原请求。若 `TransformVa` 已能得到有效结果，Binding 会跳过新建映射，`mapped` 保持 false。走到原生 RDMA 的 `ConvertHccpMrInfo` 时，由于 `mr.deviceVa` 还是 0，后端再从地址管理器查询已有映射。
+
+两次查询解决的问题不同。上层要决定“这张卡是否需要我来建立和释放映射”，下层要获得“这次提交给 RDMA 的具体地址”。即使最终注册成功，这种情形的 Binding 仍是 `mapped=false, registered=true`。释放时只能撤销 MR。
+
 #### 4.6.2 注册结果到底存在哪一层？
 
 把 [单卡注册的成功路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L264) 摘出来。
@@ -1526,6 +1814,22 @@ registerMRS_.emplace(mr.addr, result);
 **四个相同的 H 为什么不会互相覆盖？** 因为这里有四个单卡管理器实例，它们各自有一张 `registerMRS_` 表。用 H 去哪个实例查，决定了拿到哪张卡的结果。
 
 这也解释了为什么多卡层能继续保持简单。它需要知道每张卡欠哪些释放动作，具体 MR 句柄和协议字段由原有单卡实现保存。上面用的是原生 RDMA 作为例子，不要把这张表的字段直接套到 URMA 或 HCOMM 的实现上。
+
+<a id="l4-result"></a>
+
+#### 具体跟一次构造函数，防止把 DVA 和 size 看反
+
+[RegMemResult 的构造](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L275) 使用了花括号，但这里有[六参数构造函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/device_qp_common.h#L52)。不要直接按声明顺序数到第二个成员就断定它是长度。
+
+```cpp
+RegMemResult(uint64_t addr, uint64_t regAddr, uint64_t sz, void *hd, uint32_t lk, uint32_t rk)
+    : type{TT_HCCP}, address(addr), size(sz), regAddress{regAddr}, mrHandle(hd), lkey(lk), rkey(rk)
+{}
+```
+
+代入卡 1。第一个参数 `mr.addr` 写进 `address`，值为 H。第二个参数 `info.addr` 写进 `regAddress`，值为 D1。第三个参数才是 `size`。`mrHandle` 用于本机注销，`lkey` 和 `rkey` 服务于通信。再走到 [注销入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L284)，上层传入 H 查表，后端取出 `mrHandle` 给 `RaDeregisterMR`，成功才删除这条记录。
+
+把本地表的这两个字段记住。第五讲原生 RDMA 导出的是记录副本，副本的 `address` 可更新为 GVA。它不会因此把本机注册表的键改成 GVA，也不会把 `regAddress` 一起改成 GVA。
 
 <a id="l4-fail"></a>
 
@@ -1625,6 +1929,21 @@ EXPECT_EQ(unmapped.size(), 2U);
 
 再向外看一层。多卡管理器负责本协议下各张卡的回滚。[Compose](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L320) 负责撤销本轮此前已成功注册的其他协议。[Entity](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L264) 收到注册失败后，请求段释放刚刚创建的切片。每层处理自己拿到的资源。
 
+<a id="l4-states"></a>
+
+#### 失败发生在不同位置，逐行算出还欠哪些释放动作
+
+| 中断点 | mapped | registered | 此 Binding 下一次 Release 应做什么 |
+| --- | --- | --- | --- |
+| 切换上下文失败，尚未进入 Register | false | false | 两步都跳过 |
+| `HalHostRegister` 失败 | false | false | 两步都跳过，之前成功的卡仍须回滚 |
+| 本层映射成功，MR 注册失败 | true | false | 只解除设备映射 |
+| 借用已有映射，MR 注册成功 | false | true | 只注销 MR |
+| 本层取得映射和 MR，注销 MR 失败 | true | true | 先重试注销，成功后才能解映射 |
+| MR 注销成功，解映射失败 | true | false | 仅重试未完成的解映射 |
+
+观察这张表，第三行和最后一行的来路完全不同，下一步却相同。`Binding` 只需记录尚未释放的资源，就足以决定下一次如何清理。
+
 ### 4.8 同一份池第二次调用 Register，会再注册四次吗？
 
 这是一道独立的问题。第三讲讲过，Provider 已经持有切片时，不能再向段申请第二份池切片。现在讨论的是传输层再次收到相同区域的注册请求。两个操作发生在不同的层次。
@@ -1662,6 +1981,32 @@ if (!inserted) {
 
 - [调用者已经传入有效 deviceVa](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2004)。两张卡的后端都收到这个地址，Binding 没有申请新映射，因此也不会额外解映射。
 - [第二张卡第一次注销失败](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2014)。测试显式再次调用注销。第一张卡已完成，累计注销一次。第二张卡重试后累计调用两次。另一个[解映射失败的测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2027)还验证了已注销的 MR 不会被重复注销。
+
+#### 注销、失败回滚、关闭设备，为什么有三种写法？
+
+| 入口 | 此时已经发生了什么 | 代码为什么这样走 |
+| --- | --- | --- |
+| [注册途中失败](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L266) | 当前卡可能只完成了映射，之前若干卡已成功 | 先释放当前卡，再倒序回滚前面的卡。途中若有失败仍继续尝试之前的卡 |
+| [正常注销一个地址](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L282) | 该地址可能仍有别的使用者 | 先减引用。最后一份才通过 [ForEachCard](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L155) 逐卡释放。它遇到首个错误就返回，保留记录以便后续清理 |
+| [关闭整个设备集合](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L169) | 要停止所有卡，可能持有多个地址 | 先让当前单卡后端 CloseDevice，成功后逐地址处理这一张卡拥有的映射 |
+
+最后一行尤其容易读错。看它为何先写 `registered = false`。
+
+```cpp
+auto status = card.manager->CloseDevice();
+if (status != BM_OK) {
+    return status;
+}
+for (auto &[addr, entry] : registrations_) {
+    auto &binding = entry.bindings[i];
+    binding.registered = false;
+    if (binding.Release(card, addr) != BM_OK) {
+        return BM_ERROR;
+    }
+}
+```
+
+这个分支以单卡后端成功关闭为前提，随后把该卡的 MR 标记清掉，避免再让已经关闭的后端按地址执行一次注销。`Release` 仍会根据 `mapped` 撤销本层建立的映射。[三张表的清空](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L189) 发生在整轮关闭成功之后。[CloseOnlyUnmapsCardOwnedMappings](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2047) 同时使用一份自建映射和一份外部给定 DVA 的请求，正好用来检查这条边界。
 
 <a id="l4-diff"></a>
 
@@ -1729,4 +2074,636 @@ Entity::AllocLocalMemory
 
 ---
 
-**下一讲的入口**　回到 [切片导出](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L131) 和 [实体导出](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L205)，再看 [GetPrivateData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308) 与 [QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333)。四张卡有四套设备信息和访问凭据，为什么对外依然是一个 rank、一份池切片？Proxy 没有池切片，又会导出什么？
+**继续阅读**　[第五讲 · 从两次导出走到 Join](#lesson-5)
+
+<a id="lesson-5"></a>
+
+## 第五讲 · Export 怎样把四张卡、一个池和一个 rank 讲给对端？
+
+上一讲最后，Provider 2 的四张卡各自完成了注册。假如你现在是另一台机器上的 Proxy 1，要写入这份池，先回答三个问题。
+
+1. Provider 2 有哪些设备可以和我建立连接？
+2. 它贡献的池从哪里开始，允许访问的长度有多大？
+3. 选定一张卡以后，怎样拿到与这张卡匹配的注册信息？
+
+这三个问题会带我们读完两次 `hybm_export`。本讲继续对照 `master 86e4ccd5` 和 `refac c27a073a`，对应离线导读第 **09 至 12** 个阅读点。沿用纯 DRAM、一个 Device RDMA 协议、一个池切片的例子。协议细节选原生 RDMA 后端。
+
+[两次调用](#l5-start) · [池的描述](#l5-slice) · [逐卡 Key](#l5-key) · [实体与卡表](#l5-entity) · [手算单测](#l5-example) · [Join 接手](#l5-join) · [新旧对照](#l5-diff)
+
+<a id="l5-start"></a>
+
+### 5.1 先停在 BM 创建完成、尚未 Join 的位置
+
+假设我们能在这个时刻检查两个进程的成员。业务数据还没有开始传输。
+
+| 看哪个成员 | Provider 2，有 4 张可用卡 | Proxy 1，绑定 1 张卡 |
+| --- | --- | --- |
+| `slices_`，BM 保存的本地切片句柄 | 1 个 | 0 个 |
+| `sliceInfos_`，供交换的切片描述 | 1 条，内部带 4 段设备 Key | 0 条 |
+| `entityInfo_`，供交换的实体描述 | 1 份，内部可携带 4 张卡的端点 | 1 份，描述本机通信端点 |
+| 此刻对端是否已因此拿到内容 | 尚未提交本次 Join | 尚未提交本次 Join |
+
+先把这个表画出来，再开始找代码。**卡的数量改变描述里面的内容，池切片的数量决定本例有几条切片描述。**
+
+#### 5.1.1 为什么代码里先导出切片？
+
+在 [SmemBmEntry::AllocDramMem](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L122) 里，先把成功路径的几行放在一起。
+
+```cpp
+auto slice = hybm_alloc_local_memory(entity, HYBM_MEM_TYPE_HOST, options.hostVASpace, flags);
+slices_.push_back(slice);
+hybm_exchange_info dramSliceInfo{};
+auto ret = hybm_export(entity, slice, flags, &dramSliceInfo);
+sliceInfos_.push_back(dramSliceInfo);
+realDRAMSize_ = options.hostVASpace;
+```
+
+- `hybm_alloc_local_memory` 返回时，第四讲的同步注册已经成功。现在才有可以查询的注册记录。
+- `slices_.push_back(slice)` 保存本进程管理资源要用的句柄。这个句柄用来找对象，不能直接交给另一个进程解引用。
+- `hybm_export` 根据句柄找到真实切片，把可交换的内容写进 `dramSliceInfo`。
+- `sliceInfos_.push_back(...)` 存下这份交换结果。`realDRAMSize_` 记录本次实际贡献的大小。切片导出失败时，[错误分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L132) 返回错误，不能当作已有一份可用的描述继续 Join。
+
+返回外层的 [SmemBmEntry::Initialize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L198) 后，再执行第二次导出。
+
+```cpp
+ret = AllocDramMem(entity, options, flags);
+if (ret != SM_OK) {
+    SM_LOG_ERROR("alloc dram mem failed, result: " << ret);
+    break;
+}
+
+bzero(&entityInfo_, sizeof(hybm_exchange_info));
+ret = hybm_export(entity, nullptr, HYBM_FLAG_EXPORT_ENTITY, &entityInfo_);
+```
+
+若 `AllocDramMem` 失败，实际代码会中断创建。成功时先清空输出结构，再请求实体导出。Proxy 在 [零容量分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L111) 已经成功返回，所以跳过了前一次切片导出，仍会走到这一次。
+
+#### 5.1.2 是不是传 nullptr 就代表实体？
+
+带着这个猜测看 [hybm_export](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/hybm_big_mem_entry.cpp#L165)。把两条调用和分支条件放在一起。
+
+```cpp
+ExchangeInfoWriter writer(exInfo);
+if ((flags & HYBM_FLAG_EXPORT_ENTITY) != 0) {
+    auto ret = entity->ExportEntityExchangeInfo(writer, 0);
+    if (ret != 0) {
+        BM_LOG_ERROR("export entity data failed: " << ret);
+        hybm_export_info_free(exInfo);
+        return ret;
+    }
+} else {
+    auto ret = entity->ExportSliceExchangeInfo(slice, writer, flags);
+    if (ret != 0) {
+        BM_LOG_ERROR("export slices: " << slice << " failed: " << ret);
+        hybm_export_info_free(exInfo);
+        return ret;
+    }
+}
+```
+
+直接决定分支的是 `flags & HYBM_FLAG_EXPORT_ENTITY`。位标记命中时根本不需要一个具体切片，因此 BM 在该位置传 `nullptr`。如果只把切片换成空值却没设置标记，代码仍会进入切片路径，找不到切片就会失败。
+
+注意实体分支还把 0 传给了下层。这个标记在这里已经完成分流职责。要判断一次调用经过哪条路径，断点就打在第 173 行。
+
+#### 5.1.3 writer 为什么没有 return 一大串字节？
+
+`ExchangeInfoWriter writer(exInfo)` 用的是调用者给出的结果对象。[构造函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_ex_info_transfer.h#L172) 把 `desc` 置空、`descLen` 置零。每次 [Append](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_ex_info_transfer.h#L183) 把新增内容接在已有字节之后，并更新输出对象。函数返回值只表示操作状态，真正的结果在 `exInfo` 里。
+
+如果写入的是一个 vector，[对应重载](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_ex_info_transfer.h#L218) 先写元素个数，再写元素本身。
+
+```cpp
+auto count = static_cast<uint32_t>(items.size());
+int ret = Append(count);
+if (ret != 0 || count == 0U) {
+    return ret;
+}
+return Append(reinterpret_cast<const void *>(items.data()), count * sizeof(ElementType));
+```
+
+这里 `count` 是元素数。若有 5 个 `uint64_t`，数据部分就是 40 字节，另外还有一个 `uint32_t` 的个数字段。`descLen` 的单位是字节。后面读多卡格式会反复用到这个区别。
+
+导出失败时 C 接口调用 [hybm_export_info_free](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/hybm_big_mem_entry.cpp#L153) 清理结果。成功后描述保存在 BM 对象里，[Uninitialize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L265) 释放切片描述和实体描述。这里复制的是描述数据，200 GiB 的业务池留在原处。
+
+<a id="l5-slice"></a>
+
+### 5.2 切片导出上半段，内存段先把池的范围讲清楚
+
+沿第一次调用进入 [ExportSliceExchangeInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L593)。先看简化后的职责图。
+
+```text
+slice 句柄
+  ↓ GetMemSlice
+realSlice，拿到 GVA、HVA、size
+  ├─ currentSegment->Export → HostExportInfo → 先追加到 desc
+  └─ ResolveSliceTransportKey → 传输 Key → 再追加到 desc
+```
+
+#### 5.2.1 为何还要查一次 slices_？
+
+第三讲见过 `ConvertToId`。传入的 ID 只包含索引和校验所需信息。[Entity](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L605) 如果有 HBM 段会先尝试该段，本例直接看 DRAM。
+
+```cpp
+if (realSlice == nullptr && dramSegment_ != nullptr) {
+    realSlice = dramSegment_->GetMemSlice(slice);
+    currentSegment = dramSegment_;
+}
+if (realSlice == nullptr) {
+    BM_LOG_ERROR("cannot find input slice for export.");
+    return BM_INVALID_PARAM;
+}
+
+auto ret = currentSegment->Export(realSlice, info);
+```
+
+`realSlice` 保存要导出的内存对象，`currentSegment` 保存谁能解释这个对象。[GetMemSlice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L310) 解出索引、查表并校验完整句柄。没找到就返回错误。后面的 `Export` 会用本段的共享池状态，所以除了切片本身，还得找到正确的段。
+
+#### 5.2.2 HostExportInfo 里哪些字段值得读？
+
+在 [HybmConnBasedSegment::Export](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L258) 先确认切片属于当前段、当前对象匹配，并拒绝 Proxy 导出自有切片。成功后先看 [exportMap_](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L274) 是否已有这份段描述。未命中才组装下面的字段。
+
+```cpp
+HostExportInfo info;
+info.gva = slice->gva_;
+info.sliceIndex = static_cast<uint32_t>(slice->index_);
+info.rankId = options_.rankId;
+info.size = slice->size_;
+info.pageTblType = MEM_PT_TYPE_SVM;
+info.memSegType = HYBM_MST_DRAM;
+info.exchangeType = HYBM_INFO_EXG_IN_NODE;
+info.deviceId = static_cast<uint16_t>(options_.devId);
+const int32_t localPhy = devicePhyId_ >= 0 ? devicePhyId_ : static_cast<int32_t>(options_.devId);
+info.phyDevId = clusterRole_ == HYBM_CLUSTER_ROLE_PROVIDER ? 0U : static_cast<uint16_t>(localPhy);
+info.identity = selfIdentity_;
+info.shmMode = static_cast<uint32_t>(providerShmMode_);
+info.memfdPid = static_cast<int32_t>(providerShmPid_);
+info.memfdFd = IsProviderMemfd() ? localShmFd_ : -1;
+auto ret = LiteralExInfoTranslater<HostExportInfo>{}.Serialize(info, exInfo);
+```
+
+不要按成员声明顺序死记，换成接收方会问的问题。
+
+| 对端想知道什么 | 对应字段 | Provider 2 的例子 |
+| --- | --- | --- |
+| 这块数据归谁？ | `rankId`、`sliceIndex` | 归 rank 2，本例第一份切片索引 0 |
+| 在哪里，能访问多大？ | `gva`、`size` | `B + 400 GiB` 起，长度 200 GiB。若只分到 128 GiB，导出的就是 128 GiB |
+| 用哪个段解释？ | `magic`、`version`、`memSegType`、`pageTblType` | [结构默认值](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.h#L33) 给出 DRAM 标识和版本，段类型写 `HYBM_MST_DRAM` |
+| 是否有同机共享的条件？ | `identity`、`shmMode`、`memfdPid`、`memfdFd` | 节点身份用于判断同机，后端类型决定后续按文件还是 memfd 路径打开 |
+| 这里的 `phyDevId` 就是通信选卡结果吗？ | Provider 分支将它写为 0 | 这里只描述池。真正的多卡端点在实体的传输私有数据里 |
+
+`memfdFd` 有个细节。进程 A 的 fd 数字不能直接拿来当进程 B 中已经打开的 fd。memfd 模式下，对端需要结合进程号和 fd 找到对应文件再打开。文件模式这里填 -1。也不能只凭 `exchangeType` 的名字认定两端已经同机或映射完成。
+
+#### 5.2.3 这里的 string 装的是可以打印的文本吗？
+
+点开 [LiteralExInfoTranslater::Serialize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_ex_info_transfer.h#L36)。
+
+```cpp
+BM_LOG_DEBUG("serialize data length = " << sizeof(DataType));
+info = std::string(reinterpret_cast<const char *>(&d), sizeof(DataType));
+return 0;
+```
+
+它按 `sizeof(DataType)` 复制对象的二进制内容。中间出现零字节也属于有效内容。因此后面用 `info.data(), info.size()` 追加，不能用字符串结束符计算实际长度。[反序列化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L334) 时还要检查精确长度。
+
+回到 [Entity 的写入位置](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L625)。
+
+```cpp
+if (info.size() >= sizeof(exportMagic)) {
+    std::memcpy(&exportMagic, info.data(), sizeof(exportMagic));
+}
+ret = desc.Append(info.data(), info.size());
+```
+
+前 8 字节的 magic 用于识别描述类型。读到这里可能会问，下面 `SliceExportTransportKey{exportMagic, ...}` 会不会再写一遍 magic？去看 [它的构造函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.h#L44) 和 [实际追加函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L480)。本版本的构造函数接收 `mag`，但没有把它另存为成员。尾部依次写 rank、保留字段、地址、Key 数组。画格式图时别多画一个 magic。
+
+还有个容易误读的缓存。`exportMap_` 命中只会让 `currentSegment->Export` 提前返回这段二进制内容。它的调用者 `ExportSliceExchangeInfo` 仍会继续处理传输 Key。
+
+<a id="l5-key"></a>
+
+### 5.3 切片导出下半段，四张卡的注册结果怎样拿出来？
+
+#### 5.3.1 为什么用 HVA 查，最终却写 GVA？
+
+[Entity](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L634) 先把 `realSlice->gva_` 和本地 rank 写进 `transportKey`，再检查是否存在传输管理器且没有使用 AIV SDMA 这条例外路径。
+
+```cpp
+SliceExportTransportKey transportKey{exportMagic, options_.rankId, realSlice->gva_};
+const bool hasSliceTransport = transportManager_ != nullptr && !(options_.bmDataOpType & HYBM_DOP_TYPE_AIV_SDMA);
+ret = ResolveSliceTransportKey(realSlice, hasSliceTransport, transportKey);
+if (ret != BM_OK) {
+    return ret;
+}
+if (hasSliceTransport) {
+    ret = AppendSliceTransportKey(desc, transportKey);
+    if (ret != 0) {
+        BM_LOG_ERROR("append transport key failed: " << ret);
+        return ret;
+    }
+}
+```
+
+现在进入 [ResolveSliceTransportKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L564)。把 `hasSliceTransport` 为真且切片非空时最关键的三次取值放在一起。
+
+```cpp
+auto ret = transportManager_->QueryMemoryKey(realSlice->vAddress_, transportKey.key);
+    const uint64_t sliceGva = realSlice->gva_;
+        transportManager_->UpdateMemoryKey(transportKey.key,
+                                           reinterpret_cast<void *>(static_cast<uintptr_t>(sliceGva)));
+```
+
+| 时刻 | 使用哪个地址 | 为什么 |
+| --- | --- | --- |
+| 本机查注册记录 | `realSlice->vAddress_`，记作 H | 第四讲单卡表就是以 H 为查找键 |
+| 描述这块池 | `realSlice->gva_`，记作 G | 对端按全局窗口定位这份切片 |
+| 在具体设备上执行访问 | 每张卡的 `regAddress`，如 D0、D1 | 必须与注册时对应卡使用的地址一致 |
+
+请求按 [Compose::QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L375) → [MultiDevice::QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333) → [原生 RDMA::QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L325) 往下传。同一个 H 最终分别交给各个单卡实例。
+
+#### 5.3.2 打开最里面一层，Key 到底只是 rkey 吗？
+
+```cpp
+auto pos = registerMRS_.lower_bound(addr);
+if (pos == registerMRS_.end() || pos->first + pos->second.size <= addr) {
+    BM_LOG_ERROR("input address not register, addr:" << std::hex << addr);
+    return BM_INVALID_PARAM;
+}
+
+RegMemResult deviceKey = pos->second;
+uint64_t gva = HybmVaManager::GetInstance().TransformVa(deviceKey.address, HVM_HVA, HVM_GVA);
+deviceKey.address = (gva != 0 && gva != HVM_INVALID_VA) ? gva : deviceKey.address;
+deviceKey.notifyAddr = notifyInfo_.srcAddr;
+deviceKey.notifyRkey = notifyInfo_.srcRkey;
+
+WriteStructToKey(deviceKey, key);
+```
+
+依次看这四处容易跳过去的代码。
+
+1. `lower_bound(addr)` 用的 [MemoryRegionMap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/device_qp_common.h#L57) 按 `std::greater` 降序排列。因此查找得到的是起点不大于目标地址的候选项。再用末尾检查排除地址已经落在记录范围之外的情况。对于本例的 H，查到注册时的起点。
+2. `RegMemResult deviceKey = pos->second` 复制了一份结果。后面改的是这份副本。本地注册表仍以 H 为键，后续注销仍然能找到原记录。
+3. `TransformVa` 尝试把副本中的主机地址换成 GVA。成功时用转换结果，否则先保留原值。随后填充本后端的通知地址和通知 Key。
+4. [WriteStructToKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L162) 把这份结构按字节写入 `TransportMemoryKey`。原生 RDMA 的这个 Key 比单独的 `rkey` 包含更多信息。其他后端可定义各自内容，不能用一个固定字段表解释所有协议。
+
+回到上层，若切片自身已有非零 GVA，[Compose::UpdateMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L402) 会拆出不同协议的数据，[MultiDevice::UpdateMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L350) 再逐卡取出对应部分。[原生 RDMA 的更新](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L346) 把 `deviceKey.address` 设为传入的切片 GVA，再写回这一段，保留各卡自己的 `regAddress`。它不调用 `RaRegisterMR`，没有重复注册。
+
+这里是一个很实用的检查方法。沿卡 1 追踪同一份记录，记下动作前后的两个字段。
+
+```text
+本机注册表 registerMRS_[H]    address = H      regAddress = D1
+查询得到的副本                 address = G 或 H  regAddress = D1
+按非零切片 GVA 更新后          address = G      regAddress = D1
+本机注册表仍然保留             address = H      regAddress = D1
+```
+
+#### 5.3.3 卡 1 查询失败，能不能先发其余三张卡的 Key？
+
+[逐卡查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L338) 只要某个单卡后端返回错误，本轮查询就返回失败。[Device 协议分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L381) 把错误继续往上传。[ResolveSliceTransportKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L570) 在独立部署下直接返回错误，避免导出不完整的池访问描述。相同位置的非独立路径会告警并将 Key 置空。这里讲的是本例的 Device 查询失败，Host 协议分支还有独立处理。
+
+如果把卡 1 的部分直接删掉，后续按顺序读取时就会错位。下面手工把这组数据拼起来，你会看到原因。
+
+### 5.4 从单张卡的 Key，拼成一条切片描述
+
+先确定长度单位。[TransportMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L107) 内部是 `vector<uint64_t>`。[WordCount()](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L132) 返回元素数，`ByteSize()` 返回字节数。1 个 word 占 8 字节。
+
+```cpp
+Result MultiDeviceTransportManager::QueryMemoryKey(uint64_t addr, TransportMemoryKey &key)
+{
+    key.keys.clear();
+    return ForEachCard(__func__, [&](const Card &card, size_t) {
+        TransportMemoryKey part;
+        auto ret = card.manager->QueryMemoryKey(addr, part);
+        if (ret != BM_OK) {
+            return ret;
+        }
+        if (cards_.size() > 1) {
+            key.keys.push_back(part.WordCount());
+        }
+        key.keys.insert(key.keys.end(), part.keys.begin(), part.keys.end());
+        return ret;
+    });
+}
+```
+
+在纸上画一个空数组。`key.keys.clear()` 先清掉上一次内容。`ForEachCard` 按 `cards_` 的次序访问每张卡。`part` 只装当前卡的结果。多卡时先追加这一段的 word 数，再追加内容。卡的协议数据可以有不同长度，因此不能靠均分猜边界。
+
+```text
+MultiDevice 返回的 Device 数据
+[长度0, K0..., 长度1, K1..., 长度2, K2..., 长度3, K3...]
+
+Compose 合并后的数组
+[Device 总 word 数, Host 总 word 数, Device 数据..., Host 数据...]
+
+Entity 最终写入这一条切片描述
+[HostExportInfo][rankId][reserved][address][数组元素个数][Compose 合并后的数组]
+```
+
+中间一层可以看 [WriteDeviceMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L179)。前两个位置记录不同协议的长度。本例没有 Host 数据，第二个位置是 0。最外层的元素个数由 writer 在写 vector 时补上。这三个长度分别回答“一张卡占多长”“整个协议占多长”“整个数组有多少元素”。
+
+如果只有一张可用卡，多卡管理器直接追加单卡结果，不添加逐卡长度前缀。Compose 层的协议长度仍然存在。**判断数据格式要看实际可用卡数，不能只看进程叫不叫 Provider。**
+
+<a id="l5-entity"></a>
+
+### 5.5 第二次导出，实体里究竟放什么？
+
+回到 `SmemBmEntry::Initialize`。Provider 已经有了池描述和访问所需的 Key。假如只把这份切片描述发出去，对端能知道四段 Key 各自对应什么物理卡、哪张网卡吗？
+
+再看一遍 5.4 的数组。里面有长度和内容，没有逐段标注物理卡号。所以还要看另一份描述。
+
+#### 5.5.1 先看 Entity 层的固定信息
+
+打开 [ExportEntityExchangeInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L497)，然后对照 [EntityExportInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.h#L30)。
+
+```cpp
+struct EntityExportInfo {
+    uint64_t magic{ENTITY_EXPORT_INFO_MAGIC};
+    uint32_t rankId{0};
+    uint16_t phyDevId{0};
+    char nic[64]{};
+    uint32_t layerCount{0};
+    hybm_data_op_type layers[EXPORT_INFO_MAX_LAYER_COUNT]{};
+    uint32_t superPodId{0xFFFFFFFFU};
+    uint32_t serverId{0x3FFU};
+    int32_t devicePhyId{-1};
+    transport::TransportPrivateData transportPrivateData{};
+
+    int AppendTo(ExchangeInfoWriter &desc) const;
+};
+```
+
+| 字段 | 写入时在做什么 | 下一位使用者 |
+| --- | --- | --- |
+| `magic`、`rankId` | 辨别描述类别、标识组内成员 | 导入端按 rank 组织对端 |
+| `layerCount`、`layers` | 读取本 rank 的协议分层，检查层数上限 | [ImportForLayerProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L784) 检查层数并交给 TagManager |
+| `superPodId`、`serverId`、`devicePhyId` | 取得本地物理拓扑 | [SetRankTopology](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L805) 用来记录对端拓扑 |
+| `nic`、`phyDevId` | 保存传输侧提供的网卡与物理设备标识 | 准备通信时使用，多卡细节还要继续读私有数据 |
+| `transportPrivateData` | 收集协议后端的端点信息 | Transport 解析每个端点、匹配卡对 |
+
+这里有两个很像的字段。`devicePhyId` 跟 `superPodId` 和 `serverId` 一起由 [GetLocalPhysicalInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L517) 填写。`phyDevId` 先取本地值，传输层返回有效物理号时再被覆盖。不要只看一个标量就认为整台 Provider 只有一张卡。
+
+```cpp
+    const auto privateData = transportManager_->GetPrivateData();
+    if (privateData.phyDevId != UINT32_MAX) {
+        exportInfo.phyDevId = static_cast<uint16_t>(privateData.phyDevId);
+    }
+    exportInfo.transportPrivateData = privateData;
+auto ret = exportInfo.AppendTo(desc);
+```
+
+最后由 [AppendTo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L447) 按顺序把实体字段以及私有 IP 和 Key 数组写到 writer。打开对应的 [ReadEntityExportInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L465) 能看到接收端按相同次序读取。对本讲纯 DRAM 的 BM 场景，[没有 HBM 段时](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L540) 可以成功返回。不能把 TRANS 场景要求 HBM 段的分支照搬到这里。
+
+#### 5.5.2 为什么实体里也出现一个 key？
+
+这是本讲最容易混淆的地方。两种数据都用了名为 `key` 的字段，也都可以用 `TransportMemoryKey` 承载。区分它们最简单的办法是看生成它们的函数是否需要某个池的地址。
+
+| 调用 | 必须先指定哪块池吗？ | 这次描述的对象 |
+| --- | --- | --- |
+| `GetPrivateData()` | 不需要 | 这个通信端点的协议私有信息 |
+| `QueryMemoryKey(H, part)` | 需要本机的注册地址 H | 指定内存区域在当前卡上的注册结果 |
+
+以 [原生 RDMA 的 GetPrivateData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L1241) 为例，在默认场景且通知地址有效时，它写入的是 `RdmaNotifyKey`。这解释了为什么没有池的 Proxy 也可以带通信私有数据。端点私有数据为空，也不能直接判定该端点没有对应的池 Key。
+
+### 5.6 四张卡怎样放进一个实体？
+
+[Compose::GetPrivateData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L913) 在本讲的纯设备协议场景会进入 Device 管理器。先看 [MultiDevice 的第一个判断](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308)。
+
+```cpp
+if (cards_.size() == 1) {
+    auto data = cards_.front().manager->GetPrivateData();
+    data.phyDevId = cards_.front().phyId;
+    return data;
+}
+```
+
+只打开一张卡时，沿用单卡后端返回的私有数据并补上实际物理号。对端不需要拆一张只有一个元素的卡表。
+
+多张卡时，先读 [Endpoint 的定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L26)。
+
+```cpp
+constexpr uint64_t CARD_LIST = 0x4D46434152445301ULL;
+struct Endpoint {
+    uint32_t phyId;
+    uint32_t words;
+    char nic[64];
+    char ip[128];
+};
+```
+
+`CARD_LIST` 放在整个私有数组开头，标识后面是一串多卡记录。`Endpoint::words` 是**这个端点后面那段私有数据**的长度。这里还没有在说内存切片的 MR。
+
+```cpp
+TransportPrivateData data{};
+data.phyDevId = cards_.front().phyId;
+auto &words = data.key.keys;
+words.push_back(CARD_LIST);
+for (const auto &card : cards_) {
+    auto payload = card.manager->GetPrivateData();
+    const auto &nic = card.manager->GetNic();
+    Endpoint desc{card.phyId, static_cast<uint32_t>(payload.key.keys.size()), {}, {}};
+    std::copy_n(nic.data(), std::min(nic.size(), sizeof(desc.nic) - 1), desc.nic);
+    std::memcpy(desc.ip, payload.ip, sizeof(desc.ip));
+    auto offset = words.size();
+    words.resize(offset + sizeof(desc) / sizeof(uint64_t));
+    std::memcpy(words.data() + offset, &desc, sizeof(desc));
+    words.insert(words.end(), payload.key.keys.begin(), payload.key.keys.end());
+}
+```
+
+把循环拆成四个动作。
+
+1. `auto &words = data.key.keys` 直接引用待返回的数组。往 `words` 写入的内容将随 `data` 一起返回。
+2. `GetPrivateData` 和 `GetNic` 都向当前这张卡的单卡管理器取值。`Endpoint desc` 记录它的物理号、私有数据长度、网卡名与 IP。
+3. `offset = words.size()` 先记追加前的位置，再 `resize` 为固定头腾出空间。`memcpy` 把头放在刚腾出的连续区域，写入的字节数为 `sizeof(desc)`。
+4. `insert` 把变长的协议私有数据接在头后面，然后才处理下一张卡。即使私有数据长度为 0，端点头仍然有物理号和网卡等信息。
+
+假设四张可用卡的物理号是 0、2、5、7，按 [OpenDevice 最后排序的结果](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L150) 排列。今天故意选不连续的编号。
+
+```text
+数组下标                         0             1             2             3
+cards_[i].phyId                 0             2             5             7
+实体里的卡表       CARD_LIST | 端点0+私有0 | 端点2+私有2 | 端点5+私有5 | 端点7+私有7
+切片里的设备 Key              | 长度+K0     | 长度+K2     | 长度+K5     | 长度+K7
+```
+
+图里的 K5 表示物理卡 5 的注册结果。选中物理号 5，要取下标 2 的第三段。写实体时遍历 `cards_`，写 Key 时 `ForEachCard` 也按同一顺序遍历。两份描述通过这个顺序配对。
+
+这里有个重要边界。接收端能发现截断或长度错误，但如果把两段长度合法的 Key 对调，单看分段长度不能证明顺序正确。因此，评审时必须一起核对两个导出循环。
+
+<a id="l5-example"></a>
+
+### 5.7 和我一起手算一个真实单测
+
+打开 [SingleDeviceImportsMatchingCardAndKeys](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2164)。测试为了方便只用两张卡。先别看断言，先读构造输入。
+
+```cpp
+MultiDeviceTransportManager sender(COMPOSE_DEVICE_RDMA);
+for (uint32_t phy : {1U, 3U}) {
+    auto device = std::make_shared<FakeTransportManager>();
+    device->nic_ = "roce" + std::to_string(phy);
+    sender.cards_.push_back({phy, phy, nullptr, device});
+}
+mgr.singlePhyId_ = 3;
+peer.privateData = sender.GetPrivateData();
+ASSERT_EQ(mgr.Prepare(input), BM_OK);
+TransportMemoryKey key;
+key.keys = {1, 42, 2, 43, 44};
+WriteDeviceMemoryKey(key, peer.memKeys.emplace_back());
+ASSERT_EQ(mgr.GetTransportPrepareOptions(input, COMPOSE_DEVICE_RDMA, output), BM_OK);
+```
+
+发送端按顺序放入物理卡 1、3，网卡分别是 `roce1`、`roce3`。接收方只有一张物理卡 3。测试先只用实体数据调用 `Prepare`，随后再手工构造下面这份设备 Key。数字 42、43、44 是测试值，真实后端有自己的编码。
+
+```text
+设备部分的数组下标     0     1     2     3     4
+内容                  1    42     2    43    44
+```
+
+先用 [WriteDeviceMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L179) 包上协议长度。这份例子只有 Device 协议，因此变成 `[5, 0, 1, 42, 2, 43, 44]`。接收方 [GetTransportPrepareOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L448) 先提取 Device 部分，再把单卡本地端和多卡对端交给 [ProjectPeerCard](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L381)。
+
+来看 [DecodeCards 中实际拆 Key 的循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L89)。
+
+```cpp
+for (const auto &key : peer.memKeys) {
+    size_t pos = 0;
+    for (auto &card : cards) {
+        if (pos == key.keys.size()) {
+            return false;
+        }
+        auto words = key.keys[pos++];
+        if (words > key.keys.size() - pos) {
+            return false;
+        }
+        card.memKeys.emplace_back().keys.assign(key.keys.begin() + pos, key.keys.begin() + pos + words);
+        pos += words;
+    }
+    if (pos != key.keys.size()) {
+        return false;
+    }
+}
+```
+
+`pos` 始终指向下一个未消费的位置。把循环中的后缀自增也展开算一次。
+
+| 对应的端点 | 进入时 pos | 执行 `words = key.keys[pos++]` 后 | 拿走哪些内容 | 本轮结束 pos |
+| --- | ---: | --- | --- | ---: |
+| 物理卡 1，roce1 | 0 | words = 1，pos = 1 | `[42]` | 2 |
+| 物理卡 3，roce3 | 2 | words = 2，pos = 3 | `[43, 44]` | 5 |
+
+最后 `pos == key.keys.size()`，说明两段都正好读完。双方有唯一的共同物理号 3，[选卡结果](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L429) 取到整个第二个远端对象，其中已经装好了网卡和这张卡对应的内存 Key。
+
+再打开测试的答案。
+
+```cpp
+const auto &selected = output.options.at(1);
+EXPECT_EQ(selected.nic, "roce3");
+EXPECT_EQ(selected.privateData.phyDevId, 3U);
+EXPECT_TRUE(selected.privateData.key.keys.empty());
+ASSERT_EQ(selected.memKeys.size(), 1U);
+EXPECT_EQ(selected.memKeys.front().keys, (std::vector<uint64_t>{43, 44}));
+EXPECT_EQ(mgr.UpdateRankOptions(input), BM_OK);
+```
+
+特别看第 2189 行。`selected.privateData.key.keys.empty()` 成立，下一行却能得到一条内存 Key。这恰好证明端点私有数据和内存注册结果是两套内容。
+
+#### 把最后一个 44 删掉会怎样？
+
+`key.keys` 只剩 `[1, 42, 2, 43]`。第二张卡说要取 2 个 word，剩余量却只有 1。第 96 行检查失败，后面的端点不能再按一份成功的准备结果使用。[测试后半段](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2193) 对 `UpdateRankOptions` 和 `Prepare` 都断言了错误返回。另一个[截断测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2201)还单独截断了实体中的端点数据。
+
+<a id="l5-join"></a>
+
+### 5.8 两份描述是怎样交给组管理的？
+
+回到 [SmemBmEntry::Join](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L298)。前面我们一直在 BM 对象里准备数据，现在才构造 `RankFullInfo` 并交给组管理器。
+
+```cpp
+RankFullInfo info{groupMgr->GetLocalRankId()};
+// 角色由本 rank 申请的内存推导（见 Initialize）：Proxy 与 Proxy 之间不建链。
+info.role = rankRole_;
+if (coreOptions_.deploymentMode == HYBM_DEPLOYMENT_MODE_STANDALONE) {
+    info.protocol = SMEM_RANK_PROTOCOL_STANDALONE;
+}
+if (entityInfo_.descLen > 0 && entityInfo_.desc != nullptr) {
+    info.baseInfo.insert(info.baseInfo.end(), entityInfo_.desc, entityInfo_.desc + entityInfo_.descLen);
+}
+for (auto &[data, len] : sliceInfos_) {
+    if (len == 0 || data == nullptr) {
+        continue;
+    }
+    Bytes bytes(data, data + len);
+    info.externalInfo.emplace_back(std::move(bytes));
+}
+if (auto joinRet = groupMgr->Join(info); joinRet != SM_OK) {
+    SM_LOG_ERROR("SmemBmEntry::Join failed, result: " << joinRet);
+    TP_TRACE_END(TP_SMEM_GROUP_JOIN_RANK, 1);
+    return SM_ERROR;
+}
+```
+
+1. 构造函数收到本地 rankId。`role` 来自本地角色，独立部署另外填写 `SMEM_RANK_PROTOCOL_STANDALONE` 标记。这个字段用于组管理识别部署方式，不要把它当作已经选好的 RDMA 设备卡。
+2. `entityInfo_.desc` 非空且长度有效时，把字节复制到 `baseInfo`。这里放本 rank 的实体描述。
+3. 遍历 `sliceInfos_` 时，`auto &[data, len]` 拆开一条本地交换记录。空记录跳过，非空记录按长度复制成独立的 `Bytes`，再移入 `externalInfo` 的一个元素。它没有去遍历四张卡。
+4. `groupMgr->Join(info)` 取得这位成员准备好的整份信息。此时本讲的导出流程结束。
+
+```text
+Provider 2                                 Proxy 1
+RankFullInfo                               RankFullInfo
+├── rankId = 2                             ├── rankId = 1
+├── role = Provider                        ├── role = Proxy
+├── 独立部署标记                            ├── 独立部署标记
+├── baseInfo                               ├── baseInfo
+│   └── 一个实体，四个设备端点               │   └── 一个实体，一个设备端点
+└── externalInfo                           └── externalInfo
+    └── [0] 一份池描述与四段设备 Key             空
+```
+
+上图是逻辑内容。控制面交换的是描述，业务池没有被复制进 Config Store。
+
+#### 导出和导入为何顺序不同？
+
+在本地，切片刚分配并注册完成，`AllocDramMem` 手里正好拿着它的句柄，可以顺手导出。创建流程随后再导出整个实体。到 Join 时，这两部分已经按字段分开保存。
+
+接收端关心的是依赖顺序。[OnAddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L880) 先处理 `baseInfo` 里的通信身份，再处理 `externalInfo` 里真实存在的池。这样，Provider 也可以接纳一个没有切片的 Proxy。
+
+看 [EntityImportPreparesBothPeersAndOnlyProviderAddsKeys](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1513)。测试先用 `ImportForTransport(false)` 准备两个对端，两者的内存 Key 都为空。之后仅给一个对端补入 Key，再用 `ImportForTransport(true)` 更新。两个对端都保留，只有一个带内存 Key。具体回调如何触发留给下一讲。
+
+<a id="l5-diff"></a>
+
+### 5.9 对照 master，这次改动最值得讲哪几行？
+
+| master 86e4ccd5 | refac c27a073a | 改动在流程中的作用 |
+| --- | --- | --- |
+| [Provider 把控制服务 URL 写进实体的 nic 字段](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L589) | [统一由 Transport 提供 NIC 和私有数据](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L519)，[多卡管理器打包端点](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308) | 把如何联系每张卡的信息交给通用传输路径处理 |
+| [Provider 写专用 HYBM_DRAM_PROVIDER 类型](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L302) | [统一写 HYBM_MST_DRAM](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L286)，[Join 显式带角色和独立部署标记](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L300) | 组管理可以根据成员信息识别角色，不必从池内存格式推断身份 |
+| [providerServer_ 单独 ExportMemoryKey](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L660) | [从公共管理器 QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L569) → [逐卡查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333) | 用第四讲对应的单卡注册结果生成导出内容 |
+| [旧 ADD 已经先导入实体](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L869) | [现在仍先实体、再切片](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L872) | 保留已有次序，重点是传输层能分别处理端点准备与内存 Key 补充 |
+
+**为什么没给每张卡分配一个 rank？** 组管理要管理一个进程的加入、退出和一份共享池。哪张卡提供哪一条通信路径是传输层内部的选择。把设备数直接变成成员数，连第三讲的窗口编号和本讲的一份池描述都要跟着改变。
+
+### 5.10 如果轮到你向同事讲
+
+> Provider 创建完成时，BM 保留两种交换信息。实体里有 rank 和通信端点，多卡 Provider 把各卡的端点放到同一份传输私有数据中。切片里有池的全局地址、有效长度、共享方式和每张卡的访问 Key。
+>
+> 两边都按同一张卡表的顺序写，所以导入后可以把端点和对应的 Key 放回同一个对端卡对象。Proxy 没有自有池，仍然需要导出实体。Join 再把实体放进 baseInfo，把每份有效切片放进 externalInfo，并单独声明角色与部署方式。
+>
+> 这次改动保留了实体、切片和组管理的主流程，将专用服务里的端点与 Key 导出交给公共传输管理器。多卡带来更多端点和注册信息，成员和共享池数量不变。
+
+### 5.11 合上代码，试着讲给别人听
+
+1. 第一次 `hybm_export` 传入 `slice`，第二次传 `nullptr`。到底哪一项决定导出内容？
+2. 一张卡的端点私有数据为空，能不能同时存在有效的池 Key？举出单测里的证据。
+3. 物理号为 0、2、5、7 的四张卡，选中物理卡 5 应该取哪一段？如果只打开了一张卡，还要读逐卡长度前缀吗？
+4. 能否用 `sliceInfos_.size()` 判断这个 rank 有几张卡？能否用空的 `externalInfo` 推断对方不需要通信？
+5. 第四讲的 H、D1 和第三讲的 G，导出原生 RDMA Key 时各自用在哪里？
+
+<details>
+<summary>展开看答案，重点核对第 2 和第 5 题</summary>
+
+1. `HYBM_FLAG_EXPORT_ENTITY` 决定分支。`nullptr` 表示实体导出无需指定某一份切片。
+2. 可以。`SingleDeviceImportsMatchingCardAndKeys` 中选出的端点私有 Key 为空，而对应的内存 Key 为 `[43, 44]`。
+3. 取下标 2，即第三段。单卡没有 MultiDevice 额外添加的逐卡长度前缀，仍要按外层协议格式取设备数据。
+4. 都不能。切片数和卡数是不同维度。Proxy 通过实体发布端点，不必提供自有池。
+5. H 用来查本机注册表，D1 留在该设备注册结果的 `regAddress`，G 用于对端识别切片，并在非零时写入导出副本的 `address`。本地表仍由 H 索引。
+
+</details>
+
+---
+
+**下一讲的入口**　从 [groupMgr->Join(info)](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L314) 往服务端追。组管理器从哪里得知某个 rank 是 Provider？它怎样决定给谁发送 ADD？为什么两个 Proxy 之间会被过滤，而两个 Provider 之间可能仍要交换信息？
