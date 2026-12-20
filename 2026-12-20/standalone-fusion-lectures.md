@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第五讲。下一讲从 `groupMgr->Join(info)` 开始，看 GM 怎样识别角色并分发 ADD。
+**进度**　已讲到第六讲。下一讲跟踪 ADD 里的两次导入，看没有内存 Key 的 Proxy 如何参与 Prepare。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前五讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前六讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -17,7 +17,7 @@
 | 03 | [内存申请与映射](#lesson-3) | 为什么 Proxy 没有池，也要预留地址空间？ |
 | 04 | [内存注册](#lesson-4) | 同一份池为什么需要逐卡注册？ |
 | 05 | [Export](#lesson-5) | 实体、切片和访问 Key 分别描述什么？ |
-| 06 | Join 与 Config Store | GM 如何识别角色并选择需要建链的成员？ |
+| 06 | [Join 与 Config Store](#lesson-6) | GM 如何识别角色并选择需要建链的成员？ |
 | 07 | Import 与 Prepare | 没有 Key 的 Proxy 为什么也能参与准备？ |
 | 08 | 多卡选卡 | 两端如何独立选中同一对卡？ |
 | 09 | Establish | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
@@ -2706,4 +2706,586 @@ RankFullInfo                               RankFullInfo
 
 ---
 
-**下一讲的入口**　从 [groupMgr->Join(info)](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L314) 往服务端追。组管理器从哪里得知某个 rank 是 Provider？它怎样决定给谁发送 ADD？为什么两个 Proxy 之间会被过滤，而两个 Provider 之间可能仍要交换信息？
+**继续阅读**　[第六讲 · Join 与 Config Store](#lesson-6)
+
+<a id="lesson-6"></a>
+
+## 第六讲 · Join 与 Config Store，Proxy 1 加入时，谁在等谁？
+
+第五讲结束时，Provider 2 已经把四张卡的端点放进一份实体描述，把一份池的注册结果放进切片描述。Proxy 1 只有自己的实体描述。现在让 Proxy 1 加组，先想一个问题。
+
+**Proxy 1 已经导入两份池，自己这边连 0 和 2 也都成功了。能不能向业务返回 Join 成功？**
+
+还差两件事。GM 要确认 0 和 2 各自处理 1 的方向也完成了。随后，1 本地要收到激活通知，唤醒正在等结果的调用者。读完这一讲，你应该能指出哪一行检查反向，哪一行真正唤醒业务。
+
+[两个返回点](#l6-join) · [角色与协议](#l6-role) · [首次筛选](#l6-filter) · [四个方向](#l6-add) · [跟踪一条 ACK](#l6-ack) · [手算激活](#l6-active) · [对照 master](#l6-diff) · [自测](#l6-quiz)
+
+### 6.1 先画出这一次入组前后，哪些关系发生了变化
+
+沿用第一讲的机器和卡号。为了只观察一次 Join，假定 0、2、3 已经依次加入并且处于 ACTIVE，组里没有并发退组、重连或扩容。设 `maxRanks_ = 4`，四个 rank 都声明 Device RDMA，拓扑有效，不配置同机专用层。这个条件让我们可以逐行代入后面的 `ShouldLink`。
+
+```text
+节点 A                                      节点 B
+Provider 0   四张卡、一份 200 GiB 池        Provider 2   四张卡、一份 200 GiB 池
+Proxy 1      NPU 0、本地池 0，正在加入      Proxy 3      NPU 1、本地池 0
+
+加入前已完成     0 ↔ 2    0 ↔ 3    2 ↔ 3
+本次需要增加     1 ↔ 0    1 ↔ 2
+本次直接跳过     1 ↔ 3
+```
+
+每个双向箭头拆成两个独立的处理方向。**`1 → 2` 读作“在 rank 1 上处理 rank 2”。** GM 把 2 的资料发给 1，1 处理完回报 GM。这个箭头既不表示 TCP 消息的发出方向，也不表示将来 Copy 的读写方向。下文所有表都沿用这个约定。
+
+把调用者分开，后面的函数名就好记了。
+
+| 在哪一侧 | 它知道什么 | 它负责什么 |
+| --- | --- | --- |
+| 发起 Join 的 BM | 本 rank 的实体、切片、部署方式 | 组织 `RankFullInfo`，等待本地激活 |
+| Config Store 服务端的 GM | 当前组成员、导出描述和各方向进度 | 挑选对端、分发命令、接收确认、宣布激活 |
+| 每个收到命令的进程，包括已经 ACTIVE 的进程 | 自己的 Entity、GM 发来的对端描述 | BM 调 HYBM 做导入、映射和连接，向 GM 回报结果 |
+
+四张卡的选择留在端点侧。GM 只把 Provider 2 当作一个 rank，向 1 分发一份 2 的资料。200 GiB 的业务内容一直留在原处。
+
+<a id="l6-join"></a>
+
+### 6.2 从调用者开始，为什么同一个函数里等了两次？
+
+打开 [SmemBmEntry::Join](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L283)。先折叠参数填充和错误处理，只看等待关系。下面是按执行顺序压缩的示意。
+
+```text
+SmemBmEntry::Join
+  创建 joinComplete_，准备接收本地激活通知
+  构造 info
+  调 groupMgr->Join(info)             等 CONTROL_JOIN 的响应
+  取 joinComplete_ 的 future
+  调 future.wait_for(...)             等本地激活回调兑现 promise
+  返回 SM_OK
+```
+
+**第一处等什么？** [GetCoreStore 和 dynamic_cast](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L290) 取得支持组管理的接口。沿本讲的 TCP Store 路径，进入 [TcpConfigStore::Join](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L176)。
+
+```cpp
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    localRankInfo_ = info;
+}
+SmemMessage request = SmemMessage::PackJoin(info);
+request.requestId = (static_cast<uint64_t>(info.rankId + 1) << REQUEST_ID_RANK_SHIFT) | g_clientMsgSeq.fetch_add(1);
+auto packedRequest = SmemMessagePacker::Pack(request);
+auto response = SendMessageBlocked(packedRequest);
+```
+
+- `localRankInfo_ = info` 留下本 rank 的一份副本。后来 [上报链路状态](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1264) 会重新使用这份资料。后面的 `request` 是这次待发的控制消息。
+- `PackJoin` 组装 JOIN 的各字段，`requestId` 标识这次请求，`SmemMessagePacker::Pack` 再把整条消息编码成发送缓冲区。
+- `SendMessageBlocked` 等待本次请求的响应。空响应或结果码非零都会报错。服务端的对应入口是 [HandleControlJoin](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1946)，它解包后调用 [CheckIn](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1959)，失败就回复错误。成功路径上还有可选的 etcd 持久化，再 [回复 SUCCESS](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1983)。这个响应能证明服务端接受了登记。
+
+**第二处等什么？** 回到 [BM 的 Join](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L314)。第一处调用失败会直接返回。成功后还要执行下面这段。
+
+```cpp
+const uint32_t groupJoinTimeoutSec =
+    mf::MfEnvUtil::GetOptionalUintOrDefault(mf::env::MF_GROUP_JOIN_MAX_TIMEOUT, MF_GROUP_JOIN_DEFAULT_TIMEOUT);
+
+auto future = joinComplete_->get_future();
+if (future.wait_for(std::chrono::seconds(groupJoinTimeoutSec)) != std::future_status::ready) {
+    SM_LOG_ERROR("SmemBmEntry::Join timeout waiting for PROMOTE_TO_ACTIVE, rank=" << options_.rank);
+    // Clean up server-side state so the rank can retry Join cleanly
+    SM_LOG_DEBUG("SmemBmEntry::Join timeout, sending group leave for cleanup, rank: " << options_.rank);
+    groupMgr->Leave();
+    TP_TRACE_END(TP_SMEM_GROUP_JOIN_RANK, 1);
+    return SM_ERROR;
+}
+```
+
+`future` 是读取结果的一侧。`wait_for` 看共享状态有没有就绪，等多久由这里读到的秒数决定。超时会尝试 `Leave()` 清理服务端登记，然后返回 `SM_ERROR`。这段计时从进入等待算起，不能拿它代表前面网络请求的全部耗时。
+
+为什么 [创建 promise](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L289) 一定要放在发送前？服务端安排任务与回复 JOIN 可以交错，特别是第一个成员可能根本没有待连的对端。即使激活回调先于 `get_future()` 执行，已经写入的结果也能被读到。画时序图时不要强行给“收到 JOIN 响应”和“收到第一条 ADD”规定先后顺序。
+
+<a id="l6-role"></a>
+
+### 6.3 把两端的 Join 参数摊开，分清三个容易混用的概念
+
+[Initialize](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L148) 调用 [DeriveRankRole](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.h#L110)。这里传入本地配置的 host 和 device 容量，两者都为零得到 PROXY，有任意一项非零得到 PROVIDER。全组的池上限、进程预留的地址窗口、卡的数量，都没有参与这个表达式。
+
+```cpp
+static uint8_t DeriveRankRole(uint64_t localDRAMSize, uint64_t localHBMSize) noexcept
+{
+    return (localDRAMSize == 0 && localHBMSize == 0) ? SMEM_GROUP_RANK_ROLE_PROXY : SMEM_GROUP_RANK_ROLE_PROVIDER;
+}
+```
+
+再看 [Join 填写消息](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L298)。其中独立部署的协议标记是这次 PR 增加的。
+
+```cpp
+RankFullInfo info{groupMgr->GetLocalRankId()};
+// 角色由本 rank 申请的内存推导（见 Initialize）：Proxy 与 Proxy 之间不建链。
+info.role = rankRole_;
+if (coreOptions_.deploymentMode == HYBM_DEPLOYMENT_MODE_STANDALONE) {
+    info.protocol = SMEM_RANK_PROTOCOL_STANDALONE;
+}
+```
+
+| 字段 | Provider 2 上报 | Proxy 1 上报 | 哪个问题用它回答 |
+| --- | --- | --- | --- |
+| `rankId` | 2 | 1 | 这份资料属于哪个组成员？ |
+| `role` | PROVIDER | PROXY | 本 rank 是否贡献池容量？ |
+| `protocol` | STANDALONE | STANDALONE | 这份成员信息用哪种组管理协议标记？ |
+| `baseInfo` | 一份实体描述，含多卡信息 | 一份实体描述，含单卡信息 | 对端如何认识我？GM 可从头部读到哪些传输层与拓扑？ |
+| `externalInfo` | 本例一条池切片 | 空列表 | 对端还能导入哪些池？ |
+
+**三个概念分开讲。** `role` 说贡献容量，`protocol` 区分成员类型，`baseInfo` 里的 `layers` 说数据传输能力。例如一个贡献 100 GiB 的普通融合 BM rank，角色也会是 PROVIDER，组管理协议仍可以是 DEFAULT。Device RDMA 是数据传输层，不能拿来填 `info.protocol`。HYBM 初始化里看到的 `isProvider` 是局部判断，GM 不会跨进程去读取那个变量。
+
+跟着 [PackJoin](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L362) 手动打一次包。`CONTROL_JOIN` 标明命令，`userDef` 保存 rankId，下面是 `values[0]` 的布局。
+
+```text
+[实体长度 u64] [实体字节] [切片数 u64] { [切片长度 u64] [切片字节] } × 切片数
+[protocol u8] [role u8]
+```
+
+Proxy 1 把切片数写为 0，后面直接跟两个标签。服务端 [UnpackJoin](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L406) 对缺失的尾部标签分别以 DEFAULT 和 UNKNOWN 兜底。空切片不会把角色自动改成 PROXY。[master 的 PackJoin](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L362) 已有这两个尾部字段，PR 在 [协议常量](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/smem_group_manager_def.h#L29) 增加 STANDALONE 的取值 2。另一个容易误看的 diff 在 [PackLinkStateResponse](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L488) 和 [UnpackLinkStateResponse](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L537)，为独立部署回报链路状态时保留协议。那是另一种消息，它的角色在前、可选协议在后。
+
+### 6.4 CheckIn 保存哪些资料，又用它们做什么决定？
+
+进入 [SmemGroupManagerServer::CheckIn](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L164)。先看入口拒绝条件。越界 rank 不能登记，仍在 `pendingLeaves_` 中的旧成员还在等清理，普通 BM 重复登记同一个非 IDLE 的 rank 也会被拒绝。源码对 TRANS 重连有单独处理，本例走 BM。
+
+```cpp
+rankBase_[info.rankId] = info.baseInfo;
+rankExternal_[info.rankId] = info.externalInfo;
+// 角色必须先于建链循环写入：ShouldLink 会同时读本 rank 与对端 rank 的角色和拓扑。
+rankRole_[info.rankId] = info.role;
+UpdateRankLinkInfoLocked(info.rankId, info);
+ClearRankTransientLocked(info.rankId);
+
+states_[info.rankId] = RANK_CHECKED_IN;
+aliveRanks_.insert(info.rankId);
+```
+
+把 `info.rankId` 换成 1 读一遍。
+
+1. `rankBase_[1]` 保存 Proxy 的实体描述，稍后要发给 0 和 2。`rankExternal_[1]` 保存空列表。即使后一项为空，前一项仍然要发。
+2. `rankRole_[1]` 写入 PROXY。循环马上要读它和 `rankRole_[3]`，否则第一次判断可能漏掉两个 Proxy。
+3. `UpdateRankLinkInfoLocked` 维护独立 Provider 集合，提取传输层与拓扑。`ClearRankTransientLocked` 移除这个编号的待处理链路查询和恢复中标志。
+4. `RANK_CHECKED_IN` 代表已经登记。`aliveRanks_` 记录成员存在。此时还没拿到任何本轮建链成功的证据。
+
+展开第 3 步，读 [UpdateRankLinkInfoLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L411) 的两个部分。
+
+```cpp
+if (info.protocol == SMEM_RANK_PROTOCOL_STANDALONE && info.role == SMEM_GROUP_RANK_ROLE_PROVIDER) {
+    providerRanks_.insert(rankId);
+} else {
+    providerRanks_.erase(rankId);
+}
+const auto metadata = ParseRankLinkMetadata(info.baseInfo);
+rankLayerMask_[rankId] = metadata.layerMask;
+rankSuperPodId_[rankId] = metadata.superPodId;
+rankServerId_[rankId] = metadata.serverId;
+rankLinkInfoValid_[rankId] = metadata.valid;
+```
+
+前半段的条件要同时成立。2 是独立 Provider，加入集合。1 是独立 Proxy，走 `erase`，即使同一个编号之前做过 Provider，也不能保留旧身份。融合 BM 即使贡献内存，也过不了 STANDALONE 这一项。这个集合影响 [周期性链路查询](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L894) 和 [退组时的等待逻辑](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L369)。接下来的 `ShouldLink` 并不查询这个集合。
+
+后半段只从 `baseInfo` 提取决策需要的信息。[ParseRankLinkMetadata](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L57) 按写入顺序读取 magic、rankId、phyDevId、固定长度 NIC 字段、layerCount、层数组、superPodId、serverId。它检查 magic、读取边界和层数上限，把有效层按位或成 `layerMask`。GM 不需要解读每张卡的私有数据或内存 Key。
+
+**为什么 diff 里少读了一个 role？** 对照 [旧版实体头读法](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L81)，旧版在 rankId 后多读一个 16 位角色。第五讲当前的实体头在 rankId 后直接写 phyDevId。若读端还多吃两个字节，后面的字段都会错位。JOIN 外层明确携带的 `info.role` 仍然保留。看到这里要能分清外层 JOIN 标签和内部实体序列化格式。
+
+<a id="l6-filter"></a>
+
+### 6.5 代入三个对端，亲手执行 ShouldLink
+
+[登记循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L217) 只考虑其他 ACTIVE 或 CHECKED_IN 的成员。后者也包含正在同时加入的成员。再进 [ShouldLink](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L428)，按提前返回的顺序读。
+
+| 先后 | 碰到的情况 | GM 的处理与理由 |
+| --- | --- | --- |
+| 1 | 下标越界或自己连自己 | 返回 false |
+| 2 | 双方都是 PROXY | 返回 false，双方都没有可供对端导入的池 |
+| 3 | 任一实体头解析无效，任一层掩码为 0，或拓扑字段不完整 | 返回 true，保留候选，后续由实际导入和建链判断。此处没有证明可达 |
+| 4 | 信息完整 | 计算两个端点共同声明的层，再检查这些层能否覆盖所在的地址域 |
+
+在第 3 步验证一个边界。即使两个 Proxy 都没配置分层信息，第 2 步也早已返回 false。调换两步就会为无池的两端制造多余任务。
+
+第 4 步值得逐行看。层掩码定义在 [文件开头](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L33)。
+
+```cpp
+const bool samePod = rankSuperPodId_[src] == rankSuperPodId_[dst];
+const bool sameNode = samePod && rankServerId_[src] == rankServerId_[dst];
+const uint32_t common = rankLayerMask_[src] & rankLayerMask_[dst];
+if (sameNode && ((rankLayerMask_[src] | rankLayerMask_[dst]) & kSameNodeRankLayers) != 0U) {
+    return (common & kSameNodeRankLayers) != 0U;
+}
+return (common & (samePod ? kRemoteNodeRankLayers | kSdmaRankLayers : kRemoteNodeRankLayers)) != 0U;
+```
+
+- `samePod` 比较超节点。`sameNode` 还要求 serverId 相同。不同超节点里出现相同的 serverId 不够。
+- `common` 用按位与求交集，只有双方都声明的层才留下。
+- 同机条件里的 `|` 是问“有任一端声明了同机层吗”。只要有，就要求交集里也有同机层，包括 SDMA、AIV_SDMA、MTE 或 HOST_SHM。只有一边声明 HOST_SHM，即便双方还共同声明 Device RDMA，在该分支也会被过滤。
+- 如果没走这个分支，同一超节点允许共同的远端传输层或 SDMA 类层。不同超节点只看共同的远端传输层。同机两端都仅有 Device RDMA 时，也会落到最后一行。
+
+| 代入 | 走过的分支 | 结论 |
+| --- | --- | --- |
+| 1 与 0 | 同机，两端都仅声明 Device RDMA，没有同机专用层，最后一行命中共同的设备传输层 | 安排两个方向 |
+| 1 与 2 | 跨机，双方共同声明 Device RDMA | 安排两个方向 |
+| 1 与 3 | 双方 PROXY，在读取拓扑前已返回 | 跳过两个方向 |
+| 0 与 2 | 两个 Provider 没有角色禁令，示例中有共同层 | 在此前入组时已建立，本轮无需重建 |
+
+换个条件检验理解。假设 2 只声明 HOST_SHM，1 仍只有 Device RDMA，跨机且头部信息完整。两者没有共同的远端层，1 与 2 也会被过滤。仅凭“一个 Provider 加一个 Proxy”无法保证会发 ADD。
+
+<a id="l6-add"></a>
+
+### 6.6 两个对端，为什么有四条 ADD 任务？
+
+看 [CheckIn 的循环体](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L223)。对端 2 通过筛选后，先在锁内设置两个方向的状态。
+
+```cpp
+uint32_t fwdIdx = LinkIndex(info.rankId, i);
+uint32_t revIdx = LinkIndex(i, info.rankId);
+links_[fwdIdx] = LINK_EXCHANGING;
+links_[revIdx] = LINK_EXCHANGING;
+transitions_[fwdIdx] = {now, 0};
+transitions_[revIdx] = {now, 0};
+AddActiveLink(fwdIdx);
+AddActiveLink(revIdx);
+```
+
+- `fwdIdx` 表示新成员处理旧成员。`revIdx` 表示旧成员处理新成员。[LinkIndex](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L406) 把二维表压成一维数组，公式是 `src * maxRanks_ + dst`。
+- `links_` 写进度，`transitions_` 记下本轮开始时间和重试次数，后面扫描时就知道等了多久。
+- `AddActiveLink` 把有工作要做的方向纳入扫描。这里的 active 不能读成 rank 已经 ACTIVE，两个方向刚刚进入 EXCHANGING。
+
+锁内还把通过筛选的成员收进 `aliveBases`。离开锁后，[为每个对端排两条任务](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L240)。
+
+```cpp
+for (auto &[rankId, baseInfo] : aliveBases) {
+    addTasks.push_back({SendOp::ADD, rankId, info.rankId, LinkIndex(rankId, info.rankId)});
+    addTasks.push_back({SendOp::ADD, info.rankId, rankId, LinkIndex(info.rankId, rankId)});
+}
+EnqueueBatchSend(std::move(addTasks));
+```
+
+代入 `rankId = 2`、`info.rankId = 1`。第一条让 2 处理 1，第二条让 1 处理 2。下表按谁接到命令排序，方便对照进程日志。
+
+| 逻辑方向 | `links_` 下标 | GM 发给谁 | 这位接收者要导入什么 |
+| --- | --- | --- | --- |
+| 1 → 0 | 1 × 4 + 0 = 4 | Proxy 1 | 0 的实体和一份切片 |
+| 1 → 2 | 1 × 4 + 2 = 6 | Proxy 1 | 2 的实体和一份切片 |
+| 0 → 1 | 0 × 4 + 1 = 1 | Provider 0 | 1 的实体，切片数为 0 |
+| 2 → 1 | 2 × 4 + 1 = 9 | Provider 2 | 1 的实体，切片数为 0 |
+
+**从哪行能证明 GM 发给了谁？** 进 [SendBatchAddRemove](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1086) 的 ADD 分支，盯住取数据和发消息时用的两个下标。
+
+```cpp
+for (auto *t : group) {
+    RankFullInfo base;
+    base.rankId = t->dstRank;
+    base.baseInfo = rankBase_[t->dstRank];
+    base.externalInfo = rankExternal_[t->dstRank];
+    bases.push_back(base);
+}
+```
+
+这里先从 `dstRank` 取实体和切片。函数最后 [调用 sender_(srcRank, packed)](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1127)，真正收包的是 `srcRank`。例如 `srcRank=1, dstRank=2` 时，`bases` 里装的是 2 的资料，网络上的控制消息从 GM 发往 1。看 [PackAddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L195) 也能验证，单个 peer 写入的是 rankId、实体和切片，并没有照搬 JOIN 末尾的两个标签。
+
+为什么有时只能在 1 的日志里看到一次 ADD？[ProcessBatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1066) 用 `srcRank` 和操作类型分组。如果四项在同一批，GM 可以给 1 发一条含 `[0, 2]` 的 ADD，给 0 和 2 各发一条含 `[1]` 的 ADD。**两对关系、四个方向、同批时三条 ADD 消息。** 分批或重试后实际消息数可以变化。
+
+### 6.7 进入接收进程，为什么看到 return 0 还要继续往下追？
+
+以 1 收到 `[0, 2]` 为例。这里有两组回调，名字很像。看谁负责排队，谁负责真正执行，读代码会快很多。
+
+```text
+收到 ADD
+  TcpConfigStore::HandleAddToWhitelist          解包
+  SmemGroupManagerClient::AddToWhitelist        转给已注册的 executor 回调
+  executor->onAddToWhitelist_                    复制资料、入队，返回 0
+                         ↓ 异步执行
+  dispatcher 调用注册的 whitelist 回调          在 peerMutex_ 保护下进入 BM
+  SmemBmEntry::OnAddToWhitelist                 导入实体和切片，记录 peer
+  dispatcher 发 ADD_ACK                         把执行结果报给 GM
+```
+
+从 [HandleAddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1170) 跳到 [AddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_client.cpp#L19)，再看 [RegisterExecutorCallbacks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L833)。
+
+```cpp
+executor->onAddToWhitelist_ = [asyncMgr](uint32_t rankId, const std::vector<RankFullInfo> &others, uint64_t reqId) {
+    std::vector<RankFullInfo> copy(others);
+    asyncMgr->EnqueueAddToWhitelist(rankId, std::move(copy), reqId);
+    return 0;
+};
+```
+
+`others` 来自本次解包，异步任务可能稍后才跑，所以先复制到 `copy`，再移动进队列。这里的 0 表示回调执行了入队操作。它还没有拿到任何 HYBM 导入结果。
+
+再读 [RegisterAsyncCallbacks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L806) 绑定给 dispatcher 的工作。
+
+```cpp
+asyncMgr->SetWhitelistCallback([this](uint32_t rankId, const std::vector<RankFullInfo> &others, uint64_t reqId) {
+    std::lock_guard<std::mutex> lock(peerMutex_);
+    return reconnectManager_->ImportAfterReconnectCleanup(others,
+                                                          [&] { return OnAddToWhitelist(rankId, others, reqId); });
+});
+```
+
+`peerMutex_` 保护本地 peer 状态。`ImportAfterReconnectCleanup` 处理可能的重连清理，本轮正常路径继续进入 [OnAddToWhitelist](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L872)。先把 trace 宏折起来读。
+
+```cpp
+auto importRet = ImportPeerEntities(others);
+if (importRet != SMEM_OK) {
+    return importRet;
+}
+
+auto sliceRet = ImportPeerSlices(others);
+if (sliceRet != SMEM_OK) {
+    return sliceRet;
+}
+
+for (const auto &other : others) {
+    removedPeers_.erase(other.rankId);
+    addedPeers_[other.rankId] = other;
+}
+```
+
+1. `ImportPeerEntities` 处理“对方是谁、如何与它通信”。失败就返回，后续切片处理不会运行。
+2. `ImportPeerSlices` 处理“对方有哪几块内存”。[它先累计这一批的切片总数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L927)。在 1 上，`[0, 2]` 合计两份。在 2 上，`[1]` 合计零份，直接返回成功。此时 2 已跑过实体导入。
+3. 两步都成功才清理这个 rank 之前的移除标记，并保存最近一次 ADD 的描述。后面判断 ESTABLISH 指向的是否仍为同一实例，就能拿到对照物。
+
+因此，**Provider 也有导入工作**。Proxy 给不了 Provider 一块远端池，但可以给它建立对端所需的实体资料。第七讲沿这两个 Import 函数进 HYBM，解释尚未拿到内存 Key 时可以先做哪些准备。
+
+<a id="l6-ack"></a>
+
+### 6.8 单独跟一次 1 → 2，什么时候算交换完成，什么时候算连接完成？
+
+先只看 `links_[6]`。[dispatcher 调用业务回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L236) 得到 `overallRet`，再 [组装 ADD_ACK](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L250)。同一批对端共用一个回调结果，[DefaultResult](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L221) 把成功映射为 0、失败映射为 -1。以 `[0, 2]` 为例，成功得到 `targets=[0,2]`、`results=[0,0]`。服务端仍按每个目标逐项处理。
+
+[OnControlAck](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L965) 跳过非零结果，[ApplyAckToLink](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L998) 再用 `senderRankId` 和 `targetRankId` 定位方向。1 回报目标 2，更新下标 6。反方向下标 9 要等 2 自己回报。
+
+| 状态 | 谁让它进入这个状态 | 此时能确认什么 |
+| --- | --- | --- |
+| `LINK_EXCHANGING` | CheckIn 收录此方向，安排 ADD | GM 开始等待导入结果 |
+| `LINK_EXCHANGED` | 收到该方向的成功 ADD_ACK，且此前为 EXCHANGING | 这一侧完成 ADD，可以安排 ESTABLISH |
+| `LINK_CONNECTING` | 对 EXCHANGED 方向发送 ESTABLISH 成功并更新发送状态 | 命令已发，仍在等执行结果 |
+| `LINK_CONNECTED` | 收到该方向的成功 ESTABLISH_ACK，且此前为 CONNECTING | 这一侧完成连接阶段，另一侧进度独立 |
+
+最容易漏的是中间两行。**ADD_ACK 处理函数只改状态。谁真正发起 ESTABLISH？** 从 [TransitionDriverTask](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1379) 跟到 [DrivePendingTransitions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L820)。它扫描待处理方向，[ScanLinkStates](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L651) 把 EXCHANGED 交给 [HandleLinkExchanged](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L622)。
+
+```cpp
+if (ctx.tr.retryCount == 0 || IsTimeout(ctx.elapsedMs)) {
+    ctx.tr.retryCount++;
+    STORE_LOG_WARN("[GM][Server][Event] link EXCHANGED retry " << ctx.tr.retryCount << "/" << LINK_QUERY_MAX_RETRIES
+                                                               << " src=" << ctx.srcRank << " tgt=" << ctx.dstRank
+                                                               << ", will retry later");
+    establishJobs.push_back({ctx.srcRank, ctx.dstRank, ctx.linkIdx});
+}
+```
+
+`retryCount == 0` 覆盖第一次调度。即使日志用了 retry 这个词，也可能是第一次安排。超过等待时间还能再次调度，前面另有重试限制。`establishJobs` 里加入的是当前方向，代码这里没检查反向是否 EXCHANGED。故 1 → 2 可以先获调度，不必等 2 → 1 的 ADD_ACK，更不用等全组所有 ADD 结束。
+
+再跟 [EnqueueLinkJobs](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L887) → [SendBatchEstablish](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1130) → [UpdateLinksAfterBatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1253) → [更新为 CONNECTING](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1229)。ESTABLISH 同样携带对端描述，见 [打包代码](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L301)。接收方 [解包后](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1215) 经 [入队回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L847) 和 [实际执行回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L818) 进入 [OnEstablishConnection](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990)。本讲只看三个调用，具体协议留到第九讲。
+
+```cpp
+const auto rankIds = SelectEstablishTargets(peers);
+auto mmapRet = MmapWithTrace(entity_);
+auto ret = hybm_transport_connect(entity_, rankIds.data(), static_cast<uint32_t>(rankIds.size()), 0);
+```
+
+- `SelectEstablishTargets` 在当前进程过滤已移除的对端，也会对比最近 ADD 保存的 `baseInfo` 来排除旧实例。[看比较条件](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1034)，同一 rank 编号可以在不同时间代表不同实例。
+- `MmapWithTrace` 执行映射步骤。若 P2P 还没就绪，返回未就绪结果，不能把这一轮算成连接完成。
+- `hybm_transport_connect` 把选出的 rank 列表交给本地 HYBM。GM 决定安排谁和谁，具体传输实现负责怎么连。GM 的 CONNECTED 表示这条逻辑方向完成，无法由此推算建了几条物理 QP。
+
+如果一批中的某个 peer 已被撤销，其他目标即使执行成功，[这里也会返回未就绪](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1023)。原因就在 [ESTABLISH_ACK 的组装方式](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L309)，整批使用同一个结果，直接给成功会把已取消的目标也推进。最后看服务端 [成功 ACK 的状态检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1019)。
+
+```cpp
+bool advanced = (st == LINK_CONNECTING);
+if (advanced) {
+    st = LINK_CONNECTED;
+    tr = {};
+    STORE_LOG_INFO("link CONNECTED sender=" << senderRankId << " target=" << targetRankId);
+}
+```
+
+把条件读出来。已有状态要等于 CONNECTING，才会改成 CONNECTED。重复 ACK 不会让这个方向多前进一步。状态机以“哪个方向、哪个阶段、结果如何”为依据。
+
+<a id="l6-active"></a>
+
+### 6.9 为什么自己都连好了，Join 还在等？
+
+现在把 `links_[6]` 放回整张表。先区分两个层次。
+
+```text
+一个 rank 的成员状态      IDLE → CHECKED_IN → ACTIVE
+一个方向的处理进度        IDLE → EXCHANGING → EXCHANGED → CONNECTING → CONNECTED
+```
+
+[PromoteCheckedInRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L668) 针对 CHECKED_IN 的成员检查两件事。
+
+**第一关，自己的方向还有正在进行的工作吗？**
+
+```cpp
+if (!ShouldLink(r, j)) {
+    continue;
+}
+LinkState ls = links_[LinkIndex(r, j)];
+if (ls != LINK_IDLE && ls != LINK_CONNECTED) {
+    allStable = false;
+    break;
+}
+```
+
+这是在按 `r → j` 看自己这一行。跳过被剪掉的组合，其余只允许 IDLE 或 CONNECTED。IDLE 在这一关能通过，因为表里可以有尚未加入的成员。若只看这一步，会把“没有在执行”和“已经全部完成”混为一谈。
+
+**第二关，当前应该连接的成员，是否每个都双向完成？**
+
+```cpp
+uint32_t connected = 0;
+uint32_t peers = 0;
+for (uint32_t j = 0; j < maxRanks_; ++j) {
+    if (j == r) {
+        continue;
+    }
+    if (states_[j] != RANK_ACTIVE && states_[j] != RANK_CHECKED_IN) {
+        continue;
+    }
+    // 剪枝对不计入期望链路数，否则 PROXY rank 会因为没有 PROXY<->PROXY 链路而永远无法 promote。
+    if (!ShouldLink(r, j)) {
+        continue;
+    }
+    peers++;
+    if (links_[LinkIndex(r, j)] == LINK_CONNECTED && links_[LinkIndex(j, r)] == LINK_CONNECTED) {
+        connected++;
+    }
+}
+if (peers == 0) {
+    return true;
+}
+return connected == peers;
+```
+
+[HasEnoughConnectedLinks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L699) 只把当前 ACTIVE 或 CHECKED_IN 且通过 `ShouldLink` 的其他成员计入 `peers`。对每个这样的 j，正反两个方向都 CONNECTED 才给 `connected` 加一。这里数的是成对完成的对端数。前面创建任务和这里统计期望值都用 `ShouldLink`，所以不需要等待永远不会安排的 1 ↔ 3。
+
+具体算一次。假定服务端当前看到下表。
+
+| 对端 j | 1 → j | j → 1 | 计入 peers | 计入 connected |
+| --- | --- | --- | --- | --- |
+| 0 | CONNECTED | CONNECTED | 1 | 1 |
+| 2 | CONNECTED | CONNECTING | 1 | 0 |
+| 3 | IDLE | IDLE | 0 | 0 |
+
+第一关看 `1 → 0` 和 `1 → 2`，`allStable = true`。第二关 `peers = 2`，`connected = 1`。**此时 1 不能激活。去查 2 的进程处理 1 的情况，GM 上查 sender=2、target=1，对应下标 9。** 如果 2 → 1 还停在 EXCHANGING，就往前查 2 的 ADD 导入和 ACK。
+
+当 2 → 1 的成功确认也到达，第二关变为 `2 == 2`。[GM 修改成员状态](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L690)，把 1 放进待通知列表。反过来想，假如 0 是全组第一个成员，满足稳定性检查且 `peers == 0` 也能通过。`maxRanks_ = 4` 定义表的范围，并没有要求四个进程到齐。
+
+### 6.10 服务端已经 ACTIVE，谁把这个结果送回业务？
+
+沿 [发送 PROMOTE_TO_ACTIVE](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L873) → [HandlePromoteToActive](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L1285) → [PromoteToActive](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_client.cpp#L65) → [BM 的激活回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L854) 走回进程 1。
+
+```cpp
+executor->onPromoteToActive_ = [this](uint32_t rankId) {
+    joined_ = true;
+    SM_LOG_INFO("SmemBmEntry::onPromoteToActive rankId=" << rankId);
+    try {
+        joinComplete_->set_value();
+    } catch (const std::future_error &e) {
+        SM_LOG_WARN("onPromoteToActive: promise already satisfied: " << e.what());
+    }
+    return 0;
+};
+```
+
+`joined_ = true` 更新本地成员标记。`set_value()` 让 6.2 中的 `future` 就绪。两者有不同作用，只写 `joined_` 并不会唤醒在 `future.wait_for` 等待的线程。回调还处理了 promise 被重复兑现的情况。正常路径下，[外层 Join 返回 SM_OK](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L333)，这才是调用者观察到的成功。
+
+把整段流程压回一张时序图。为方便阅读只画 1 和 2 的主线，0 的两个方向也必须完成。各方向可以交错。
+
+```text
+Proxy 1                          GM                         Provider 2
+   │ ── JOIN(1 的实体，零切片) ─→ │                              │
+   │ ←── 本次登记成功 ─────────── │  CHECKED_IN                  │
+   │ ←── ADD(2 的实体和切片) ──── │ ─── ADD(1 的实体) ─────────→ │
+   │ ── ADD_ACK(target=2) ─────→ │ ←── ADD_ACK(target=1) ────── │
+   │ ←── ESTABLISH(2) ─────────── │ ─── ESTABLISH(1) ──────────→ │
+   │ ── EST_ACK(target=2) ─────→ │ ←── EST_ACK(target=1) ────── │
+   │                              │  核对 0 和 2 的双向状态       │
+   │ ←── PROMOTE_TO_ACTIVE ────── │  rank 1 置 ACTIVE            │
+   │ set_value()，Join 返回       │                              │
+```
+
+<a id="l6-diff"></a>
+
+### 6.11 回到这次 PR，哪些代码是原有的，哪些真的改了？
+
+先把这张表讲清，再带同事看回调。否则听众容易把整条调用链的规模当成这次 PR 的新增量。
+
+| 阅读点 | master @ 86e4ccd5 | PR @ c27a073a | 改动目的 |
+| --- | --- | --- | --- |
+| BM 发 JOIN | [已有 role、实体和切片](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L298) | [独立模式多填 STANDALONE](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L298) | 融合 rank 和独立 Provider 都可能贡献容量，需要额外区分 |
+| 识别独立 Provider | [UpdateProviderRankLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1392) 遍历切片，调用 `HybmIsHostProviderSlice` | [UpdateRankLinkInfoLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L416) 用 `protocol + role` 维护集合 | 身份可以在登记时直接确定，追加切片也不用重猜一次 |
+| 首次登记时机 | [CheckIn](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L211) 写角色，但没有在此处调用已有的 [拓扑提取函数](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L394) | [写角色后立即更新拓扑](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L210)，再选对端 | 首次分发就能利用有效实体头，减少不必要的任务 |
+| 实体头读取 | [rankId 后读取 role](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L81) | [rankId 后直接读 phyDevId](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L75) | 保持和实体导出布局一致 |
+| 筛选规则 | [已有双 Proxy 过滤](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L406)，[同机按同机层求交集](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L432) | [同机两端都没声明同机层时继续看共同传输层](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L454)，[复用 HYBM 层定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L33) | 保留同机双方都只配置 Device RDMA 的组合，也覆盖 SDMA 类层 |
+| 激活与执行 | 已有双向任务、ADD、ESTABLISH、确认和激活 | [BM 导入](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L872)、[连接回调](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990) 和 [唤醒等待者](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L854) 沿用原路径 | 独立部署可以共用融合 BM 的 Join 主流程 |
+| 离开后快速复用 rank | [旧登记流程](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L211) | [旧退组仍在清理时拒绝重新登记](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L181) | 避免新旧实例的清理和登记交错，细节留给第十一讲 |
+
+对旧代码要分两层讲。旧 `ShouldLink` 在拓扑有效且同机时只看同机层，可旧 `CheckIn` 初次登记又可能因为没提取拓扑而走宽松分支。因此不能直接断言旧版在所有同机 RDMA 场景都拒绝了连接。PR 同时改了“什么时候取得信息”和“取得信息后怎么筛选”，两处要一起看。
+
+### 6.12 拿单测检验理解，再按日志定位一次卡住的 Join
+
+先读 [CheckInUsesEntityExportBeforeSchedulingLinks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L1032)。注意，这个单测的 2 与前面的业务例子配置不同。
+
+1. 测试创建 `EntityExportInfo`，0 和 1 的 superPodId 都是 9，serverId 都是 4，只有 Device RDMA。轮到 2 时把 serverId 加一，传输层换成 HOST_SHM。
+2. 它用 `entity.AppendTo(writer)` 写入真实格式的字节，再把字节交给 `CheckIn`。这能一起检查写入布局与 GM 的读法。若直接给 `rankLayerMask_` 赋值就测不到这一步。
+3. 每次登记后立刻检查 valid、superPodId、serverId 和 layerMask。最后看这些断言。
+
+```cpp
+EXPECT_EQ(GetLink(0, 1), LINK_EXCHANGING);
+EXPECT_EQ(GetLink(1, 0), LINK_EXCHANGING);
+EXPECT_EQ(GetLink(0, K_RANK_TWO), LINK_IDLE);
+EXPECT_EQ(GetLink(K_RANK_TWO, 1), LINK_IDLE);
+```
+
+第一对证明同机两端都只配 Device RDMA，首次登记仍会安排双向任务。后两项证明跨机没有共同层的方向保持空闲。若只断言 `CheckIn == 0`，无法分辨 GM 是否安排了正确的工作。
+
+再对照三个小测试，每次只找一个结论。
+
+- [ProxyPromotesToActive_WithoutProxyProxyLink](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L950) 中 0 和 1 都是 Proxy，1 与 2 双向完成。恢复状态后 1 能激活，证明不会把 0 算进 1 的必需对端。
+- [ShouldLink_UnlayeredFallbackKeepsProxyPairPruned](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L1143) 检查未分层兜底依然保留双 Proxy 过滤。
+- [PeriodicProbesFollowRecoveredProviderMetadata](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/store/test_group_manager.cpp#L1182) 设置独立 Provider 的协议与角色，检查恢复后的周期查询，再验证最后一个 Provider 离开后的行为。它说明为什么还要维护 `providerRanks_`。
+
+如果业务报 Join 超时，按最近一条已完成的证据往下走。下面是阅读源代码时的排查顺序。
+
+| 看到的证据 | 接下来去哪里查 |
+| --- | --- |
+| 请求返回错误，尚未进入等待激活的分支 | 服务端 `HandleControlJoin` 的解包、rank 范围、旧退组是否清完、重复登记 |
+| 登记成功，没有预期的 ADD | 查当时对端是否在组、两端角色、头部是否有效和 `ShouldLink` 的实际返回值。先排除同批消息合并 |
+| 1 → 2 长时间 EXCHANGING | 查进程 1 处理 2 的实体与切片，及 ADD_ACK 是否回到 GM。[超时扫描](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L608) 此时处理的是 ADD |
+| 1 → 2 长时间 CONNECTING | 查进程 1 的目标筛选、映射、连接返回值和 ESTABLISH_ACK。[该阶段扫描](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L636) 关注连接命令 |
+| 1 自己的两个方向都 CONNECTED | 查 GM 的 0 → 1 和 2 → 1，尤其是对端进程的执行结果 |
+| GM 已将 1 标为 ACTIVE，1 仍在等待 | 查服务端通知发送、客户端收到 PROMOTE_TO_ACTIVE 的日志以及本地回调是否执行 |
+
+### 6.13 如果轮到你向同事讲
+
+> 我们把每个进程都当成一个组成员。Provider 有四张卡，仍只登记一次。Proxy 没有池，也要交出自己的实体。以 Proxy 1 加入为例，GM 从角色和拓扑判断它需要跟 0、2 交换资料，跳过同样没有池的 3。GM 把 0、2 的实体和切片给 1，也把 1 的实体给 0、2。两边分别执行 ADD 和 ESTABLISH，按方向回报。1 自己做完还得等 0 和 2 都确认，GM 才通知 1 激活，业务的 Join 才能成功返回。
+>
+> PR 在这条路径上最关键的改动，是让 GM 从组成员字段直接识别独立 Provider，并让第一次选对端就用上正确的实体头和传输层信息。后面的双向交换和激活沿用已有机制。四张卡具体用哪张，由后续端点逻辑决定。
+
+<a id="l6-quiz"></a>
+
+### 6.14 合上代码，试着自己回答
+
+1. 看到 `role == PROVIDER` 能断定它是独立 Provider 吗？在哪里还能看到 STANDALONE？
+2. 为什么 1 没有切片，2 仍会收到 ADD？这条任务在 `links_` 里的下标是多少？
+3. 1 和 0 同机，双方都只声明 Device RDMA 会怎样？如果仅给 0 加 HOST_SHM 又会怎样？
+4. 1 收到包含 `[0, 2]` 的 ADD，executor 回调返回 0。GM 能立刻把两个方向改成 EXCHANGED 吗？
+5. 1 → 2 交换完成、2 → 1 尚未交换完成，GM 可以给 1 安排 ESTABLISH 吗？可以激活 1 吗？
+6. 1 自己所有必需方向都是 CONNECTED，只有 2 → 1 还处于 CONNECTING。两道激活检查分别得到什么结果？
+7. 为什么第一个成员不用等满四个 rank？谁负责真正唤醒 BM 的等待线程？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 不能。融合 BM 也可以贡献容量。GM 同时看 `protocol == STANDALONE` 和 `role == PROVIDER`。独立 Proxy 也会发 STANDALONE，角色是 PROXY。
+2. 2 需要导入 1 的实体，空切片只会让切片阶段直接成功。这是 2 → 1，`2 × 4 + 1 = 9`。
+3. 在头部与拓扑有效的前提下，前者可用共同的设备层。后者触发同机层检查，1 没有 HOST_SHM，双方没有共同同机层，因此跳过。
+4. 不能。第一次 0 只表示执行了入队回调。后台完成实体和切片处理后发回成功 ADD_ACK，GM 才能按两个目标更新状态。
+5. 可以调度 1 → 2 的连接阶段。反向未完成，不能激活 1。
+6. `allStable = true`，`connected = 1`，`peers = 2`，第二关失败。先查进程 2 对 1 的处理。
+7. 统计只包含当前已登记且需要连接的其他成员。第一个成员可以满足 `peers == 0`。BM 的 `onPromoteToActive_` 回调调用 `joinComplete_->set_value()`，让等待端继续执行。
+
+</details>
+
+---
+
+**下一讲的入口**　停在 [ImportPeerEntities](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L880) 和 [ImportPeerSlices](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L886)。第七讲沿 1 导入 2、2 导入 1 两条路径往 HYBM 里走。重点看没有内存 Key 的 Proxy 能先准备什么，Provider 的 Key 又在什么时候补进来。
