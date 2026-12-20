@@ -1,5 +1,7 @@
 # BM 独立部署实现指南 · 让 Provider 和 Proxy 复用融合 rank
 
+**当前代码导读**　[下载 PR1949.html](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)，用浏览器打开后选择「43 个阅读点」，即可左右对照 `master 86e4ccd5` 和 `refac 16060613` 的源码。下文保留设计时的 `58a3248e` 快照。
+
 > **Provider 就是一个支持多卡、提供共享内存池的融合 rank。**
 >
 > **Proxy 就是一个本地容量为零、可以导入其他 rank 内存的融合 rank。**
@@ -69,4 +71,4 @@ Provider 之间的 KV 迁移也走同一个 DataOperator。当前 [BM 入口](ht
 
 ---
 
-**依据与验证范围**　[12 月 20 日实施计划](https://github.com/nbbb24/tests/blob/main/2026-12-20/standalone-fusion-reuse-plan.md) · [融合复用记录](https://github.com/nbbb24/tests/blob/main/2026-12-20/standalone-fusion-reuse-results.md) · [多卡复用记录](https://github.com/nbbb24/tests/blob/main/2026-12-20/standalone-multi-device-reuse-results.md)。最后一份记录中，`58a3248e` 的 DEBUG 单测使用 CANN 桩，2,910 项通过、7 项跳过、0 项失败。本文为源码和记录对照，未重新执行测试，未据此认定双节点数据通路、故障恢复或吞吐已验证。
+**依据与验证范围**　[12 月 20 日实施计划](https://github.com/nbbb24/tests/blob/3bcda6f75f963953195000c364a3783e5a526290/2026-12-20/standalone-fusion-reuse-plan.md) · [融合复用记录](https://github.com/nbbb24/tests/blob/3bcda6f75f963953195000c364a3783e5a526290/2026-12-20/standalone-fusion-reuse-results.md) · [多卡复用记录](https://github.com/nbbb24/tests/blob/3bcda6f75f963953195000c364a3783e5a526290/2026-12-20/standalone-multi-device-reuse-results.md)。最后一份记录中，`58a3248e` 的 DEBUG 单测使用 CANN 桩，2,910 项通过、7 项跳过、0 项失败。本文为源码和记录对照，未重新执行测试，未据此认定双节点数据通路、故障恢复或吞吐已验证。
