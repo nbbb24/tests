@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第七讲。下一讲从两端分别推演多卡选卡，核对网卡、物理卡号和池 Key 能否对上。
+**进度**　已讲到第八讲。下一讲从 ESTABLISH 追到各协议的 ConnectRank，看连接什么时候才算就绪。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前七讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前八讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -19,7 +19,7 @@
 | 05 | [Export](#lesson-5) | 实体、切片和访问 Key 分别描述什么？ |
 | 06 | [Join 与 Config Store](#lesson-6) | GM 如何识别角色并选择需要建链的成员？ |
 | 07 | [Import 与 Prepare](#lesson-7) | 没有 Key 的 Proxy 为什么也能参与准备？ |
-| 08 | 多卡选卡 | 两端如何独立选中同一对卡？ |
+| 08 | [多卡选卡](#lesson-8) | 两端如何独立选中同一对卡？ |
 | 09 | Establish | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
 | 10 | Copy 与 BatchCopy | 归属、可达性和实际执行协议有什么关系？ |
 | 11 | 退组与异常处理 | 失败后谁回收资源，谁等待完成？ |
@@ -4012,4 +4012,697 @@ prepareOptions.options[item.first] = std::move(info);
 
 ---
 
-**下一讲的入口**　打开 [ProjectPeerCard](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L381)、[SelectMatchedCards](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L393) 和 [PrepareRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L436)。第八讲用两端各自的视角，手算单卡对多卡、多卡对多卡和没有相同物理卡号时各选哪一对。最后再看为什么 `routes_[rank]` 要等各卡准备成功后才写入。
+**继续阅读**　[第八讲 · 多卡选卡](#lesson-8)
+
+<a id="lesson-8"></a>
+
+## 第八讲 · 多卡选卡，两端怎样独立选中同一对卡？
+
+假设 Proxy 1 只有物理卡 5，Provider 2 有物理卡 0、1、2、3。两边都收到了对方的端点资料。Proxy 要把哪个远端 NIC 和哪份内存 Key 交给自己的单卡管理器？Provider 应该让本地哪张卡负责 rank 1？
+
+先给答案。在下面这个 Device RDMA 例子中，**Proxy 1 的卡 5 对应 Provider 2 的卡 1**。理由是单卡一侧的 rank 为 1。换成卡 6，只要仍无同号卡、候选不变，结果仍是 Provider 的卡 1。把这个独立算例中的 Proxy rank 改成 3，结果就变成 Provider 的卡 3。
+
+这一讲会解释为什么两边即使从各自的“本地”出发，也能得到互为反向的一对结果。前提是双方看到一致的端点列表，且能用的卡对从另一侧看也相同。它不保证网络一定连通。
+
+[输入与输出](#l8-input) · [两个入口](#l8-entry) · [逐行读算法](#l8-select) · [三个例子](#l8-examples) · [无同号的多卡](#l8-fallback) · [URMA 筛选](#l8-urma) · [路由生效](#l8-routes) · [对照 master](#l8-diff) · [验证与自测](#l8-check)
+
+<a id="l8-input"></a>
+
+### 8.1 把断点放在第七讲的最后一步
+
+第六讲 GM 已经决定 1 和 2 需要交换资料。第七讲 Entity 从 `importedRanks_` 拿到端点，从 `importedMemories_` 拿到可用的池 Key，Compose 取出了对应协议的那一部分。这一讲从这里接手。
+
+```text
+Proxy 1 的本地视角                         Provider 2 的本地视角
+本地只有一张卡                            本地有四张卡
+远端 2 给了四个端点                       远端 1 给了一个端点
+        ↓                                          ↓
+我该使用 2 的哪一个端点？                  让我的哪张卡负责 1？
+        ↓                                          ↓
+取出该端点的 NIC、私有数据和池 Key         对应单卡管理器接收 1 的资料，记下路由
+```
+
+沿用前七讲的 rank 编号。主例中 Provider 0、2 各有四张卡，Proxy 1 原来用卡 0。为了看清规则，手算时把 Proxy 1 的卡分别换成 3 和 5。假设相关卡都成功打开，使用原生 Device RDMA，进入选择函数的每一对卡都保留。URMA 的额外限制放在 8.9。
+
+看 [SelectMatchedCards](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L393) 的函数签名。手算时可以先把这一行抄在白板上。
+
+```cpp
+Result MultiDeviceTransportManager::SelectMatchedCards(uint32_t localRank, const Card *local, size_t count,
+                                                       uint32_t rank, const TransportRankPrepareInfo &peer,
+                                                       size_t &index, TransportRankPrepareInfo &selected)
+```
+
+| 名字 | 含义 | Proxy 1 处理 Provider 2 时 | Provider 2 处理 Proxy 1 时 |
+| --- | --- | --- | --- |
+| `localRank` | 当前进程的 rank | 1 | 2 |
+| `local` 和 `count` | 本地卡数组与长度 | [5]，长度 1 | [0, 1, 2, 3]，长度 4 |
+| `rank` | 对端 rank | 2 | 1 |
+| `peer` | 对端提供的描述 | 2 的多卡描述 | 1 的单卡描述 |
+| `index` | 输出，本地卡数组下标 | 0，即物理卡 5 | 1，即物理卡 1 |
+| `selected` | 输出，选中的远端端点 | 2 的卡 1，附已有的对应 Key | 1 的卡 5，没有池 Key |
+
+**先辨清四种数字。** `rank` 标识进程。`phyId` 标识物理卡。`logicId` 是运行时使用的逻辑设备号。`index` 是本进程 `cards_` 数组的下标。例如本地物理卡为 `[1, 3, 5]`，物理卡 5 的下标为 2。另一端选择同一张物理卡时，它在另一份数组中的位置可以完全不同。
+
+看 [Card 的定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.h#L55)。后续执行时除了设备编号，还要用到这张卡自己的上下文和传输管理器。
+
+```cpp
+struct Card {
+    uint32_t phyId;
+    uint32_t logicId;
+    void *context;
+    TransManagerPtr manager;
+};
+```
+
+### 8.2 两边拿到的卡顺序从哪里来？
+
+为什么“取第 2 个候选”在两边都有明确含义？要从设备打开一路追到导入。先看 [MultiDeviceTransportManager::OpenDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L110)。
+
+1. 枚举可见设备。用 [一份单卡配置](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L121) 逐张调用 `OpenSingleDevice`。打开失败的设备跳过。已打开设备若拿不到所需上下文或逻辑 ID，代码会返回错误。所有卡都不可用也会报错。
+2. [OpenSingleDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L208) 在独立部署下获取用于匹配的编号，并对原生 RDMA 调用 `PortActive()`。[该检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L448) 在查询接口可用时检查端口状态。后面的选择函数不再逐对查询 RDMA 端口。
+3. 添加本地卡并完成排序。
+
+```cpp
+cards_.push_back({phy, static_cast<uint32_t>(logic), context, manager});
+```
+
+遍历结束后，检查是否至少保留一张卡，再按物理号升序排列。
+
+```cpp
+if (cards_.empty()) {
+    BM_LOG_ERROR("no active transport devices, rank=" << rank_);
+    return BM_ERROR;
+}
+std::sort(cards_.begin(), cards_.end(), [](const Card &a, const Card &b) { return a.phyId < b.phyId; });
+return BM_OK;
+```
+
+后续 [GetPrivateData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308) 与 [QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333) 都按这份 `cards_` 的顺序组织数据。若只成功打开一张卡，导出普通单卡描述。如果有多张卡，前者写入 `CARD_LIST` 和端点，后者为每张卡的 Key 写入长度再写内容。
+
+```text
+本地 cards_ 数组下标     0                1                2
+物理号                   1                3                5
+实体的端点次序           NIC1、私有数据   NIC3、私有数据   NIC5、私有数据
+切片的设备 Key 次序      长度、Key1       长度、Key3       长度、Key5
+```
+
+接收端进 [DecodeCards](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L63)。没有多卡标记就把整个 peer 当作一个远端端点。有标记时逐个恢复端点，并做如下检查。
+
+```cpp
+if (desc.words > data.size() - pos || desc.nic[sizeof(desc.nic) - 1] || desc.ip[sizeof(desc.ip) - 1] ||
+    (!cards.empty() && desc.phyId <= cards.back().privateData.phyDevId)) {
+    return false;
+}
+auto &card = cards.emplace_back();
+card.privateData.phyDevId = desc.phyId;
+card.nic = desc.nic;
+std::memcpy(card.privateData.ip, desc.ip, sizeof(desc.ip));
+card.privateData.key.keys.assign(data.begin() + pos, data.begin() + pos + desc.words);
+pos += desc.words;
+```
+
+看条件最后一项。新端点的物理号必须严格大于前一个。重复或倒序都不能通过。解码器还会检查长度、字符串边界，并且带多卡标记的描述最后要还原出至少两个端点。这样，后续选择规则可以依赖稳定的物理卡顺序。
+
+[读取 Key](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L89) 时，外层循环遍历切片的设备 Key，内层按刚恢复的卡顺序读取本卡的长度和内容。每份 Key 都要恰好读完。没有 `memKeys` 时，端点照样可以还原。这能解释第七讲为什么实体阶段就可以选卡，后面附带 Key 再用同一套判断。
+
+<a id="l8-entry"></a>
+
+### 8.3 两端进入不同函数，怎么保证使用同一套规则？
+
+先看两条调用链。在独立部署的设备协议这条路径上，[本地 isProvider](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1657) 决定 `allVisibleDevices`，[OpenTransport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L142) 已经把两端的传输对象创建好了。
+
+```text
+本地 Proxy 单卡                                      本地 Provider 多卡
+Compose::GetTransportPrepareOptions                  MultiDevice::Prepare / UpdateRankOptions
+    ↓                                                    ↓
+ProjectPeerCard                                      PrepareRanks
+    ↓ 构造长度为 1 的本地卡数组                           ↓ 使用已经打开的 cards_
+    └─────────────────── SelectMatchedCards ─────────────┘
+```
+
+**单卡一侧。** [Compose 的调用条件](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L458) 要求知道本地单卡编号、当前处理设备协议且对端不是自己。点进 [ProjectPeerCard](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L381)。
+
+```cpp
+Result MultiDeviceTransportManager::ProjectPeerCard(uint32_t localRank, uint32_t phyId, const TransManagerPtr &manager,
+                                                     uint32_t rank, TransportRankPrepareInfo &peer)
+{
+    const auto &data = peer.privateData.key.keys;
+    if (data.empty() || data.front() != CARD_LIST) {
+        return BM_OK;
+    }
+    const Card local{phyId, 0, nullptr, manager};
+    size_t index;
+    return SelectMatchedCards(localRank, &local, 1, rank, peer, index, peer);
+}
+```
+
+- `data` 是对端的端点私有数据。单卡接单卡，没有多卡列表就原样返回。这个分支没有执行下面的多卡选择。
+- `Card local{phyId, 0, nullptr, manager}` 临时描述唯一的本地卡。这里仅在选卡时使用它的物理号和管理器，不用临时对象切换设备。
+- `&local, 1` 把单卡也当作长度为 1 的数组，从而复用多卡函数。
+- 为什么 `peer` 出现两次？前一个是输入的完整资料，最后一个是输出。函数先把输入解成独立的 `remote` 数组，最后才把选中的一份移回 `peer`。这里处理的是 Compose 为当前协议组装的临时参数，Entity 仍保留完整导入资料。单卡本地下标只能是 0，调用者无需另存路由。
+
+**多卡一侧。** [Prepare 和 UpdateRankOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L371) 都进入 `PrepareRanks`。区别在于下游执行初次准备还是更新。两种情况下选卡调用完全相同。
+
+```cpp
+size_t index;
+TransportRankPrepareInfo selected;
+auto ret = SelectMatchedCards(rank_, cards_.data(), cards_.size(), rank, peer, index, selected);
+if (ret != BM_OK) {
+    return ret;
+}
+groups[index].options.emplace(rank, std::move(selected));
+```
+
+`index` 决定这份工作交给本地哪个管理器，`selected` 决定那个管理器看到哪个远端。把两个输出弄反，会导致网卡、内存 Key 和本地执行设备对不上。
+
+<a id="l8-select"></a>
+
+### 8.4 逐行拆开 SelectMatchedCards
+
+#### 第一步，先把候选表示成两个数组下标
+
+[函数开头](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L397) 先解码 `peer`。格式错误返回 `BM_INVALID_PARAM`。随后建立两个候选列表。
+
+```cpp
+using Pair = std::pair<size_t, size_t>;
+std::vector<Pair> common, fallback;
+const bool localFirst = count == 1 || (remote.size() > 1 && localRank < rank);
+size_t first = SIZE_MAX;
+```
+
+`Pair{i, j}` 代表 `local[i]` 与 `remote[j]`。它存的是两个下标。`common` 收集符合条件且物理卡号相同的卡对。`fallback` 只保留一部分符合条件的卡对，在没有同号卡对时才使用。
+
+`localFirst` 决定没有同号卡时先固定哪一端。把它逐项代入，避免把变量名理解成“本地优先使用自己的卡”。
+
+| 本地卡数 | 对端卡数 | `localFirst` | 两边共同参照哪一侧 |
+| --- | --- | --- | --- |
+| 1 | 多张 | true | 单卡侧，即本地 |
+| 多张 | 1 | false | 单卡侧，即对端 |
+| 多张 | 多张 | `localRank < rank` | rank 较小的一侧 |
+| 1 | 1 | true，若进入此函数 | 只有一对，无选择歧义 |
+
+这里依据的是实际卡数。两个 Provider 也可能一边只成功打开一张卡。后面为了方便，把 `localFirst` 指定的那一侧叫作“先固定的一侧”。
+
+#### 第二步，枚举卡对，先判断是否可用
+
+```cpp
+for (size_t i = 0; i < count; ++i) {
+    auto *urma = dynamic_cast<device::DeviceUrmaTransportManager *>(local[i].manager.get());
+    for (size_t j = 0; j < remote.size(); ++j) {
+        if (urma && !urma->CanConnectPeer(remote[j].privateData)) {
+            continue;
+        }
+        if (local[i].phyId == remote[j].privateData.phyDevId) {
+            common.emplace_back(i, j);
+        }
+    }
+}
+```
+
+`i` 遍历本地卡，`j` 遍历对端卡。当前本地管理器是 Device URMA 时，`CanConnectPeer` 不通过就 `continue`，即使两张卡同号也会跳过。其余保留的组合中，如果两边物理号相同，就加入 `common`。
+
+#### 第三步，为什么 fallback 里有时需要 clear？
+
+下面是刚才双重循环里省略的部分。它对每一个通过兼容性筛选的卡对执行，同号卡对也会经过这里。
+
+```cpp
+const auto primary = localFirst ? i : j;
+if (primary < first) {
+    first = primary;
+    fallback.clear();
+}
+if (primary == first) {
+    fallback.emplace_back(i, j);
+}
+```
+
+- `primary` 是这个卡对在“先固定的一侧”的数组下标。`localFirst` 为真就取 i，为假就取 j。
+- `first` 初始是 `SIZE_MAX`。遇到第一个可用组合时，一定会把它更新成一个实际下标。
+- 如果后来发现更小的可用下标，就清掉之前那批候选。因为循环按本地 i 在外、远端 j 在内，先遇到的可用项不一定拥有最小的 j。
+- 与当前最小下标相同的组合都收进 `fallback`。所以最终只保留“先固定一侧最靠前的可用卡，搭配另一侧所有兼容卡”的组合。它不会保留整个笛卡尔积。
+
+#### 第四步，从候选里取一个，把本地卡与对端资料一起返回
+
+```cpp
+if (fallback.empty()) {
+    BM_LOG_ERROR("no compatible card pair, local=" << localRank << " peer=" << rank);
+    return BM_NOT_CONNECTED;
+}
+const auto pair = common.empty() ? fallback[(localFirst ? localRank : rank) % fallback.size()]
+                                 : common[(localRank + rank) % common.size()];
+index = pair.first;
+selected = std::move(remote[pair.second]);
+return BM_OK;
+```
+
+`fallback.empty()` 表示一对满足条件的组合也没有。前面同号项也经过 fallback 处理，所以此时不可能还有可用的 common 项。返回 `BM_NOT_CONNECTED`，不用担心接下来对 0 取模。
+
+| 条件 | 使用的候选 | 取哪个位置 |
+| --- | --- | --- |
+| 有同号可用卡 | `common` | `(localRank + rank) % common.size()` |
+| 没有同号可用卡 | `fallback` | 先固定的那一侧的 **rank 编号** 对 `fallback.size()` 取余 |
+
+`index = pair.first` 只决定本地卡的下标。`selected = std::move(remote[pair.second])` 取的是一个完整远端对象，包含这张卡的 NIC、私有信息和本轮存在的内存 Key。下一步只传这一份给单卡实现。
+
+<a id="l8-examples"></a>
+
+### 8.5 场景一，Proxy 1 用卡 3，Provider 2 有卡 0、1、2、3
+
+先把数组写在纸上。方括号内是物理号，圆括号内是候选下标。
+
+```text
+Proxy 1          local  = [3]          remote = [0, 1, 2, 3]
+Provider 2       local  = [0, 1, 2, 3] remote = [3]
+```
+
+在 1 上，唯一同号项是 `(0, 3)`。在 2 上，唯一同号项是 `(3, 0)`。两端 `(1 + 2) % 1 = 0`，均取自己的第 0 个同号候选。
+
+| 进程 | 选中下标对 | 本地物理卡 | 取出的远端端点 |
+| --- | --- | --- | --- |
+| Proxy 1 | (0, 3) | 3 | Provider 2 的卡 3 |
+| Provider 2 | (3, 0) | 3 | Proxy 1 的卡 3 |
+
+这里的 0 是候选列表下标。Proxy 取得 2 的卡 3 的 NIC 和对应池 Key。Provider 将 1 的端点分配给本地 `cards_[3]`，准备成功后 `routes_[1] = 3`。两张卡位于各自的节点，恰好编号相同。
+
+### 8.6 场景二，Provider 0 与 Provider 2 都有四张卡
+
+双方的物理卡都为 `[0, 1, 2, 3]`。每端检查 16 个组合，符合条件的同号卡对有 4 个。
+
+```text
+候选位置                0         1         2         3
+common 的下标对       (0,0)     (1,1)     (2,2)     (3,3)
+                                         ↑
+Provider 0 算        (0 + 2) % 4 = 2
+Provider 2 算        (2 + 0) % 4 = 2
+```
+
+因此 0 的卡 2 对接 2 的卡 2。各自的路由表写成 `rank 0 上 routes_[2] = 2`、`rank 2 上 routes_[0] = 2`。当前这对 rank 在这个设备协议管理器中选一对卡。四张卡都注册过池，不意味着同一笔请求会被拆给四张卡执行。
+
+**换一个更容易暴露错误的例子。** 看 [BothPeersSelectSameCardPair 的前两条断言](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2156)。
+
+```cpp
+EXPECT_EQ(select(1, 4, {1, 3, 5}, {3, 5}), std::make_pair(5U, 5U));
+EXPECT_EQ(select(4, 1, {3, 5}, {1, 3, 5}), std::make_pair(5U, 5U));
+```
+
+| 视角 | 本地物理号 | 远端物理号 | common 中的下标对 | 最终下标对 |
+| --- | --- | --- | --- | --- |
+| rank 1 看 4 | [1, 3, 5] | [3, 5] | (1, 0)、(2, 1) | (2, 1) |
+| rank 4 看 1 | [3, 5] | [1, 3, 5] | (0, 1)、(1, 2) | (1, 2) |
+
+`(1 + 4) % 2 = 1`，取第二个候选。结果都是物理卡 5。rank 1 用本地数组下标 2，rank 4 用本地数组下标 1。两端能够一致，靠的是按物理号排列的共同项顺序与相同的取余结果，不要求两边数组等长或下标相等。
+
+<a id="l8-fallback"></a>
+
+### 8.7 场景三，Proxy 1 用卡 5，Provider 2 只有卡 0、1、2、3
+
+这次没有同号卡。先暂时遮住另一端的结果，独立算两遍。
+
+#### 从 Proxy 1 看
+
+```text
+localRank = 1        local  = [5]             count = 1
+rank      = 2        remote = [0, 1, 2, 3]
+
+localFirst = true    因为 count == 1
+primary    = i       本地永远只有 i = 0
+common     = []
+fallback   = [(0,0), (0,1), (0,2), (0,3)]
+```
+
+[取余表达式](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L429) 走 `localRank % fallback.size()`，即 `1 % 4 = 1`。取下标对 `(0, 1)`，换回物理号就是 **本地 5，远端 1**。在 1 的单卡管理器看到的远端资料，应该是 Provider 2 的卡 1 的 NIC、私有数据和本轮附带的对应 Key。
+
+#### 从 Provider 2 看
+
+```text
+localRank = 2        local  = [0, 1, 2, 3]    count = 4
+rank      = 1        remote = [5]
+
+localFirst = false   本地不是单卡，remote.size() 也不大于 1
+primary    = j       远端永远只有 j = 0
+common     = []
+fallback   = [(0,0), (1,0), (2,0), (3,0)]
+```
+
+同一行代码现在走 `rank % fallback.size()`，仍是 `1 % 4 = 1`。取下标对 `(1, 0)`，换回物理号就是 **本地 1，远端 5**。Provider 在本地卡 1 的分组里加入 rank 1，后续记录 `routes_[1] = 1`。
+
+```text
+Proxy rank 1                               Provider rank 2
+本地卡 5  ────────────────────────────────  本地卡 1
+看到对端为卡 1                              看到对端为卡 5
+```
+
+两边取余用的都是单卡一侧的 rank。`localFirst` 在两端一真一假，恰好让两端指向同一个进程。
+
+#### 换一个数，验证你究竟理解了哪个变量
+
+这里有个巧合，`5 % 4` 也等于 1。只看这一题，即使用错了物理卡号，最后也可能算对。把输入改一下就能区分。
+
+| 单卡侧 rank | 单卡侧物理号 | 多卡侧物理号 | 结果 | 原因 |
+| --- | --- | --- | --- | --- |
+| 1 | 6 | [0, 1, 2, 3] | 6 ↔ 1 | `1 % 4 = 1`，物理号 6 不参与取余 |
+| 3 | 5 | [0, 1, 2, 3] | 5 ↔ 3 | `3 % 4 = 3`，换了 rank |
+| 4 | 0 | [1, 3]，多卡侧 rank 为 1 | 0 ↔ 1 | `4 % 2 = 0`，取第 0 项物理卡 1。单卡侧即使 rank 更大，仍由它提供取余用的 rank |
+| 1 | 3 | [0, 1, 2, 3] | 3 ↔ 3 | 重新有了同号卡对，回到 common 分支 |
+
+第三行对应 [源码单测的反向视角](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2161)。只背“取较小 rank”在单卡与多卡之间会算错。
+
+### 8.8 两边都是多卡且没有同号卡，为什么不能各自固定本地第一张？
+
+拿 [仓库单测](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2158) 的两条断言来证明。
+
+```cpp
+EXPECT_EQ(select(1, 4, {2, 4}, {1, 3}), std::make_pair(2U, 3U));
+EXPECT_EQ(select(4, 1, {1, 3}, {2, 4}), std::make_pair(3U, 2U));
+```
+
+rank 1 有卡 `[2, 4]`，rank 4 有卡 `[1, 3]`。假设所有组合都可用。先把物理卡对画成表。
+
+| rank 1 的卡与 rank 4 的卡 | 1 | 3 |
+| --- | --- | --- |
+| 2 | 2 ↔ 1 | **2 ↔ 3** |
+| 4 | 4 ↔ 1 | 4 ↔ 3 |
+
+两边都是多卡，先固定 rank 较小的一侧，也就是 rank 1。它最靠前的可用卡是物理卡 2。候选只剩第一行。再用 `1 % 2 = 1`，取另一侧的第二张卡 3。
+
+| 从哪里计算 | `localFirst` | `primary` | 按实际循环顺序留下的 fallback 下标对 | 取出的物理号 |
+| --- | --- | --- | --- | --- |
+| rank 1 | true | i | (0, 0)、(0, 1) | 本地 2、远端 3 |
+| rank 4 | false | j | (0, 0)、(1, 0) | 本地 3、远端 2 |
+
+如果两端都擅自固定自己的第一张卡，rank 4 会把本地卡 1 固定住，rank 1 却要求它使用卡 3。`localFirst` 解决的就是这个分歧。这里的 rank 大小只决定计算时参照哪一端，无法据此推断谁主动连接、谁发起 Copy。
+
+#### 为什么两端能推导出同一对？
+
+1. 有同号卡对时，两边的列表按物理卡号递增。只要双方对可用组合判断一致，得到的共同物理号顺序就相同。交换两个 rank 不改变它们的和。
+2. 无同号卡对时，两端先确定同一个参照端。两端都能找到该端下标最小且有可用搭档的那张卡。固定这一侧后，剩余候选按另一端的数组下标递增。两端用相同 rank 对相同候选数取余，选到的另一张卡也相同。
+3. 交换本地和远端之后，返回值从 `(i, j)` 变成 `(j, i)`。这才是双向匹配。若两边看到的是不同批次的端点，或对可用组合判断不一致，就不能只凭取余公式保证一致。
+
+<a id="l8-urma"></a>
+
+### 8.9 URMA 为什么要先过滤？什么时候真的会执行 fallback.clear()？
+
+看 [循环内的 dynamic_cast](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L407)。本地卡管理器是 `DeviceUrmaTransportManager` 时，先调用 [CanConnectPeer](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L812)。把它的核心条件列出来。
+
+```cpp
+if (!opened_ || cleanupFailed_ || localEndpointDesc_.empty()) {
+    return false;
+}
+int32_t localId = -1;
+topoManager_.GetLocalId(localId);
+UrmaEndpointDesc peer{};
+if (ParsePrivateDataToEndpointDesc(privateData, localId, peer, true) != BM_OK ||
+    peer.protocol != protocol_) {
+    return false;
+}
+return std::count_if(localEndpointDesc_.begin(), localEndpointDesc_.end(), [&](const auto &desc) {
+    return desc.localId == localId && (desc.remoteId == peer.localId || desc.remoteId == -1);
+}) == 1;
+```
+
+第一处判断当前管理器是否已打开、清理是否正常，以及本地是否有端点。后面拿到的是拓扑中的 `localId`。先在对端描述中严格查找能指向本地的端点，检查协议，再反过来确认本地指向对端的记录恰好有一条。[严格解析的匹配逻辑](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L285) 允许 `remoteId == -1` 的通配情况，匹配多条也会失败。这个拓扑 ID 和组里的 rank 各有含义。
+
+读 [CardSelectionRequiresUniqueReciprocalEndpoint](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5334)。本地 ID 是 3，对端 ID 是 2。开始时本地记录指向 1，无法匹配 2。加一条指向 2 的记录后通过。对端改成指向 4 后失败，改成通配后通过。最后重复添加本地匹配记录，又因不唯一而失败。物理号相同不能替代这个检查。
+
+#### 手推一次 clear 真的发生的情况
+
+以下是一张为了讲循环顺序而构造的兼容关系表。行是 rank 4 的本地卡，列是 rank 1 的卡。假设从另一端看兼容关系完全对称。
+
+| rank 4 的卡与 rank 1 的卡 | 卡 2，j = 0 | 卡 4，j = 1 |
+| --- | --- | --- |
+| 卡 1，i = 0 | 跳过 | 可用 |
+| 卡 3，i = 1 | 可用 | 跳过 |
+
+在 rank 4 上，双方多卡且 `4 > 1`，所以 `localFirst = false`，`primary = j`。代码的扫描顺序是逐行。
+
+| 扫描的下标对 | 动作 | first | fallback |
+| --- | --- | --- | --- |
+| (0, 0) | 不兼容，跳过 | SIZE_MAX | 空 |
+| (0, 1) | 第一个通过的组合 | 1 | [(0, 1)] |
+| (1, 0) | 发现更小的 j，清掉旧候选并加入这一项 | 0 | [(1, 0)] |
+| (1, 1) | 不兼容，跳过 | 0 | [(1, 0)] |
+
+最后得到本地卡 3 对远端卡 2。若只取扫描中最先通过的一对，会得到卡 1 对卡 4。反向从 rank 1 看，它会优先固定卡 2，所以需要这次 `clear()`。如果所有组合都不兼容，函数直接返回 `BM_NOT_CONNECTED`，不会绕过协议约束去强配一张卡。
+
+### 8.10 第一次还没带 Key，为什么第二次能把 Key 对上？
+
+回到 [SingleDeviceImportsMatchingCardAndKeys](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2164)。这个测试把两次准备串了起来。本地物理卡为 3，对端物理卡为 `[1, 3]`。先只有端点，再给切片加上设备 Key。
+
+```cpp
+peer.privateData = sender.GetPrivateData();
+ASSERT_EQ(mgr.Prepare(input), BM_OK);
+TransportMemoryKey key;
+key.keys = {1, 42, 2, 43, 44};
+WriteDeviceMemoryKey(key, peer.memKeys.emplace_back());
+ASSERT_EQ(mgr.GetTransportPrepareOptions(input, COMPOSE_DEVICE_RDMA, output), BM_OK);
+const auto &selected = output.options.at(1);
+EXPECT_EQ(selected.nic, "roce3");
+EXPECT_EQ(selected.privateData.phyDevId, 3U);
+EXPECT_TRUE(selected.privateData.key.keys.empty());
+ASSERT_EQ(selected.memKeys.size(), 1U);
+EXPECT_EQ(selected.memKeys.front().keys, (std::vector<uint64_t>{43, 44}));
+EXPECT_EQ(mgr.UpdateRankOptions(input), BM_OK);
+```
+
+把两轮输入并排看。第一轮解出两个端点，没有池 Key，也能根据同号规则选择卡 3。第二轮 Compose 把协议部分拆出后，`DecodeCards` 依次读到 `[1, 42]` 与 `[2, 43, 44]`，数字 1 和 2 表示后面各有多少个字。卡 3 拿到 `[43, 44]`。
+
+```text
+remote[0]     phyDevId = 1    nic = roce1    memKeys = [[42]]
+remote[1]     phyDevId = 3    nic = roce3    memKeys = [[43, 44]]
+                                      ↑
+                        选中的是 remote[1] 这个完整对象
+```
+
+[selected 的赋值](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L432) 将整份对象交给调用方。选卡公式没有用池 Key 的数值来决定卡对。两轮端点顺序和兼容关系保持一致，就会重算得到同一对。若 Key 自身被截断，解码会直接失败，见 [删掉最后一个字后的预期](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2193) 和 [端点与内存 Key 截断测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2201)。
+
+<a id="l8-routes"></a>
+
+### 8.11 选好卡以后，谁记住这次决定？
+
+回到最开始的四个进程。恢复原始配置，Proxy 1 用卡 0，Proxy 3 用卡 1，Provider 0 和 Provider 2 都有 0、1、2、3。站在 Provider 2 的进程，假定本次准备参数包含另外三个 rank。
+
+| 对端 | 为什么选这张本地卡 | 分组结果 |
+| --- | --- | --- |
+| Provider 0 | 四个同号候选，`(2 + 0) % 4 = 2` | `groups[2].options[0]` |
+| Proxy 1 | 唯一同号卡 0 | `groups[0].options[1]` |
+| Proxy 3 | 唯一同号卡 1 | `groups[1].options[3]` |
+
+[PrepareRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L439) 按卡数创建 `groups`，遍历对端，跳过自己。面向每个 rank 调一次选择函数。分组以后，逐卡调用子管理器。
+
+```cpp
+auto ret = ForEachCard(__func__, [&](const Card &card, size_t i) {
+    return update ? card.manager->UpdateRankOptions(groups[i]) : card.manager->Prepare(groups[i]);
+});
+if (ret != BM_OK) {
+    return ret;
+}
+for (size_t i = 0; i < groups.size(); ++i) {
+    for (const auto &[rank, info] : groups[i].options) {
+        routes_[rank] = i;
+    }
+}
+return BM_OK;
+```
+
+1. `ForEachCard` 按卡顺序切换设备上下文。每张卡都会接到自己的分组，即使本轮 `groups[3]` 为空。一个分组可以有多个对端。
+2. `update` 控制子管理器执行首次准备或更新。第七讲讲过，传不传池 Key 是另一件事。
+3. [ForEachCard](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L154) 中途失败就返回，跳过后面的路由写入。只有本批各卡都成功，才把本轮各个 rank 对应的本地下标写进 `routes_`。
+
+```text
+Provider 2 本地
+routes_[0] = 2   → cards_[2] 的管理器处理 Provider 0
+routes_[1] = 0   → cards_[0] 的管理器处理 Proxy 1
+routes_[3] = 1   → cards_[1] 的管理器处理 Proxy 3
+```
+
+这是每个多卡管理器自己的 `peer rank → 本地卡数组下标` 映射。它不记录远端的数组下标，远端资料已经作为 `selected` 交给对应单卡管理器。代码在本轮写入相关项，移除对端另走 [RemoveRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L466)。
+
+#### 第二张卡准备失败，第一张卡已经做过的事怎么办？
+
+看 [测试夹具的两张卡](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L1937) 和 [FailedSecondCardPrepareKeepsPreviousRoutesUntilRetry](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2072)。测试中的 `cards_[0]` 是物理 3，`cards_[1]` 是物理 4。故意预放一条旧路由 `routes_[1] = 1`。本轮新资料要求 rank 1 去卡 3，rank 2 去卡 4。
+
+```cpp
+manager.routes_[1] = 1;
+HybmTransPrepareOptions options{};
+options.options[1].privateData.phyDevId = 3;
+options.options[2].privateData.phyDevId = 4;
+second->prepareResult = BM_ERROR;
+EXPECT_EQ(manager.Prepare(options), BM_ERROR);
+EXPECT_EQ(manager.routes_.at(1), 1U);
+EXPECT_EQ(manager.routes_.count(2), 0U);
+second->updateRankResult = BM_NOT_CONNECTED;
+EXPECT_EQ(manager.UpdateRankOptions(options), BM_NOT_CONNECTED);
+EXPECT_EQ(manager.routes_.at(1), 1U);
+EXPECT_EQ(manager.routes_.count(2), 0U);
+EXPECT_EQ(manager.Synchronize(1), BM_OK);
+EXPECT_EQ(second->syncCalls, 1U);
+second->updateRankResult = BM_OK;
+EXPECT_EQ(manager.UpdateRankOptions(options), BM_OK);
+EXPECT_EQ(manager.routes_.at(1), 0U);
+EXPECT_EQ(manager.routes_.at(2), 1U);
+```
+
+- 第二张卡 Prepare 失败，旧的 `routes_[1] = 1` 保留，`routes_[2]` 仍不存在。
+- 第二张卡 Update 也失败，路由仍未改变。此时 `Synchronize(1)` 还会交给第二个管理器。
+- 重试成功，`routes_[1]` 才切到下标 0，新增 `routes_[2] = 1`。
+
+这组测试证明的是路由表在整批成功后才更新。前面某张卡的子管理器已经接到调用，代码没有在这一段逐卡撤销它的内部操作。对外讲解时不要把“旧路由还在”扩大成“所有设备的内部状态都已回滚”。
+
+### 8.12 ESTABLISH 和 Copy 还要重新跑一遍选卡吗？
+
+打开 [MultiDeviceTransportManager::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L525)。
+
+```cpp
+Result MultiDeviceTransportManager::ConnectRank(uint32_t rankId)
+{
+    return Dispatch(rankId, __func__, &TransportManager::ConnectRank);
+}
+```
+
+继续点进 [Dispatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L488)。
+
+```cpp
+std::shared_lock<std::shared_mutex> lock(mutex_);
+auto it = routes_.find(rank);
+if (it == routes_.end()) {
+    BM_LOG_ERROR(operation << " missing transport route for rank=" << rank);
+    return BM_NOT_CONNECTED;
+}
+const auto &card = cards_[it->second];
+DeviceContext ctx(refreshContext_);
+if (!ctx.Switch(card.context)) {
+    return BM_ERROR;
+}
+return std::invoke(func, *card.manager, rank, args...);
+```
+
+- `routes_.find(rank)` 用对端 rank 查本地卡下标。查不到直接返回 `BM_NOT_CONNECTED`。
+- `cards_[it->second]` 拿到本地卡对象。[DeviceContext](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L34) 记录先前上下文并切换到对应卡，必要时刷新设备。切换失败返回错误。
+- `std::invoke` 把这次操作交给这张卡原有的单卡管理器。连接时调用 `ConnectRank`，读写时可以调用 [ReadRemote 或 WriteRemote](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L530)。返回值直接传回上层。
+
+例如 Provider 2 调用 `ConnectRank(1)`，按上一节结果就会走 `cards_[0]`。批量传输还有 [按路由重新分组的入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L565)。对已经选好的这条设备路径，当前调用失败不会自动挑第二张卡再写一次。[RoutedOperationsKeepSingleCardStatusAndDoNotSwitchOnFailure](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2059) 检查了目标卡返回失败时另一张卡没有接到那次写操作。
+
+这里说的是同一设备协议管理器内的卡选择。[Compose::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L512) 在更外层还会遍历协议。不要把“这一层没有换卡重试”讲成“整个系统只有一种传输协议”。
+
+<a id="l8-diff"></a>
+
+### 8.13 对照 master，谁来选、在哪里选、结果怎样送给对方？
+
+旧代码里已经有选卡策略。先看原生 RDMA 的两个文件，再看本次 PR 的新入口。
+
+**旧路径。** [rdma_proxy_transport_manager.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L424) 中，Proxy 在专用控制握手里发出 `proxyRank` 和 `proxyPhyId`。
+
+```cpp
+RdmaProviderLinkHello hello{};
+hello.magic = RDMA_PROVIDER_LINK_MAGIC;
+hello.version = RDMA_PROVIDER_LINK_VERSION;
+hello.proxyRank = rankId_;
+hello.proxyPhyId = device_.phyId;
+hello.proxyDeviceId = deviceId_;
+```
+
+[rdma_provider_control_server.cpp 的 SelectDevice](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L291) 先尝试同号且端口可用的设备，再从 `proxyRank` 对应的位置循环查找。Provider 通过 [ACK 中的 selectedPhyId](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L390) 把结果返回给对方。
+
+```cpp
+auto it = phyToDevice_.find(proxyPhyId);
+if (it != phyToDevice_.end() && portActive(*it->second)) {
+    return it->second;
+}
+for (size_t offset = 0; offset < devices_.size(); ++offset) {
+    auto &dev = devices_[(proxyRank + offset) % devices_.size()];
+    if (dev->phyId != proxyPhyId && portActive(*dev)) {
+        return dev.get();
+    }
+}
+```
+
+URMA 也有自己的做法。[旧 UrmaProviderControlServer](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L185) 先收集可连接的卡，再由 [SelectCard](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L224) 优先匹配物理号，未命中则在候选中按 rank 取余。
+
+**当前路径。** 在组管理已经交换实体信息之后，双方都能拿到对端卡列表。单卡接收方调用 `ProjectPeerCard`，多卡管理器在 `PrepareRanks` 中调用相同的 `SelectMatchedCards`。协议自己的连接过程仍然存在。选卡结果可以在本地准备参数时算出，不需要为这个选择再走上面的 Provider 专用 HELLO/ACK。
+
+| 对照点 | master @ 86e4ccd5 | PR @ c27a073a |
+| --- | --- | --- |
+| 实体层的设备判断 | [设备 Proxy 还检查实体头物理号](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L966) | [保留非空 NIC](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L851)，后面再看完整卡列表 |
+| 设备资料 | [Proxy 通过控制握手上报自身资料](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L424) | [Entity 的传输私有数据携带卡列表](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308)，切片按相同顺序携带注册结果 |
+| 谁给出匹配结果 | [原生 RDMA 的 Provider 选择后回告](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_control_server.cpp#L390)，[URMA 的 Provider 选卡](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L189) | [两端调用同一选择函数](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L393)，URMA 保留自己的兼容性判断 |
+| 如何交给单卡实现 | 专用 Provider 控制流程维护选择结果 | [单卡侧取出选中端点](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L458)，[多卡侧按选中的本地卡分组](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L450) |
+| 运行期怎样找到管理器 | 旧版由各专用路径管理对端 | [Dispatch 查本地路由调用单卡实现](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L489) |
+
+“优先同号、没有同号再按 rank 取余”在旧实现中有依据。新版本把这件事推广到双方都可能有多张卡的情形，并明确了共同候选顺序和参照端。新旧的候选产生时机、端口检查和排列方式均有差别，不能据此承诺所有旧配置最终都用同一张物理卡。
+
+<a id="l8-check"></a>
+
+### 8.14 如何复核手算结果，遇到连接问题先看什么？
+
+**源码中的四组验证。** [BothPeersSelectSameCardPair](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2137) 将本地和远端互换，最后返回的是物理号对。[SingleDeviceImportsMatchingCardAndKeys](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2164) 检查 NIC 与 Key 是否来自同一张卡。[FailedSecondCardPrepareKeepsPreviousRoutesUntilRetry](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2072) 检查新路由何时生效。[CardSelectionRequiresUniqueReciprocalEndpoint](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5334) 检查 URMA 端点的唯一匹配要求。
+
+**这次讲解额外做的离线验证。** 从 `c27a073a` 提取 `GetPrivateData`、`DecodeCards`、`ProjectPeerCard`、`SelectMatchedCards` 的 C++ 实现，使用简化的管理器和模拟端点，以 C++17 编译运行。在这组输入里，以下检查均通过。
+
+| 检查 | 输入范围 | 核对的结果 |
+| --- | --- | --- |
+| 7 组固定例子 | 本讲三种主场景、原始卡 0 和三个补充示例 | 两端选中的物理号和手算一致 |
+| 19,220 组全兼容输入 | 每端从物理号 0 至 4 选非空子集，各 31 种。rank 从 0 至 4 中取两个不同的有序编号，共 20 种。合计 `31 × 31 × 20` | 正反方向互为反向，符合手算公式，有无池 Key 时选择一致，附带的模拟 NIC、私有数据、Key 均对应该卡 |
+| 512 种兼容关系 | 两端各有 0、1、2 三张卡，rank 为 4 和 1。对 9 个组合枚举 `2⁹` 个可用性表，反向使用转置 | 有可用组合时两端指向同一对可用卡，全部不可用时两边都返回未连接 |
+
+这次离线验证使用模拟的兼容判断，没有执行仓库 UT、真实 NPU 建链、端口故障切换或跨机 Copy。512 种输入验证的是给定对称兼容关系时的选择逻辑，真实设备的 URMA 拓扑与端点解析仍需要对应环境验证。
+
+**如果日志里两端的卡号看起来对不上，按下面的顺序查。**
+
+| 现象 | 先核对什么 |
+| --- | --- |
+| 两端打印的 index 不同 | 先把各自下标转换为物理号，再比较本地和远端是否互为反向 |
+| 预期有四张卡，候选里只有三张 | 查设备打开结果、排序后的 `cards_` 与实际导出的端点列表 |
+| `invalid device list` | 看多卡头、端点物理号顺序、长度和每份 Key 的边界 |
+| `no compatible card pair` | 看 URMA 的端点是否唯一互指、协议是否匹配。没有同号卡本身不会导致此错误 |
+| 已算出卡对却 `missing transport route` | 核对本批各卡准备是否全部成功、目标 rank 是否被移除、是否查看了正确的管理器 |
+| 端点和路由都正确，连接仍未就绪 | 沿 `ConnectRank` 继续看具体协议，第九讲再展开 |
+
+### 8.15 如果明天要给同事讲，先画这张图
+
+```text
+同一份池逐卡注册  →  每张卡有可用的注册结果
+                                   ↓
+GM 按 rank 交换资料  →  两端还原有序端点、对应 Key
+                                   ↓
+                       先筛出协议能使用的卡对
+                         ├─ 有同号 → 双方 rank 之和取余
+                         └─ 无同号 → 单卡侧优先，否则较小 rank 侧优先
+                                      固定该侧首张可用卡，再按该侧 rank 取余
+                                   ↓
+                 本地卡下标 + 完整远端端点 → 单卡管理器
+                                   ↓
+                       各卡成功后记录本地路由
+```
+
+> 先区分注册和选卡。Provider 让多个设备都能使用同一块池，到了和某个 rank 建立设备通信的阶段，再为这对 rank 选出一对卡。双方都按物理号有序的端点来算。同号候选存在时，用两个 rank 的和取余。没有同号时，双方先固定同一个参照端的第一张可用卡，再用该端的 rank 从另一端兼容的卡中取一张。
+>
+> 选择函数给出本地卡下标和远端完整资料。Proxy 得到自己需要的对端 NIC 和对应的池 Key。多卡 Provider 知道把对端交给哪个单卡管理器。等各卡都准备成功以后，再记下这个对端对应的本地路由。后续连接和读写就可以沿着这条路由执行。
+
+### 8.16 合上源码，给自己出八道题
+
+1. 物理卡数组 `[1, 3, 5]` 中，`routes_[4] = 2` 表示哪个进程的哪张卡？
+2. Proxy rank 1 用卡 6，Provider rank 2 有 `[0, 1, 2, 3]`。没有其他过滤时，结果是 6 ↔ 2 还是 6 ↔ 1？
+3. 单卡侧 rank 4、卡 0，多卡侧 rank 1、有 `[1, 3]`。按哪个 rank 取余？
+4. rank 1 有 `[1, 3, 5]`，rank 4 有 `[3, 5]`。选中什么，两边的本地下标是多少？
+5. 两边都多卡却没有同号时，`fallback` 会收下全部可用组合吗？为什么有 `clear()`？
+6. 第一次准备没带内存 Key，第二次加上 Key 后会怎样匹配卡？
+7. 第二张卡准备失败，能否断言第一张卡内部的操作都已撤销？
+8. 已看到 `routes_[1]`，能否断言 Join 已经成功？如果一次写失败，能否期待这个管理器立即换卡重写？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 这个管理器在本进程用下标 2 的物理卡 5 处理对端 rank 4。单凭这个值不知道对端是哪张卡。
+2. 6 ↔ 1。用单卡侧 rank 1 对四个候选取余。
+3. 用单卡侧 rank 4。`4 % 2 = 0`，对端第 0 项是卡 1，所以 0 ↔ 1。
+4. 共同物理号为 3、5。`(1 + 4) % 2 = 1`，选卡 5。rank 1 的下标为 2，rank 4 的下标为 1。
+5. 只留参照端最靠前且存在兼容搭档的那一张卡所对应的组合。稍后发现更小的可用下标时，需要清掉此前的整批候选。
+6. 在端点和兼容关系不变、Key 格式有效时，仍会算出同一对。Key 按卡顺序拆到每个端点，最后整体取出选中的远端对象。
+7. 不能。能确认的是这批新路由尚未发布，子管理器内部的副作用需要另外核对。
+8. 两者都不能。路由说明工作要交给谁，连接和激活还要等后续结果。这一层的 Dispatch 直接返回目标卡的执行结果。
+
+</details>
+
+---
+
+**下一讲的入口**　从 [OnEstablishConnection](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990) 经 [ConnectTransportRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L829) 走到 [Compose::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L512)。第九讲对照 [原生 Device RDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L424)、[Device URMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2066) 和 [Host RDMA 的 HCOM 路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L648)，看不同实现分别在什么时候发起连接、什么时候确认连接就绪，以及结果如何回到 GM。
