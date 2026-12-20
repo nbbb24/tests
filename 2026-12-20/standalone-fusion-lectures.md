@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第八讲。下一讲从 ESTABLISH 追到各协议的 ConnectRank，看连接什么时候才算就绪。
+**进度**　已讲到第九讲。下一讲带着协议缓存跟一笔写入和一批混合请求。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前八讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前九讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -20,7 +20,7 @@
 | 06 | [Join 与 Config Store](#lesson-6) | GM 如何识别角色并选择需要建链的成员？ |
 | 07 | [Import 与 Prepare](#lesson-7) | 没有 Key 的 Proxy 为什么也能参与准备？ |
 | 08 | [多卡选卡](#lesson-8) | 两端如何独立选中同一对卡？ |
-| 09 | Establish | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
+| 09 | [Establish](#lesson-9) | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
 | 10 | Copy 与 BatchCopy | 归属、可达性和实际执行协议有什么关系？ |
 | 11 | 退组与异常处理 | 失败后谁回收资源，谁等待完成？ |
 | 12 | 整体复盘 | 如何从一笔请求反查代码以及回归风险？ |
@@ -4705,4 +4705,328 @@ GM 按 rank 交换资料  →  两端还原有序端点、对应 Key
 
 ---
 
-**下一讲的入口**　从 [OnEstablishConnection](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990) 经 [ConnectTransportRanks](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L829) 走到 [Compose::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L512)。第九讲对照 [原生 Device RDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L424)、[Device URMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2066) 和 [Host RDMA 的 HCOM 路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L648)，看不同实现分别在什么时候发起连接、什么时候确认连接就绪，以及结果如何回到 GM。
+**继续阅读**　[第九讲 · Establish](#lesson-9)
+
+<a id="lesson-9"></a>
+
+## 第九讲 · Establish，Prepare 已经启动 QP 管理器，为什么还要 ConnectRank？
+
+**先区分“开始做”和“已经能用”。** 继续跟 Proxy 1 访问 Provider 2。第八讲已经选好一对卡，知道该把工作交给谁。现在要等底层报告就绪，再把本端结果交给 GM。对于原生 Device RDMA，真正创建 QP 和发起异步连接的是后台线程。`ConnectRank(2)` 在调用线程上等目标 2 的结果。换成 URMA 或 Host RDMA，等待范围和主动方都会变。
+
+[从回调进入](#l9-entry) · [原生 RDMA](#l9-rdma) · [URMA](#l9-urma) · [Host RDMA](#l9-host) · [回到 GM](#l9-end)
+
+<a id="l9-entry"></a>
+
+### 9.1 画两条时间线，找到我们现在站的位置
+
+```text
+进程 1 的 ADD 工作                 1 的设备侧后台工作（原生 RDMA，动态入组）
+  导入 2 的实体
+  SetPeerNetworks ──────────────→  记住对端网络地址
+  Startup ──────────────────────→  启动工作线程
+  导入切片、更新 MR                  等待 socket，创建 QP，异步连接，查询状态
+  回复 ADD_ACK                             │
+                                            │ 两条时间线可以交错
+进程 1 收到 ESTABLISH                       │
+  筛选仍有效的对端，执行 Mmap                │
+  ConnectRank(2) → CheckQpReady({2}) ←──────┘
+  返回本地结果 → ESTABLISH_ACK → GM 核对正反方向
+```
+
+QP 是队列对，负责底层 RDMA 工作请求。MR 是注册的内存区域。没有池 MR 的 Proxy 也可以是一个通信对端。图中的后台工作可能在收到 ESTABLISH 前就完成，也可能在 `ConnectRank` 等待期间才完成。
+
+### 9.2 从 BM 进入 Entity，哪些 rank 真正走到 ConnectRank？
+
+从 [OnEstablishConnection](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L990) 按顺序读三处调用。中间的错误处理单独解释。
+
+```cpp
+const auto rankIds = SelectEstablishTargets(peers);
+auto mmapRet = MmapWithTrace(entity_);
+auto ret = hybm_transport_connect(entity_, rankIds.data(), static_cast<uint32_t>(rankIds.size()), 0);
+```
+
+1. [SelectEstablishTargets](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1034) 查看移除标记和最近一次 ADD 的实体资料。即使编号仍为 2，旧实例的连接命令也可能过期。整批都已取消时直接返回未就绪，不再映射。
+2. [hybm_mmap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/hybm_big_mem_entry.cpp#L211) 找到本地 Entity。[Mmap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L954) 按场景和实际存在的段执行映射。本例 [DRAM 段](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L400) 将尚未登记的远端 GVA 范围写入 VA 管理器。本机共享池可能在 ADD 已完成映射，后续会跳过。P2P 暂未就绪会沿 BM 的可重试结果返回。
+3. [hybm_transport_connect](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/hybm_big_mem_entry.cpp#L219) 将过滤后的 rank 数组交给 [ConnectTransport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L816)。没有传输管理器或命中 AIV_SDMA 条件时直接成功，否则进入下段循环。
+
+```cpp
+auto conn = GetPoolSegment();
+const bool proxy = conn && conn->GetClusterRole() == HYBM_CLUSTER_ROLE_PROXY;
+for (uint32_t i = 0; i < count; ++i) {
+    if (proxy && ((!localShmUrmaEnabled_ && ranks[i] == conn->GetLocalProviderRank()) ||
+                  !conn->HasImportedProvider(ranks[i]))) {
+        continue;
+    }
+    auto ret = transportManager_->ConnectRank(ranks[i]);
+    if (dataOperator_ != nullptr) {
+        const auto connectedProtocols = transportManager_->GetConnectedProtocols(ranks[i]);
+        dataOperator_->CacheRankProtocols(ranks[i], connectedProtocols);
+    }
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("Failed to connect transport, rankId:" << ranks[i] << ", ret:" << ret);
+        return ret;
+    }
+}
+return BM_OK;
+```
+
+把这段代码读成三个问题。
+
+| 问题 | 对当前例子的回答 |
+| --- | --- |
+| 谁受这两项跳过条件约束？ | `proxy` 来自池所在内存段的角色。Provider 2 不会因为 1 没贡献池就被这个条件挡住 |
+| Proxy 为什么可以跳过某些目标？ | 它未导入对方的池，或目标是已映射的本机 Provider 且本机 URMA 没开启。单纯位于同一台机器还不够 |
+| 哪一步影响下一讲的 Copy？ | 每次实际调用后，若有 DataOperator，就把取到的协议列表写入缓存。代码先更新缓存，再检查本次返回值，空结果也有意义 |
+
+第二讲提到的 A5 修复在这里有实际后果。[初始化资源时的 isProvider](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1657) 用 Entity 配置决定开哪些资源。到了这里，已经有池段，可以读它的角色。开启本机 URMA 的 Proxy 即使映射了同机池，也要为该路径保留连接机会。没有开启时继续走共享内存路径。
+
+### 9.3 Compose 选哪些协议？选完协议，谁来找卡？
+
+先看 [BuildRankProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L573)。本机 URMA 特殊配置有直接返回分支。一般路径向 TagManager 查询双方可用的层，过滤不可达层，转换成传输协议并去重。然后 [Compose::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L512) 按候选依次调用子管理器。
+
+```cpp
+for (const auto protocol : protocols) {
+    auto it = transports_.find(protocol);
+    if (it == transports_.end()) {
+        BM_LOG_ERROR("No transport found for protocol, rankId: " << rankId << ", protocol: " << protocol);
+        lastResult = BM_INVALID_PARAM;
+        continue;
+    }
+    auto ret = it->second->ConnectRank(rankId);
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("Failed to connect rank, rankId: " << rankId << ", protocol: " << protocol
+                                                        << ", ret: " << ret);
+        lastResult = ret;
+        continue;
+    }
+    connected.push_back(protocol);
+}
+```
+
+如果找到的管理器连接失败，代码记录最近错误并继续尝试后面的候选。成功的协议放入 `connected`。例如某一对 rank 有两个候选，Device 成功而 Host 失败，这一层仍有可用协议。[收尾部分](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L533) 保存成功列表，无成功项时擦掉该 rank 的旧记录并返回错误。候选为空也不能在这里凭空算成功。
+
+在多卡 Provider 上，[ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L525) 用第八讲写入的 `routes_[peer]` 定位本地单卡管理器。Compose 选择的是协议，MultiDevice 选择的是执行这条协议的卡。只在同一设备协议内部，某张卡失败不会自动改派到另一张卡。
+
+<a id="l9-rdma"></a>
+
+### 9.4 原生 Device RDMA 的第一步比 Prepare 更早，先把监听端口报对
+
+看 [OpenDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L201) 和 [ReserveListenPort](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/device_qp_manager.cpp#L61)。下面只展开默认 BM 场景的动态入组实现。AI Core 发起模式还有 FixedRanks 分支，不能把两者的启动顺序混用。
+
+```cpp
+int DeviceQpManager::ReserveListenPort(uint16_t &port) noexcept
+{
+    if (rankId_ + 1U == rankCount_) {
+        return BM_OK;
+    }
+    auto ret = CreateServerSocket();
+    if (ret == BM_OK) {
+        port = deviceAddress_.sin_port;
+    }
+    return ret;
+}
+```
+
+对于任意一对动态 rank，较小 rank 当服务端，较大 rank 主动连接。编号最大的 rank 没有比它更大的客户端，不用在此预留监听端口。其余需要监听的 rank 创建服务端 socket，成功后把实际端口写回引用参数。[GenerateDeviceNic](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L218) 随后用这个值生成要导出的 NIC。
+
+假设原计划监听端口 A，实际可用的是端口 B。若先导出 A，后续通过 GM 拿到资料的客户端就会联系错误端口。[端口冲突单测](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/wrapper/hccp/fixed_ranks_qp_manager_test.cpp#L340) 检查返回实际监听端口。[FillHccpTag](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L967) 还把这个端口纳入默认 BM 的连接标签。
+
+```cpp
+const sockaddr_in &serverNet = (rankId_ < peerRank) ? deviceAddress_ : peerNet;
+    std::snprintf(output, HCCP_SOCK_CONN_TAG_SIZE, "BM_TAG_%u_%u_%u", std::min(rankId_, peerRank),
+                  std::max(rankId_, peerRank), serverNet.sin_port);
+```
+
+对 rank 1、2，服务端都是 1。1 从自己的地址取端口，2 从对端地址取端口。标签按较小 rank、较大 rank、服务端端口排列。这样同 IP 上的其他 rank 组合或其他监听端口不会复用同一标签。[两端标签测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/wrapper/hccp/joinable_ranks_qp_manager_test.cpp#L195) 正是把视角反过来比较。TRANS 分支沿用自己的地址标签格式。
+
+### 9.5 QP 到底是谁创建的？沿 rank 1 与 2 同时往下走
+
+看 [Prepare](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L362) 和 [UpdateRankOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L506)。首次准备提交对端网络、启动 QP 管理器、整理 MR。运行中的管理器再接纳新成员时，会重新提交网络和 MR，通常无需重新启动线程。
+
+[SetRemoteRankInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L113) 把地址写入连接记录，若旧实例仍在移除中会先放到替换表。随后按编号分队列。
+
+```cpp
+if (it->first < rankId_) {
+    newServers_.emplace(it->first);
+}
+if (it->first > rankId_) {
+    newClients_.emplace(it->first);
+}
+```
+
+`newServers_` 存的是“我要去联系的服务端”。`newClients_` 存的是“将来联系我的客户端”。这两个名字从对端的身份命名，容易看反。
+
+| 进程 | 收到谁 | 放入哪个队列 | 谁消费 |
+| --- | --- | --- | --- |
+| Proxy 1 | 2 大于 1 | `newClients_` | [服务端循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L376) |
+| Provider 2 | 1 小于 2 | `newServers_` | [客户端循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L403) |
+
+这里 Proxy 1 是 socket 服务端。内存由谁提供与谁监听 socket 是两件事。一个中间编号的 rank 还可以对较小编号当客户端，对较大编号当服务端。
+
+[Startup](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L185) 调用两端启动逻辑，已经启动时直接返回。运行中新资料会通知工作线程。下一步在 [服务端处理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L358) 生成白名单并等 socket，在 [客户端处理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L423) 发起 socket 连接并等待。两端最后都走 `MakeQpConnections` 和 `WaitQpConnections`。
+
+| 到达的位置 | 真正发生的操作 | 还不能证明什么 |
+| --- | --- | --- |
+| [检查 socketFd](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L612) | 有可用的 socket 才继续 | QP 尚可能不存在 |
+| [CreateQpHandle](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L620) | 按需创建 QP，设置 QoS，保存句柄 | 句柄存在不代表连接可用 |
+| [RaQpConnectAsync](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L649) | 对仍有效且尚未发起连接的目标提交异步请求 | 接口返回不等于 QP 已就绪 |
+| [RaGetQpStatus](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L680) | 查询底层状态，加锁复核目标仍待处理，写回 `qpStatus` | 还需上层读到结果并回 ACK |
+
+重点看写回条件。移除中的旧工作不能无条件更新当前实例。
+
+```cpp
+std::unique_lock<std::mutex> lock(mutex_);
+if (!IsRankPending(rankId)) {
+    continue;
+}
+connections_[rankId].qpStatus = qpStatus;
+if (qpStatus == 1) {
+    BM_LOG_DEBUG("from " << rankId_ << " to " << rankId << " query qp ready.");
+    finishedRanks.emplace(rankId);
+}
+```
+
+### 9.6 现在再读 ConnectRank，为什么这里没有创建 QP 的代码？
+
+```cpp
+const std::vector<uint32_t> rankIds{rankId};
+const auto timeout = QP_READY_CHECK_TIMEOUT_BASE + QP_READY_CHECK_TIMEOUT_PER_RANK;
+auto expire_time = std::chrono::steady_clock::now() + timeout;
+uint64_t tries = 0;
+while (std::chrono::steady_clock::now() < expire_time) {
+    if (qpManager_->CheckQpReady(rankIds)) {
+        return BM_OK;
+    }
+    tries++;
+    std::this_thread::sleep_for(QP_READY_CHECK_INTERVAL);
+}
+BM_LOG_ERROR("CheckQpReady timeout: " << (std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count())
+                                      << "ms after " << tries << " tries, error connections status: "
+                                      << qpManager_->GetErrorConnectionsStatus(rankIds));
+return BM_TIMEOUT;
+```
+
+[原生 RDMA 的 ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L424) 构造只含目标 rank 的列表，用单个目标的等待预算轮询。[CheckQpReady](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/wrapper/hccp/joinable_ranks_qp_manager.cpp#L272) 检查管理器仍在运行、编号有效、目标未处于待移除集合且 `qpStatus == 1`。超时返回 `BM_TIMEOUT`，日志还带连接状态。
+
+让 2 等待 1。即使 `ranksMRs_[1]` 为空，2 仍然要检查 1 的 QP。[ConnectRankWaitsForRequestedPeerEvenWithoutMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_transport_manager_test.cpp#L593) 就是给这个场景留的回归用例。旧 [独立 Proxy 的连接入口](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_proxy_transport_manager.cpp#L361) 与当前通用的单卡实现需要分开看。
+
+同名的 Device RDMA 也有不同后端。[OpenSingleDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L156) 选择具体实现。[DeviceRdmaHcommTransportManager::ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager.cpp#L1141) 会收集待检查的 HCOMM channel。它与上面的原生 QP 轮询不同，也和下面 Host RDMA 使用的 HCOM 服务不同。
+
+<a id="l9-urma"></a>
+
+### 9.7 Device URMA，为什么传了 rank 2，却可能在等待其他 rank？
+
+读 [DeviceUrmaTransportManager::Prepare](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1924) 时分两遍看。第一遍调用 [PreparePeerChannelsLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1945) 准备通道。已有 channel 和线程，且端点资料未变就复用，端点变化而无法热替换会报错。第二遍 [ImportRemoteMemKeysLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1959) 导入远端内存。失败时只对仍在待处理集合中的新资源做清理。[UpdateRankOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2232) 如果遇到还没有准备的 peer 或缺失通道与线程，会回到 Prepare。
+
+看 [BuildPeerChannelDesc](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2003) 的关键字段。
+
+```cpp
+const bool client = rankId_ > peerRank;
+desc.role = client ? HCOMM_SOCKET_ROLE_CLIENT : HCOMM_SOCKET_ROLE_SERVER;
+desc.port = static_cast<uint16_t>(standalone_ ? STANDALONE_PORT_BASE + std::min(rankId_, peerRank)
+                                              : peer.listenPort);
+desc.notifyNum = HCOMM_NORMAL_NOTIFY_NUM;
+desc.exchangeAllMems = true;
+desc.qos = GetHcommChannelQos();
+```
+
+独立部署时，较大 rank 当客户端，双方从较小 rank 计算通道端口。对 1 和 2，两边都用 `STANDALONE_PORT_BASE + 1`。这里只是在构造 URMA 通道描述，不能把这个公式套到上一节原生 RDMA 的实际监听端口上。
+
+接下来打开 [ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2066)，找一下循环中有没有 `item.first == rankId`。
+
+```cpp
+std::vector<HcommChannelReadyPeer> channelPeers;
+channelPeers.reserve(remoteRanks_.size());
+for (const auto &item : remoteRanks_) {
+    for (const auto &lane : item.second.channels) {
+        if (item.first != rankId_ && lane.channel != 0) {
+            channelPeers.push_back({lane.channel, item.first});
+        }
+    }
+}
+// Keep channel handles alive until the wrapper finishes polling.
+// Match native RDMA's wait budget; a timeout leaves channels/threads available for later checks.
+const auto channelReadyTimeout =
+    HCOMM_CHANNEL_READY_TIMEOUT_BASE + HCOMM_CHANNEL_READY_TIMEOUT_PER_RANK * channelPeers.size();
+return HcommApiWrapper::WaitForChannelsReady(channelPeers, channelReadyTimeout, rankId_);
+```
+
+它会先校验传入的 rank，但这里收集的是**该单卡管理器中所有非自身、非零的 channel**。等待预算跟收集的 channel 数量有关。也就是说，如果 0 和 2 的通道在同一个管理器里，排查 2 的等待时间时也要看 0。另一个物理卡管理器的通道不在这张表里。
+
+建议先读 [Prepare 建通道、Connect 再等待的测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L1690)，再读 [超时后保留资源重试的测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L2406)。这能解释为什么重试时可能复用同一批 channel 和线程。[旧 URMA Proxy 专用实现](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L200) 的职责在当前代码中分散到端点选择、准备和等待三步。
+
+<a id="l9-host"></a>
+
+### 9.8 Host RDMA，为什么编号小的 Proxy 反而主动连接？
+
+换一个配置，只使用跨机的独立 Host RDMA。[Entity 初始化](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1657) 设置 `listenOnly`，[HcomTransportManager::Prepare](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L532) 在独立场景转入 [UpdateRankOptions](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L765)，保存 NIC 与 MR。现在看 [ConnectRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L648)。
+
+```cpp
+if (standalone_) {
+    std::unique_lock<std::shared_mutex> ioLock(ioGate_);
+    if (listenOnly_) {
+        return BM_OK;
+    }
+    if (rankId >= rankCount_ || nics_[rankId].empty()) {
+        BM_LOG_ERROR("host RDMA provider endpoint unavailable, rank=" << rankId);
+        return BM_NOT_INITIALIZED;
+    }
+    {
+        std::lock_guard<std::mutex> mrLock(mrMutex_[rankId]);
+        if (mrs_[rankId].empty()) {
+            BM_LOG_ERROR("host RDMA provider pool MR unavailable, rank=" << rankId);
+            return BM_NOT_INITIALIZED;
+        }
+    }
+    ReleaseBrokenChannel(rankId);
+    auto ret = ConnectHcomChannel(rankId, nics_[rankId]);
+    if (ret == BM_OK && !IsPeerReady(rankId)) {
+        BM_LOG_ERROR("host RDMA channel is not ready after connect, rank=" << rankId);
+        return BM_NOT_CONNECTED;
+    }
+    return ret;
+}
+```
+
+- Provider 2 的 `listenOnly_` 为真。这里不主动拨号，直接完成本侧的这个调用。对端的实际连接仍要由服务回调接收。这行返回值不足以证明某个实时 channel 已建立。
+- Proxy 1 先核对目标范围、NIC、池 MR。缺一项就不能发起正常连接。清掉已坏通道后调用 `ConnectHcomChannel`。成功还会再检查 `IsPeerReady`。
+- [IsPeerReady](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L1792) 要求通道存在且不等于已坏通道。主动端还要求该目标有 MR。[普通融合分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/host/host_hcom_transport_manager.cpp#L677) 则按 rank 大小决定等待和主动连接，不能把它的判断直接套用到独立模式。
+
+对照 [低编号 Proxy 主动连接](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/host/host_hcom_transport_manager_test.cpp#L2141) 和 [Provider 监听与通道状态](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/host/host_hcom_transport_manager_test.cpp#L2202) 两个用例。原来的 [独立 Host RDMA 子类](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/host/standalone_host_rdma_transport_manager.cpp#L95) 已删除，角色差异保留在公共 HCOM 管理器的独立分支。
+
+<a id="l9-end"></a>
+
+### 9.9 把三条路径画在一张表上，再把结果送回 GM
+
+| 本例 rank 1 是 Proxy，rank 2 是 Provider | 谁主动联系谁 | 主要准备工作 | 当前实现何时返回 |
+| --- | --- | --- | --- |
+| 原生 Device RDMA 动态入组 | 2 主动联系 1 | 后台处理 socket、创建 QP、提交异步连接 | 目标 QP 就绪 |
+| Device URMA 独立部署 | 2 为 client，1 为 server | 建通道、导入内存 | 当前管理器收集到的 channel 等待通过 |
+| 独立 Host RDMA | 1 主动联系 2 | 登记 NIC 与 MR，Provider 监听 | 主动侧连接后检查就绪，监听侧不在此拨号 |
+
+到这里请把“成功”分成三层。协议调用成功，Compose 可以记录协议。BM 整批完成，dispatcher 才回成功结果。GM 拿到这一方向的成功确认，还要核对反向才能激活。[如果整批只有部分目标仍有效](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1023)，即使有效目标已经连上也会回未就绪，避免让被取消的目标跟着成功。
+
+最后一个容易踩的坑。[GetConnectedProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L550) 在 Compose 一层取建链时保存的记录，[GetLiveProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L557) 会再问具体管理器。例如 [原生 RDMA 实时检查](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L455) 还会看端口、QP 句柄和底层状态。建链缓存适合给下一讲做选择，排障还需要看当前连接状态。
+
+### 9.10 讲给同事听，再做一次自测
+
+> Prepare 把资料交给具体后端，有些实现这时就开始建链了。ESTABLISH 先过滤失效目标并完成必要映射，再走各自的就绪判断。原生 RDMA 盯目标 QP，URMA 看当前管理器收集的通道，独立 Host RDMA 由 Proxy 主动连接。成功协议交给 Copy 使用，整批结果返回 GM。GM 仍需核对两个方向。
+
+1. 2 上没有 Proxy 1 的池 MR，原生 RDMA 能否直接假定 1 已连好？
+2. 1 和 2 之间，谁是 socket 客户端？换成独立 Host RDMA 呢？
+3. 查 2 的 URMA 超时时，为什么要关心同一管理器中的 0？
+4. 两个协议有一个成功，和一批对端中有一个被撤销，返回值是否相同？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 不能。先看后台是否把对应 QP 状态更新为 1，再看 `CheckQpReady`。
+2. 本例动态原生 RDMA 由较大的 2 主动连接。独立 Host RDMA 则由 Proxy 1 主动连接。
+3. URMA 在这个函数中等待同一管理器的所有有效远端通道，目标 rank 并没有把集合缩成单项。
+4. Compose 对单个 rank 可以保留成功协议。BM 整批中有取消目标时会返回未就绪。这两处判断的范围不同。
+
+</details>
+
+---
+
+**下一讲的入口**　跟着 [CacheRankProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L841) 中保存的结果，进入 [ResolveCopyRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1515) 和 [池地址分类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1211)。我们用同一批请求串起归属、分组、协议执行和同步。
