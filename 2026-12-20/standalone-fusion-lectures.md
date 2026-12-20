@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第三讲。下一讲从 `RegisterMemoryRegion()` 开始，看一份切片怎样在多张卡上注册。
+**进度**　已讲到第四讲。下一讲跟踪实体和切片的导出，看端点、池描述与每张卡的 Key 如何传给对端。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前三讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前四讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -15,7 +15,7 @@
 | 01 | [全局架构](#lesson-1) | 哪些能力可以复用，哪些差异必须保留？ |
 | 02 | [初始化与对象创建](#lesson-2) | 谁创建多卡管理器，谁负责创建拷贝对象？ |
 | 03 | [内存申请与映射](#lesson-3) | 为什么 Proxy 没有池，也要预留地址空间？ |
-| 04 | 内存注册 | 同一份池为什么需要逐卡注册？ |
+| 04 | [内存注册](#lesson-4) | 同一份池为什么需要逐卡注册？ |
 | 05 | Export | 实体、切片和访问 Key 分别描述什么？ |
 | 06 | Join 与 Config Store | GM 如何识别角色并选择需要建链的成员？ |
 | 07 | Import 与 Prepare | 没有 Key 的 Proxy 为什么也能参与准备？ |
@@ -1199,4 +1199,534 @@ if (rank == localRank && offset < localSize && size <= localSize - offset) {
 
 ---
 
-**下一讲的入口**　从 [RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L263) 跟到 [MultiDeviceTransportManager](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L234)。只传入一份主机地址和长度，四张卡怎样分别注册？如果第二张卡失败，第一张卡的资源由谁撤销？
+**继续阅读**　[第四讲 · 多卡注册与回滚](#lesson-4)
+
+<a id="lesson-4"></a>
+
+## 第四讲 · 一份共享池，四张卡怎样分别注册？
+
+上一讲，我们停在 `MemEntityDefault::AllocLocalMemory`。Provider 2 有一份 200 GiB 的共享池，内存段已经给它建好了一份 `MemSlice`。现在你拿到的只有一个本地地址和一个长度。
+
+**如果只有一份切片，四张卡各自拿什么去访问它？** 再想一步，卡 0 注册成功，卡 1 失败，能不能直接返回错误？
+
+本讲对照 `master 86e4ccd5` 和 `refac c27a073a`，对应离线导读第 **07、08** 个阅读点。我们沿四卡 Provider 的 Device RDMA 路径走到原生 RDMA 单卡后端。为了看清每一步，假设四张卡均已成功打开，当前需要逐卡建立主机内存的设备映射。其他分支放到第 4.5 节对照。
+
+[注册入口](#l4-entry) · [三种地址](#l4-va) · [单卡执行](#l4-card) · [失败回滚](#l4-fail) · [新旧对照](#l4-diff) · [合上代码自测](#l4-test)
+
+<a id="l4-entry"></a>
+
+### 4.1 先看 Entity 到底交出去几份内存
+
+打开 [MemEntityDefault::AllocLocalMemory](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L249)。上一讲段的 `AllocLocalMemory` 刚刚返回，`realSlice` 已经有值。往下读。
+
+```cpp
+slice = realSlice->ConvertToId();
+transport::TransportMemoryRegion info;
+info.addr = realSlice->vAddress_;
+info.size = realSlice->size_;
+info.flags =
+    segment->GetMemoryType() == HYBM_MEM_TYPE_DEVICE ? transport::REG_MR_FLAG_HBM : transport::REG_MR_FLAG_DRAM;
+if (transportManager_ != nullptr && size > 0 && !(options_.bmDataOpType & HYBM_DOP_TYPE_AIV_SDMA)) {
+    ret = transportManager_->RegisterMemoryRegion(info);
+```
+
+请在纸上写出这一笔调用的输入。把这块池的主机起始地址记作 `H`。
+
+| 字段 | 本例的值 | 来自哪里 |
+| --- | --- | --- |
+| `info.addr` | H | `realSlice->vAddress_`，当前进程的本地地址 |
+| `info.size` | 200 GiB | `realSlice->size_`，切片的有效长度 |
+| `info.flags` | `REG_MR_FLAG_DRAM` | 这里分配的是主机 DRAM |
+| `info.deviceVa` | 0 | [TransportMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L79) 的默认值，入口没有指定某张卡的设备地址 |
+
+先数一下，这里有几个循环？一个都没有。**Entity 只提交一次注册请求。** 它没有把池切成四份，也没有为了四张卡创建四个 Entity。
+
+如果换成 Proxy 1 呢？第三讲已经看到，`hostVASpace == 0` 时 [AllocDramMem 提前成功返回](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L111)。它不会到这里注册一份自有 DRAM 池。这只解释本次建池流程，不能据此推断 Proxy 永远不需要处理业务缓冲的注册。
+
+<a id="l4-va"></a>
+
+### 4.2 明明有了地址，为什么还要再做设备映射？
+
+回到 Provider 2。普通地址模式下，第三讲举例的 `GVA` 和 `HVA` 数值可以碰巧一样。这一讲再加一种地址，先按使用者区分它们。
+
+| 名字 | 谁在使用 | 它回答什么问题 |
+| --- | --- | --- |
+| GVA，全局虚拟地址 | BM 和 HYBM | 这个地址在组内哪个 rank 的哪个窗口？ |
+| HVA，主机虚拟地址 | 当前主机进程 | 进程通过哪个地址访问共享池？ |
+| DVA，设备虚拟地址 | 当前设备 | 这张卡通过哪个地址访问这份主机内存？ |
+
+第三讲在 [AddVaInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L237) 这里停过一次。
+
+```cpp
+auto ret = HybmVaManager::GetInstance().AddVaInfo(
+    {gva, 0, reinterpret_cast<uint64_t>(sliceAddr), size, HYBM_MEM_TYPE_HOST});
+```
+
+看结构初始化里的第二个值 `0`。这里已经登记了 GVA 和本地地址的关系，还没为四张卡分别求出设备地址。到底会不会出现同一个 HVA、不同 DVA 的情况？先读仓库里的[双卡单测](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L1978)。
+
+```cpp
+ASSERT_EQ(compose.RegisterMemoryRegion(mr), BM_OK);
+EXPECT_EQ(first->lastRegion.deviceVa, 0x100000U);
+EXPECT_EQ(second->lastRegion.deviceVa, 0x101000U);
+```
+
+一次 `compose.RegisterMemoryRegion(mr)`，两个模拟单卡后端收到的 `deviceVa` 分别是 `0x100000` 和 `0x101000`。这些数值来自测试桩，真实设备不保证地址相同、不同或按固定步长递增。
+
+把同一个道理推广到四张卡。下面的 D0 到 D3 分别表示每张卡拿到的地址。
+
+```text
+                       H  主机地址
+                       │
+              一份 200 GiB 的共享池
+          ┌────────┬───┴────┬────────┐
+          ↓        ↓        ↓        ↓
+         卡 0     卡 1     卡 2     卡 3
+          D0       D1       D2       D3
+          ↓        ↓        ↓        ↓
+         MR0      MR1      MR2      MR3
+```
+
+MR 是 Memory Region。在本例的 RDMA 后端里，设备取得可用地址后，还要把地址、长度和访问权限交给通信接口注册，取得后续通信使用的句柄与 Key。**映射解决这张卡怎样寻址，MR 注册解决通信后端怎样访问这段内存。** 两个动作可以分别成功或失败。
+
+### 4.3 一次 RegisterMemoryRegion，为什么会看到四层同名函数？
+
+先看调用图。方法名很相似，沿调用往下跟时，先看左边的对象类型。
+
+```text
+MemEntityDefault::AllocLocalMemory
+└── ComposeTransportManager::RegisterMemoryRegion      遍历适用协议
+    └── MultiDeviceTransportManager::RegisterMemoryRegion
+        ├── bindings[0].Register → 卡 0 的单卡管理器
+        ├── bindings[1].Register → 卡 1 的单卡管理器
+        ├── bindings[2].Register → 卡 2 的单卡管理器
+        └── bindings[3].Register → 卡 3 的单卡管理器
+             └── RdmaTransportManager::RegisterMemoryRegion
+                 ├── ConvertHccpMrInfo
+                 └── RaRegisterMR
+```
+
+图中只把卡 3 的最后两步展开，四张卡都走各自的单卡后端。
+
+#### 4.3.1 第一层，Compose 遍历协议
+
+打开 [ComposeTransportManager::RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L309)。
+
+```cpp
+std::vector<uint32_t> registeredProtocols;
+for (const auto &[protocol, manager] : transports_) {
+    if ((mr.flags & REG_MR_FLAG_HOST_ONLY) != 0U && (protocol & HOST_PROTOCOL) == 0U) {
+        continue;
+    }
+    Result ret = manager->RegisterMemoryRegion(mr);
+```
+
+这里遍历的是 `transports_`，循环变量叫 `protocol` 和 `manager`。如果要求仅注册到 Host 协议，其他协议会被跳过。本例只跟 Device RDMA 这一条，Compose 把请求交给对应管理器。
+
+为什么这个管理器会是 MultiDevice？回到[第二讲的 isProvider 条件](#is-provider)。Device Provider 在 [初始化时设置 allVisibleDevices](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1662)，[OpenTransport](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L142) 早已为这个协议创建多卡管理器。到注册时，Entity 无需再询问“我是 Provider 吗”。
+
+#### 4.3.2 第二层，MultiDevice 遍历设备
+
+现在看 [多卡注册循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L259)。
+
+```cpp
+DeviceContext ctx(refreshContext_);
+for (size_t i = 0; i < cards_.size(); ++i) {
+    const auto &card = cards_[i];
+    auto ret = ctx.Switch(card.context) ? entry.bindings[i].Register(card, mr, mapHost) : BM_ERROR;
+    if (ret == BM_OK) {
+        continue;
+    }
+```
+
+这里遍历的是 `cards_`。它在第二讲的 [OpenDevice](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L110) 阶段已经形成，保存了成功打开的卡，并按物理号排序。本例假设四张卡的物理号依次是 0、1、2、3。一般情况下，数组下标 `i`、物理号 `phyId` 和映射用的逻辑号 `logicId` 各有含义，不要把下标直接当硬件编号。
+
+把循环展开一次。到 `i = 1` 时，先切到这张卡的上下文，再调用 `entry.bindings[1].Register(card, mr, mapHost)`。切换失败时不会执行这张卡的 Register，代码转到失败分支。
+
+**两层循环怎么记？** Compose 的下标维度是协议。MultiDevice 的下标维度是同一协议下的设备。某个协议在第几张卡失败，只有里面这一层知道。
+
+### 4.4 先读数据结构，搞清楚一份和四份各存在哪里
+
+打开 [multi_device_transport_manager.h](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.h#L55)。把注册相关的三个结构放在一起看。
+
+```cpp
+struct Card {
+    uint32_t phyId;
+    uint32_t logicId;
+    void *context;
+    TransManagerPtr manager;
+};
+
+struct Binding {
+    bool mapped{};
+    bool registered{};
+    Result Register(const Card &card, TransportMemoryRegion region, bool mapHost);
+    Result Release(const Card &card, uint64_t addr);
+};
+
+struct Registration {
+    TransportMemoryRegion region;
+    uint32_t references{1};
+    std::vector<Binding> bindings;
+};
+```
+
+再看 [容器定义](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.h#L88)。
+
+```cpp
+std::vector<Card> cards_;
+std::unordered_map<uint64_t, Registration> registrations_;
+```
+
+**先找卡。** `cards_[i]` 里有设备身份、上下文和单卡管理器。第二讲打开设备时，已经创建了这些对象。
+
+**再找池。** [try_emplace](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L237) 用原始 `mr.addr` 查找这次注册。第一次收到 H，就为这个主机起点建立一条 `Registration`。
+
+```cpp
+auto [it, inserted] = registrations_.try_emplace(mr.addr);
+auto &entry = it->second;
+entry.region = mr;
+entry.bindings.resize(cards_.size());
+```
+
+**最后找每张卡上的状态。** 一条注册记录里面有一个与 `cards_` 等长的 `bindings` 数组。四张卡成功之后，本例可以画成这样。
+
+```text
+registrations_[H]
+├── region        原始请求，addr = H，size = 200 GiB，deviceVa = 0
+├── references    1
+└── bindings
+    ├── [0]       mapped = true    registered = true
+    ├── [1]       mapped = true    registered = true
+    ├── [2]       mapped = true    registered = true
+    └── [3]       mapped = true    registered = true
+```
+
+这里有两个很容易讲错的地方。
+
+1. `references` 等于 1。它数的是这条相同注册请求被持有多少次。卡数已经体现在 `bindings.size()` 里。
+2. 仔细数 `Binding` 的数据成员，只有两个布尔值。**每卡 DVA、MR 句柄和 Key 存在哪里？** 第 4.6 节跟到单卡后端再回答。
+
+注意本节说的 `registrations_` 和后面选卡用的 `routes_` 也有区别。前者按内存地址组织资源，后者按对端 rank 选本地卡。此时还没见到远端 Proxy，注册已经可以完成。
+
+<a id="l4-card"></a>
+
+### 4.5 跟一张卡，看它怎样得到自己的 DVA
+
+#### 4.5.1 先判断需要自己建立映射吗？
+
+[mapHost 的判断](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L253) 决定了本层是否申请设备映射。
+
+```cpp
+bool mapHost = !hostRoce_ && (mr.flags & REG_MR_FLAG_DRAM) && !mr.deviceVa;
+if (mapHost && cards_.size() == 1) {
+    auto dva = HybmVaManager::GetInstance().TransformVa(mr.addr, HVM_HVA, HVM_DVA);
+    mapHost = dva == 0 || dva == HVM_INVALID_VA;
+}
+```
+
+逐个代入。我们选的是普通 Device RDMA 多卡例子，`hostRoce_` 为假、内存类型为 DRAM、调用者没有传 `deviceVa`，所以 `mapHost` 为真。现在又有四张卡，下面的单卡分支不会执行。
+
+| 情况 | Binding 自己会调 HalHostRegister 吗？ |
+| --- | --- |
+| 本例的四卡 DRAM 池 | 会，每张卡按自己的逻辑设备号申请 |
+| 请求已经给出非零 `deviceVa` | 跳过本层的映射，继续交给单卡后端 |
+| 只有一张卡，地址管理器已能查到有效 DVA | 跳过重复映射，后端可自行查已有地址 |
+| `hostRoce_` 为真，或没有 `REG_MR_FLAG_DRAM` | 这条映射分支不执行，后续按照相应后端的规则处理 |
+
+不要把“这层没调映射”推成“通信不需要注册”。看下面这段，调用单卡管理器的位置在 `if (mapHost)` 外面。
+
+#### 4.5.2 最值得读的是函数签名里的一个细节
+
+打开 [Binding::Register](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L195)。
+
+```cpp
+Result MultiDeviceTransportManager::Binding::Register(const Card &card, TransportMemoryRegion region, bool mapHost)
+{
+    if (mapHost) {
+        void *dva = nullptr;
+        auto ret = DlHalApi::HalHostRegister(reinterpret_cast<void *>(region.addr), region.size, HOST_MEM_MAP_DEV,
+                                             card.logicId, &dva);
+        if (ret != BM_OK) {
+            BM_LOG_ERROR("cannot map pool, device=" << card.phyId << " size=" << region.size << " ret=" << ret);
+            return BM_ERROR;
+        }
+        mapped = true;
+        region.deviceVa = reinterpret_cast<uint64_t>(dva);
+    }
+    auto ret = card.manager->RegisterMemoryRegion(region);
+    registered = ret == BM_OK;
+    return ret;
+}
+```
+
+上层 `RegisterMemoryRegion(const TransportMemoryRegion &mr)` 收到一份只读请求。这里的参数却写成 `TransportMemoryRegion region`，按值传入。
+
+跟两次循环就明白为什么。
+
+| 执行时点 | 原始 mr.deviceVa | 本次副本 region.deviceVa |
+| --- | --- | --- |
+| 进入卡 0 的 Register | 0 | 0 |
+| 卡 0 映射成功 | 0 | D0 |
+| 进入卡 1 的 Register | 0 | 0 |
+| 卡 1 映射成功 | 0 | D1 |
+
+卡 0 的副本只发给卡 0 的后端。卡 1 从同一份原始请求再拿一个副本，并用自己的 `logicId` 取得 D1。整个过程中，`region.addr` 一直保留 H。
+
+**如果这里把 `region.addr` 直接改成 D0，会发生什么？** 后面查询或注销这块池时，上层拿来的仍是 H。单卡后端需要同时知道“上层按什么地址找我”和“硬件实际用哪个地址”。所以 `addr` 与 `deviceVa` 两个字段都要保留。
+
+### 4.6 真正的 RDMA 注册发生在哪里？
+
+接着 `card.manager->RegisterMemoryRegion(region)` 往下走。这里选原生 [RdmaTransportManager](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L259) 作例子。其他协议有自己的后端，下面的 HCCP 细节只针对这条路径。
+
+#### 4.6.1 单卡后端怎样使用上层传来的地址？
+
+[ConvertHccpMrInfo](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L1042) 处理 DRAM 时有一行关键判断。
+
+```cpp
+addr = mr.deviceVa != 0 ? mr.deviceVa : HybmVaManager::GetInstance().TransformVa(addr, HVM_HVA, HVM_DVA);
+```
+
+上层给了 `deviceVa` 就优先使用它。没有给时，再从地址管理器查已有转换关系。回到卡 1 的例子，上层已经给了 D1，后端就用 D1 填写传给硬件的 `info.addr`。
+
+#### 4.6.2 注册结果到底存在哪一层？
+
+把 [单卡注册的成功路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L264) 摘出来。
+
+```cpp
+auto ret = ConvertHccpMrInfo(mr, info);
+ret = DlHccpApi::RaRegisterMR(rdmaHandle_, &info, mrHandle);
+RegMemResult result{mr.addr, (uint64_t)(ptrdiff_t)info.addr, mr.size, mrHandle, info.lkey, info.rkey};
+WriteGuard lockGuard(lock_);
+registerMRS_.emplace(mr.addr, result);
+```
+
+逐行看。
+
+1. `ConvertHccpMrInfo` 把地址、长度与访问权限填写到具体后端的结构里。
+2. `RaRegisterMR` 在这张卡的 RDMA 句柄上注册，得到 MR 句柄与 Key。
+3. `RegMemResult` 一起保存原始地址、实际提交的地址、长度、句柄、`lkey` 和 `rkey`。
+4. `registerMRS_.emplace(mr.addr, result)` 仍然用 H 作为查找键。
+
+四张卡都成功后，原生 RDMA 示例的状态如下。K0 到 K3 表示各卡的注册结果，含后面查询访问 Key 所需的信息。
+
+```text
+多卡管理器
+  registrations_[H]         记录哪几张卡映射过、注册过、当前有几个引用
+
+卡 0 的单卡管理器
+  registerMRS_[H]           H、D0、长度、句柄 0、K0
+卡 1 的单卡管理器
+  registerMRS_[H]           H、D1、长度、句柄 1、K1
+卡 2 的单卡管理器
+  registerMRS_[H]           H、D2、长度、句柄 2、K2
+卡 3 的单卡管理器
+  registerMRS_[H]           H、D3、长度、句柄 3、K3
+```
+
+**四个相同的 H 为什么不会互相覆盖？** 因为这里有四个单卡管理器实例，它们各自有一张 `registerMRS_` 表。用 H 去哪个实例查，决定了拿到哪张卡的结果。
+
+这也解释了为什么多卡层能继续保持简单。它需要知道每张卡欠哪些释放动作，具体 MR 句柄和协议字段由原有单卡实现保存。上面用的是原生 RDMA 作为例子，不要把这张表的字段直接套到 URMA 或 HCOMM 的实现上。
+
+<a id="l4-fail"></a>
+
+### 4.7 回到开头，第二张卡失败，第一张卡怎么办？
+
+先把失败位置说精确一点。卡 0 两步都成功。卡 1 的 `HalHostRegister` 成功，随后单卡后端的 MR 注册失败。卡 2 和卡 3 还没开始。现在暂停，先填表，别往下看回滚代码。
+
+| 卡 | `mapped` | `registered` | 还有什么要释放？ |
+| --- | --- | --- | --- |
+| 0 | true | true | MR 和设备映射 |
+| 1 | true | false | 仅设备映射 |
+| 2 | false | false | 无 |
+| 3 | false | false | 无 |
+
+现在你能回答为什么 `Binding` 要保留两个布尔值了。卡 1 这一行仅靠“注册失败”四个字，无法判断它是否已经拿到了设备映射。
+
+#### 4.7.1 先清理当前失败的卡，再倒着清理已成功的卡
+
+看 [RegisterMemoryRegion 的失败分支](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L266)。
+
+```cpp
+entry.references = 0;
+bool released = entry.bindings[i].Release(card, mr.addr) == BM_OK;
+while (i > 0) {
+    const auto &previous = cards_[--i];
+    if (!ctx.Switch(previous.context) || entry.bindings[i].Release(previous, mr.addr) != BM_OK) {
+        released = false;
+    }
+}
+if (released) {
+    registrations_.erase(it);
+}
+return BM_ERROR;
+```
+
+手工代入 `i = 1`。
+
+1. 先把 `entry.references` 归零，这条记录不能作为一次成功注册继续复用。
+2. 释放 `bindings[1]`。MR 没有注册成功，卡 1 只撤销刚才建立的映射。
+3. 执行 `--i` 回到卡 0，切回卡 0 的上下文，先注销 MR，再解除卡 0 的设备映射。
+4. 两张卡都清理成功，才从 `registrations_` 删除 H 的记录。对上层仍然返回注册失败。
+
+```text
+申请顺序    卡 0 映射 → 卡 0 注册 → 卡 1 映射 → 卡 1 注册失败
+回滚顺序    卡 1 解映射 → 卡 0 注销 MR → 卡 0 解映射
+未执行      卡 2、卡 3
+```
+
+换一个失败点。如果卡 1 连 `HalHostRegister` 都没有成功，`mapped` 和 `registered` 都为假。这时卡 1 没有资源需要释放，仍要回滚卡 0。两种场景都叫“第二张卡失败”，解除映射的次数却不同。
+
+#### 4.7.2 注销和解除映射为什么有先后？
+
+直接看 [Binding::Release](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L213)。
+
+```cpp
+Result MultiDeviceTransportManager::Binding::Release(const Card &card, uint64_t addr)
+{
+    if (registered) {
+        auto ret = card.manager->UnregisterMemoryRegion(addr);
+        if (ret != BM_OK) {
+            BM_LOG_ERROR("cannot unregister MR, device=" << card.phyId << " ret=" << ret);
+            return BM_ERROR;
+        }
+        registered = false;
+    }
+    if (mapped) {
+        auto ret = DlHalApi::HalHostUnregisterEx(reinterpret_cast<void *>(addr), card.logicId, HOST_MEM_MAP_DEV);
+        if (ret != BM_OK) {
+            BM_LOG_ERROR("cannot unmap pool, device=" << card.phyId << " ret=" << ret);
+            return BM_ERROR;
+        }
+        mapped = false;
+    }
+    return BM_OK;
+}
+```
+
+如果 MR 还引用着设备地址，先解除映射就会让仍存活的 MR 失去它依赖的地址。因此 `UnregisterMemoryRegion` 失败时函数会提前返回，保留 `registered` 与尚未撤销的映射。若 MR 已注销、解映射失败，记录则变成 `registered = false`、`mapped = true`。
+
+**清理失败时，代码保留未清事项。** 记录未删且引用为零时，普通重复注册会被拒绝。后续再次执行相应的释放路径可以根据状态继续清理。不能把这段处理讲成“一定自动重试成功”。
+
+再问一句，这里的解映射是不是把整份 200 GiB 共享池删了？看 `HalHostUnregisterEx` 的参数，操作针对 H 在 **指定逻辑设备** 上的映射。第三讲 Provider 进程里的共享池有自己的生命周期。
+
+#### 4.7.3 读一个单测，检查你的推导
+
+[FailedSecondRegistrationRollsBackOnlyAcquiredResources](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L1997) 把第二张卡的注册结果设成失败。
+
+```cpp
+second->registerResult = BM_ERROR;
+EXPECT_EQ(manager.RegisterMemoryRegion(mr), BM_ERROR);
+EXPECT_EQ(first->unregisterCalls, 1U);
+EXPECT_EQ(second->unregisterCalls, 0U);
+EXPECT_EQ(unmapped.size(), 2U);
+```
+
+第一张卡注销一次，第二张卡注销零次，设备映射总共撤销两次。答案是 **1、0、2**。如果你算出了 1、1、2，就回头看 `registered` 在哪一行才会变成 true。
+
+再向外看一层。多卡管理器负责本协议下各张卡的回滚。[Compose](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L320) 负责撤销本轮此前已成功注册的其他协议。[Entity](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L264) 收到注册失败后，请求段释放刚刚创建的切片。每层处理自己拿到的资源。
+
+### 4.8 同一份池第二次调用 Register，会再注册四次吗？
+
+这是一道独立的问题。第三讲讲过，Provider 已经持有切片时，不能再向段申请第二份池切片。现在讨论的是传输层再次收到相同区域的注册请求。两个操作发生在不同的层次。
+
+看 [已存在的注册记录如何处理](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L237)。
+
+```cpp
+auto [it, inserted] = registrations_.try_emplace(mr.addr);
+auto &entry = it->second;
+if (!inserted) {
+    const auto &old = entry.region;
+    if (!entry.references || old.size != mr.size || old.flags != mr.flags || old.access != mr.access ||
+        old.deviceVa != mr.deviceVa) {
+        BM_LOG_ERROR("conflicting registration, rank=" << rank_ << " size=" << mr.size
+                                                       << " registeredSize=" << old.size);
+        return BM_ERROR;
+    }
+    ++entry.references;
+    return BM_OK;
+}
+```
+
+如果 H 已存在，先确认引用仍然有效，再比对 `size`、`flags`、`access` 和输入的 `deviceVa`。全部一致才增加引用并返回。原地址上换一个长度或权限，代码会拒绝这次冲突请求。
+
+| 操作 | 多卡层 references | 在设备侧做什么 |
+| --- | ---: | --- |
+| 第一次注册 H，四卡全部成功 | 1 | 分别映射、注册 |
+| 相同参数再注册 H | 2 | 复用已有结果 |
+| 第一次注销 H | 1 | 各卡资源继续保留 |
+| 最后一次注销 H，清理全部成功 | 记录删除 | 逐卡注销 MR，释放本层持有的映射 |
+
+可以对着 [UnregisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L290) 看最后两行。引用大于 1 时提前返回。最后一个引用释放后，才逐卡调用 `Release`。普通最后一次注销使用 `ForEachCard` 正向遍历，前面注册失败时则倒序回滚。不要把两个顺序混在一起。
+
+再举两个读测试时很有用的反例。
+
+- [调用者已经传入有效 deviceVa](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2004)。两张卡的后端都收到这个地址，Binding 没有申请新映射，因此也不会额外解映射。
+- [第二张卡第一次注销失败](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2014)。测试显式再次调用注销。第一张卡已完成，累计注销一次。第二张卡重试后累计调用两次。另一个[解映射失败的测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2027)还验证了已注销的 MR 不会被重复注销。
+
+<a id="l4-diff"></a>
+
+### 4.9 本次 PR 究竟改了哪一段？
+
+同事听到这里，可能会问“master 以前就支持 Provider 多卡，为什么现在又要写一套注册？”
+
+先在 master 找到三个入口，再把它们放到同一张图里。
+
+```text
+master · 独立 Device Provider
+ReserveMemorySpace
+└── providerServer_->RegisterMemory(...)
+    └── 原生 RDMA 专用设备对象 RdmaProviderDevice::RegisterMr
+        ├── HalHostRegister
+        └── RaRegisterMR
+
+稍后的 Entity::AllocLocalMemory
+└── skipStandaloneDeviceRegistration → 跳过通用设备注册
+
+当前 · 独立 Device Provider
+ReserveMemorySpace
+└── 建好共享池映射
+
+Entity::AllocLocalMemory
+└── 与融合路径共用 RegisterMemoryRegion 入口
+    └── Compose → MultiDevice → 每张卡的现有单卡后端
+```
+
+这张图按职责省略了服务内部的中间调用层。下面几个定位点可以直接拿来讲 diff。
+
+| 旧位置 | 现在去哪里看 | 变化的原因 |
+| --- | --- | --- |
+| [Reserve 中把池交给 providerServer_](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L212) | [Reserve 处理内存段和地址范围](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L189)，[Alloc 拿到切片后交给通用注册入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L263) | 调整注册时机，让切片成为传输层一致的输入 |
+| [skipStandaloneDeviceRegistration](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L305) | [公共注册条件](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L262) | 原专用注册路径移除后，独立 Device 池也要进入公共入口 |
+| [RdmaProviderDevice::RegisterMr](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_device.cpp#L389) | [Binding::Register](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L195) 和 [RdmaTransportManager::RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L259) | 逐卡建立映射和管理状态留给多卡层，RDMA 注册由单卡实现完成 |
+| [旧设备对象直接获取 deviceAddr](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/transport/protocol/device/rdma/rdma_provider_device.cpp#L409) | [TransportMemoryRegion::deviceVa](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/common/hybm_transport_common.h#L84) → [单卡后端优先读取该字段](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_transport_manager.cpp#L1042) | 让每张卡收到与该卡对应的 DVA，同时保留同一个 HVA 查找键 |
+
+如果只能给同事看两段代码，先看旧版 [providerServer_->RegisterMemory](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L212)，再看当前 [transportManager_->RegisterMemoryRegion](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L263)。这两行连起来就能讲清楚注册职责怎样迁移。然后再用第二张卡失败的例子说明为什么仍需要多卡层。
+
+### 4.10 如果由你来讲这段代码
+
+> 一个 Provider 向组里提供一份共享池。Entity 拿到一份切片，只把本地起点和长度等信息交给传输层一次。Compose 按协议分发，多卡管理器在每张可用卡的上下文里准备设备地址，再复用各卡的单卡后端完成通信注册。
+>
+> 同一个主机地址在不同卡上可能对应不同设备地址。多卡层跟踪每张卡拿到了哪些资源，单卡后端保存具体的注册结果。如果第二张卡已经映射但注册失败，就先撤销它的映射，再回到第一张卡注销 MR、撤销映射。卡数决定设备侧要管理多少份资源，池容量仍然只有 200 GiB。
+
+<a id="l4-test"></a>
+
+### 4.11 合上代码，试着回答四个问题
+
+1. 有一份 200 GiB 池和四张卡。第一次注册成功后，`MemSlice`、`registrations_[H]`、`bindings` 元素和 `references` 各有多少？
+2. 四个单卡后端都用同一个 H 查注册记录，为什么不会覆盖？DVA 和 Key 保存在谁手里？
+3. 卡 0 成功，卡 1 映射成功后注册失败。分别调用几次 MR 注销和设备解映射？如果卡 1 在映射前切换上下文就失败呢？
+4. 到这里 Proxy 1 是否已经知道访问 Provider 2 要用哪个 Key？还缺哪一步？
+
+<details>
+<summary>先画出每张卡的两个布尔值，再展开答案</summary>
+
+1. 一份切片，一条注册记录，四个 Binding，引用计数为 1。这里假设走本讲的逐卡映射路径，四张卡都成功。
+2. 每张卡都有自己的单卡管理器。原生 RDMA 例子中，各自的 `registerMRS_[H]` 保存实际注册地址、句柄和 Key。`Binding` 只记录映射与注册是否需要释放。
+3. 若卡 1 已映射，MR 注销共一次，解映射共两次。若卡 1 在切换上下文时就失败，只有卡 0 取得过资源，正常回滚会注销一次、解映射一次。这里假设回滚自身成功。
+4. 此时只是 Provider 本地完成了注册。还需要导出、交换和导入相应描述，双方匹配卡对并建立连接。下一讲先跟导出。
+
+</details>
+
+---
+
+**下一讲的入口**　回到 [切片导出](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L131) 和 [实体导出](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L205)，再看 [GetPrivateData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L308) 与 [QueryMemoryKey](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L333)。四张卡有四套设备信息和访问凭据，为什么对外依然是一个 rank、一份池切片？Proxy 没有池切片，又会导出什么？
