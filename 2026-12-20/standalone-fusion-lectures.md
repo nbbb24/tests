@@ -1,10 +1,10 @@
 # PR #1949 代码串讲 · 从融合 rank 理解独立部署
 
-**进度**　已讲到第九讲。下一讲带着协议缓存跟一笔写入和一批混合请求。
+**进度**　已讲到第十讲。下一讲跟踪退组、故障清理和相同 rank 重新加入。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
-前九讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
+前十讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
 ## 怎样用这份讲义
 
@@ -21,7 +21,7 @@
 | 07 | [Import 与 Prepare](#lesson-7) | 没有 Key 的 Proxy 为什么也能参与准备？ |
 | 08 | [多卡选卡](#lesson-8) | 两端如何独立选中同一对卡？ |
 | 09 | [Establish](#lesson-9) | 原生 RDMA、URMA、Host RDMA 怎样建立连接？ |
-| 10 | Copy 与 BatchCopy | 归属、可达性和实际执行协议有什么关系？ |
+| 10 | [Copy 与 BatchCopy](#lesson-10) | 归属、可达性和实际执行协议有什么关系？ |
 | 11 | 退组与异常处理 | 失败后谁回收资源，谁等待完成？ |
 | 12 | 整体复盘 | 如何从一笔请求反查代码以及回归风险？ |
 
@@ -5029,4 +5029,308 @@ if (standalone_) {
 
 ---
 
-**下一讲的入口**　跟着 [CacheRankProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L841) 中保存的结果，进入 [ResolveCopyRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1515) 和 [池地址分类](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1211)。我们用同一批请求串起归属、分组、协议执行和同步。
+**继续阅读**　[第十讲 · Copy 与 BatchCopy](#lesson-10)
+
+<a id="lesson-10"></a>
+
+## 第十讲 · Copy 与 BatchCopy，一次写入究竟交给谁
+
+第九讲结束时，Proxy 1 已经知道通往 Provider 2 的哪些协议建好了。现在应用只传源地址、目的地址和长度。它没有告诉我们要写哪张卡，甚至没有显式传入 2。**这三个参数如何变成一次发给 2 的 WriteRemote？**
+
+### 10.1 先在纸上执行一次
+
+让 Proxy 1 从三个普通本地缓冲区各写一段数据，目的依次属于 Provider 0、2、0。0 和 1 同机。先给本例增加一个条件，启用 Host SHM 且 1 已成功映射 0 的池，跨机使用 Device RDMA。三次写入都在有效范围内。先只看 Entity 送给下层的参数。
+
+| 原数组下标 | 目标池的所有者 | 1 如何访问目标 | 执行用的 rank 对 | 分到哪里 |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 直接访问本机映射 | (1, 1) | local，优先 SHM |
+| 1 | 2 | 使用通往 2 的连接 | (1, 2) | remote，排除 SHM |
+| 2 | 0 | 直接访问本机映射 | (1, 1) | local，优先 SHM |
+
+盖住最后两列再推一次。第 0 项分到 (1, 1)，为什么没写进 Proxy 自己的池？因为**地址仍是指向 0 的映射，改写的是用于执行的 rank**。Proxy 的本地池容量仍为零。
+
+再换回前两讲的纯 Device RDMA 条件，同机也走 RDMA，1 导入了 0 但没有建立本机 SHM 映射。三个目标所有者完全一样，分组却变成 remote 的 (1, 0) 收 0、2，(1, 2) 收 1。决定因素见 [IsSameNodeRdmaPath](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.h#L151)。先分清这两种配置，再读代码。
+
+### 10.2 谁允许发起这笔拷贝
+
+从 [SmemBmEntry::DataCopy](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L547) 进来。先核对入组状态和调用参数。注意 [AUTO 方向推断](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L563)，对于独立 Provider，即使上层要求自动识别，也要知道这笔请求属于哪个方向，才能过 [CheckProviderCopy](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L490)。
+
+```cpp
+const bool deviceG2GCopy = (coreOptions_.bmDataOpType & HYBM_DOP_TYPE_DEVICE_TRANSPORT_MASK) != 0U &&
+                           direction == HYBM_GLOBAL_HOST_TO_GLOBAL_HOST;
+const bool sdmaCopy = (coreOptions_.bmDataOpType & HYBM_DOP_TYPE_SDMA) != 0U;
+if ((deviceG2GCopy || sdmaCopy) && stream == nullptr && flags == 0U) {
+    return SM_OK;
+}
+```
+
+逐项代入。单开 Device RDMA 时，Provider 0 发起全局 Host 到全局 Host 的同步迁移，可以过这一关。单开 Host RDMA 时，第一个布尔量为假。开了 SDMA 时第二个布尔量为真，但这里仅检查能力位，具体方向还要看后面的算子。传入这个检查的流必须为空，标志必须为零。
+
+对照 [master 的入口限制](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L487)，设备迁移从 URMA 扩到设备传输掩码所含的 RDMA 和 URMA。这个特判只管发起方是独立 Provider 的情况。第一节是 Proxy 发起写入，不能拿这一段去限制它。
+
+[批量入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L665) 值得独立看一遍。
+
+```cpp
+if (IsStandaloneProvider()) {
+    for (uint32_t i = 0; i < params->batchSize; ++i) {
+        auto direction = direct;
+        if (i != 0U || t == SMEMB_COPY_AUTO) {
+            const auto size = params->dataSizes[i];
+            direction = TransToHybmDirection(t, params->sources[i], size, params->destinations[i], size);
+        }
+        SM_RETURN_IT_IF_NOT_OK(CheckProviderCopy(direction, params->stream, flags));
+    }
+}
+```
+
+`direct` 已有首项方向。后续项，或者 AUTO 时的首项，都会取对应的源、目的和大小重新判断。某项不允许就从 BM 返回，此时还没有交给 Entity。稍后会看到，下层提交中途失败是另一回事。
+
+### 10.3 地址窗口只给出候选所有者
+
+[GetPoolSegment](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1721) 要求 DRAM 段能转成连接型段且角色非 DEFAULT。普通融合路径沿 [ResolveCopyRank](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1515) 查 HBM、DRAM，未命中按自身处理。独立部署还要问这个进程能不能直接访问整段字节。看 [LocalSliceSizeLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1191) 和 [ClassifyGvaLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1203)。
+
+```cpp
+uint32_t rank = 0;
+if (clusterRole_ == HYBM_CLUSTER_ROLE_DEFAULT || !FindRemoteRankByVa(gva, rank)) {
+    return {};
+}
+const auto windowBase = GetProviderGvaBase(rank);
+const auto localRank = clusterRole_ == HYBM_CLUSTER_ROLE_PROVIDER ? options_.rankId : localProviderRank_;
+const auto offset = gva - windowBase;
+if (rank == localRank && offset < localSize && size <= localSize - offset) {
+    return {AddressScope::LOCAL_PROVIDER_SHM, rank};
+}
+if (rank != localProviderRank_ && importedProviders_.count(rank) != 0U) {
+    return {AddressScope::REMOTE_PROVIDER, rank};
+}
+```
+
+1. `FindRemoteRankByVa` 从窗口找 rank。没落进这类窗口时返回默认信息，后续仍要检查 HBM。
+2. `windowBase` 取该 rank 的窗口起点，减出 `offset`。Provider 看自身已分配的大小，Proxy 看映射对应的导入切片大小。
+3. 先检查起点，再比较剩余长度。假设窗口有 2 MiB，切片只有 8192 B。在偏移 8191 处读 1 B 正好，读 2 B 就跨过末尾。后者不能走这段本机映射。
+4. 非本机映射目标且已经导入，可以归为 REMOTE_PROVIDER。这一分支没有用远端切片长度做完整校验。剩余窗口空洞会保留 rank 并标为 UNKNOWN，详见 [告警与返回值](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1219)。分类结果本身不保证整个 API 会在哪一步报错。
+
+对照 [旧 Provider 文件中的分类](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L570)。读这处迁移时尤其要区分映射长度、窗口跨度和有效切片长度。页对齐多出来的空间不能自动当成用户池。
+
+### 10.4 为什么同一个地址先算出 0，又写成 1
+
+[ClassifyCopyAddress](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L45) 同时写两个输出参数。请分别盯住 `rank` 和 `local`。
+
+```cpp
+using Scope = HybmConnBasedSegment::AddressScope;
+const bool dramHit = dram.scope != Scope::LOCAL_HOST;
+const bool hbmHit = ctx.hbm.Resolve(va, rank);
+if (!hbmHit) {
+    rank = dramHit ? dram.rank : ctx.selfRank;
+}
+if (dram.scope == Scope::LOCAL_PROVIDER_SHM) {
+    rank = ctx.selfRank;
+}
+local = (!hbmHit || dramHit) && IsLocalAddressScope(dram.scope);
+```
+
+[HBM 窗口解析器](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L26) 先试 HBM。没命中才看 DRAM 的归属或本 rank。命中 LOCAL_PROVIDER_SHM 时强制把执行 rank 写成 self。最后用 [IsLocalAddressScope](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.h#L51) 和 HBM 命中结果决定能否参加本地组。单独命中 HBM 时，不能仅凭 DRAM 给出的默认 LOCAL_HOST 判本地。
+
+把第 0 项放回去。源缓冲区落在普通本地内存，执行 rank 为 1。目的从段里拿到 {LOCAL_PROVIDER_SHM, 0}，分类器输出 {1, true}。下层看到两端在 1 上都能操作，原目的指针没有被这个函数替换。
+
+### 10.5 单笔请求如何用到第九讲的缓存
+
+[MemEntityDefault::CopyData](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1109) 摘出决定分发的几行。
+
+```cpp
+    ClassifyCopyAddress(ctx, src, conn->GetAddressInfo(src, params.dataSize), options.srcRankId, srcLocal);
+    ClassifyCopyAddress(ctx, dst, conn->GetAddressInfo(dst, params.dataSize), options.destRankId, dstLocal);
+    options.hostShmPolicy =
+        srcLocal && dstLocal && !conn->IsSameNodeRdmaPath() ? HostShmPolicy::PREFER : HostShmPolicy::EXCLUDE;
+ret = dataOperator_->DataCopy(params, direction, options);
+```
+
+两端都能本地访问，且同机没有强制走 RDMA，才给 PREFER。其余给 EXCLUDE。对照 [旧版按 Provider 实现取对象的位置](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/entity/hybm_entity_default.cpp#L1437)，现在池的差异在提交给通用算子前已经表达在 options 里。
+
+沿 [CacheRankProtocols](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L472)、[GetPrioritedDataOperators](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L395) 读下去。这份 Compose 算子文件在本 PR 中没有改。它保留本地协议和按层建立的协议，一端是自己时按另一端取缓存。如果没有可用对象，才 [回到标签解析候选](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L423)。最后处理 SHM。
+
+```cpp
+const auto hostShmIt = std::find_if(dataOperators.begin(), dataOperators.end(),
+                                    [](const auto &entry) { return entry.first == HYBM_DOP_TYPE_HOST_SHM; });
+if (hostShmIt != dataOperators.end()) {
+    if (options.hostShmPolicy == HostShmPolicy::PREFER) {
+        std::rotate(dataOperators.begin(), hostShmIt, std::next(hostShmIt));
+    } else if (options.hostShmPolicy == HostShmPolicy::EXCLUDE) {
+        dataOperators.erase(hostShmIt);
+    }
+}
+```
+
+`rotate` 把已有的 SHM 提到队首，`erase` 把它移出。没有创建新的传输协议。[单笔调用循环](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L185) 遇到 BM_OK 或 BM_GVA_NOT_FOUND 就停。不能笼统地说失败总会换协议重试。
+
+假定第 1 项确实进入 [Device RDMA 的 CopyRDMA](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_device_rdma.cpp#L544)，把 rankId 代成 1。
+
+```cpp
+if (options.srcRankId == rankId_) {
+    ret = transportManager_->WriteRemote(options.destRankId, src, dest, length);
+    BM_ASSERT_LOG_AND_RETURN(ret == BM_OK, "Failed to write src to dest", ret);
+} else if (options.destRankId == rankId_) {
+    ret = transportManager_->ReadRemote(options.srcRankId, dest, src, length);
+    BM_ASSERT_LOG_AND_RETURN(ret == BM_OK, "Failed to read src to dest", ret);
+} else {
+    BM_LOG_ERROR("Invalid param, local rank:" << rankId_ << ", srcId: " << options.srcRankId
+                                              << ", dstId: " << options.destRankId);
+    return BM_INVALID_PARAM;
+}
+```
+
+(1, 2) 命中第一支，向 2 写。(2, 1) 命中第二支，从 2 读，注意形参中本地地址排在前面。(0, 2) 两端都不是 1，在这个函数里报参数错误。Provider 0 自己发起 (0, 2) 时，本 rank 变成 0，第一支又成立了。
+
+### 10.6 批量为什么保存下标
+
+回到 [BatchCopy 入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1150)。[两份 options](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1165) 共用流和标志，分别携带 PREFER 和 EXCLUDE。同机 RDMA 会把本地策略也设成 EXCLUDE。
+
+```cpp
+localOptions.registeredHostShm = localShmUrmaEnabled_;
+localOptions.localShmSegment = localShmUrmaEnabled_ ? conn.get() : nullptr;
+thread_local std::vector<HybmConnBasedSegment::AddressInfo> sources;
+thread_local std::vector<HybmConnBasedSegment::AddressInfo> destinations;
+sources.resize(params.batchSize);
+destinations.resize(params.batchSize);
+conn->ClassifyGvaBatch(params, sources.data(), destinations.data());
+auto ctx = MakeCopyContext(options_.rankId, hbmSegment_);
+BuildCopyGroupMaps(params, sources.data(), destinations.data(), ctx, localOptions.groupMap,
+                   remoteOptions.groupMap);
+```
+
+`sources` 和 `destinations` 存每项的分类结果，线程内可复用。[ClassifyGvaBatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1235) 在共享锁下批量查找，连续命中时可以复用上次区间信息。本机可复用的范围受切片大小限制，跨边界的请求不能沿用上个分类。再进 [BuildCopyGroupMaps](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L60)。
+
+```cpp
+std::pair<uint32_t, uint32_t> ranks;
+bool srcLocal = false;
+bool dstLocal = false;
+ClassifyCopyAddress(ctx, reinterpret_cast<uint64_t>(params.sources[i]), sources[i], ranks.first, srcLocal);
+ClassifyCopyAddress(ctx, reinterpret_cast<uint64_t>(params.destinations[i]), destinations[i], ranks.second,
+                    dstLocal);
+auto &groups = srcLocal && dstLocal ? localGroupMap : remoteGroupMap;
+groups[ranks].push_back(i);
+```
+
+外层选择 local 或 remote，内层用执行 rank 对作键，值是原数组下标。对于开 SHM 的例子，local[(1,1)] = [0,2]。如果直接从原数组头部连续拿两项，会把本应发往 2 的第 1 项拿进来。看 [按组派发](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L267) 如何解这个问题。
+
+```cpp
+const uint32_t groupSize = static_cast<uint32_t>(indices.size());
+std::vector<void *> sources(groupSize);
+std::vector<void *> destinations(groupSize);
+std::vector<size_t> dataSizes(groupSize);
+for (uint32_t i = 0; i < groupSize; ++i) {
+    const uint32_t index = indices[i];
+    sources[i] = params.sources[index];
+    destinations[i] = params.destinations[index];
+    dataSizes[i] = params.dataSizes[index];
+}
+hybm_batch_copy_params copyParams{sources.data(), destinations.data(), dataSizes.data(), groupSize};
+```
+
+同一 `index` 同时取源、目的、长度，组内第二个元素对应原始第 2 项。这里复制的是请求描述，尚未搬运用户数据。注意 [批量算子的入口](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L216) 还会判断是否整组适合 SDMA 或优先 Device URMA，并能对 URMA 与其他请求再拆分。上面是进入逐组路径时看到的代码。
+
+### 10.7 本机走 SHM，为什么会看到 URMA
+
+在刚才逐组路径里继续往下看。
+
+```cpp
+if (options.localShmSegment != nullptr && ops.first == HYBM_DOP_TYPE_HOST_SHM &&
+    copyOptions.hostShmPolicy == HostShmPolicy::PREFER) {
+    const auto copied =
+        options.localShmSegment->TryLocalUrmaBatch(copyParams, direction, copyOptions.stream);
+    if (copied.has_value()) {
+        ret = *copied;
+        break;
+    }
+}
+```
+
+这里用 URMA 加速已经映射的本机共享内存。进入条件包括存在本机段、当前候选为 SHM、策略为 PREFER。再看 [TryLocalUrmaBatch](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L929)。
+
+```cpp
+const bool read = direction == HYBM_GLOBAL_HOST_TO_LOCAL_DEVICE;
+if ((!read && direction != HYBM_LOCAL_DEVICE_TO_GLOBAL_HOST) || params.batchSize < HYBM_LCOPY_MIN_BATCH ||
+    params.batchSize > HYBM_LCOPY_MAX_BATCH) {
+    return std::nullopt;
+}
+```
+
+只接本地 Device 到全局 Host 及反向，[批量上下限](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_local_copy_define.h#L32) 为 64 到 65536。还要检查映射、访问范围和引擎条件。锁要保护到同步拷贝完成。第一节的普通 Host 缓冲区不符合方向，不能拿它演示加速命中。
+
+换成 64 个本地 Device 到全局 Host 的请求，其中 63 个本地，1 个远端。即使走到这段逻辑，传入的本地组也只有 63。返回空值表示此优化没有接手，继续普通算子。有值时，即便值是错误，也会跳出这轮循环，避免把已接手的操作重复提交。
+
+### 10.8 谁处理已经投递出去的请求
+
+[Entity 先调 local，再调 remote](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1202)。跳过空组，遇错返回。若第 0、2 项已经写完，第 1 项失败，前两次写入没有回滚保证。调用者要按部分完成理解。
+
+再换到多卡 Provider 发起的批量。第一节的单卡 Proxy 无须经过这一层。[TransferRemoteBatchAsync](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/compose/multi_device_transport_manager.cpp#L565) 根据第八讲保存的 routes_ 把 rank 对分给卡，缺路由会在分组时失败。进入提交后看这段。
+
+```cpp
+DeviceContext ctx(refreshContext_);
+const TransportBatch batch{params, direction, localIndices, unregisteredGroups, batchRanks};
+for (const auto &[idx, group] : groups) {
+    const auto &card = cards_[idx];
+    auto ret = ctx.Switch(card.context) ? batch.Submit(*card.manager, group) : BM_ERROR;
+    if (ret != BM_OK) {
+        lock.unlock();
+        SynchronizeRanks(batchRanks);
+        batchRanks.clear();
+        return ret;
+    }
+}
+```
+
+`Switch` 恢复目标卡上下文，`Submit` 交给该卡管理器。后续卡失败时先解锁，再对已记录的 rank 尝试同步，清空记录，返回原错误。这里没有撤销已完成的写入，也没有保证这次补同步一定成功。
+
+| 继续追的地方 | 这段改动要防什么 |
+| --- | --- |
+| [StreamManager](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/ts_engine/hybm_stream_manager.cpp#L119)、[AICPU](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager.cpp#L41) | 同线程切卡后不能沿用另一张卡的流或待完成记录。对照 [隔离用例](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_aicpu_transport_manager_test.cpp#L647) |
+| [Hcomm](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager.cpp#L1425) | 关闭再打开时还要区分管理器的使用代次。对照 [旧状态](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager_test.cpp#L845)、[重新打开](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/device/rdma/device_rdma_hcomm_transport_manager_test.cpp#L879) |
+| [URMA 的 CopyWithSwap](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L792) | 调用前后比较本线程 pending 数。失败且新增 pending 才对本次块执行 Reset，先前的 I/O 不能证明本次已投递 |
+| [Host RDMA 批量](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.cpp#L391) | 独立路径持有拷贝读锁。前面已投递，后面查 MR 失败时尝试同步。另看 [中转内存选择](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/data_operation/host/hybm_data_op_host_rdma.cpp#L648) |
+
+### 10.9 能查到协议，就代表这笔写一定成功吗
+
+[CanReachDataOperators](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/entity/hybm_entity_default.cpp#L1767) 回答的是 rank 级问题。Provider 查询活跃协议并与配置求交。Proxy 对本地 Provider 检查映射，对其他 Provider 先要求已导入，再查连接掩码，含 Host RDMA 时还会检查活性。这个接口拿不到本次写入的偏移、大小、方向和流。
+
+拿 [Entity 的混合批次测试](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1275) 做一次反向阅读。先遮住期望值，在纸上标出哪些项可以走本地。
+
+```cpp
+auto *device = reinterpret_cast<void *>(hbm->GvaOfRank(TEST_RANK_2));
+auto *lastByte = pool + TEST_DATA_SIZE - 1U;
+void *src[] = {&host, device, &host, &host, &host, &host, base, &host, &host};
+void *dst[] = {pool, base, lastByte, lastByte + 1U, base, pool + 64U, pool, &host, lastByte};
+uint64_t sizes[] = {1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 2U};
+hybm_batch_copy_params batch{src, dst, sizes, 9U};
+EXPECT_EQ(remote.at({2, 0}), std::vector<uint32_t>({1}));
+const auto networkIndices =
+    mapped ? std::vector<uint32_t>{3U, 8U} : std::vector<uint32_t>{0U, 2U, 3U, 5U, 8U};
+EXPECT_EQ(remote.at({TEST_RANK_3, TEST_RANK_1}), networkIndices);
+```
+
+重点比较下标 0、2、5、7 与 3、8。最后一个字节开始访问两个字节，和完全处在映射内的访问，不能放进同一个本地集合。入口再看 [Provider 拷贝用例](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/smem/smem_bm_test.cpp#L1358)，部分投递再看 [多卡提交](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2094) 与 [失败路径](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2116)。三组测试观察的是三种不同的结果。
+
+### 10.10 给同事讲这一段
+
+> 我们拿一笔写入先找地址所有者，再看本进程能否直接访问整个范围。能直接操作本机映射就用自己的执行 rank，跨机保留目标 rank。单笔把结果装进 options，批量多一步按下标分组。后面复用融合的协议选择和读写算子。多卡只在真正提交给某张卡时再查路由。失败时要分清尚未提交、已经部分提交和同步完成。
+
+**合上代码自测**
+
+1. 为什么目标属于 0，执行对却是 (1, 1)？关掉 SHM 后会怎样？
+2. 为什么缓存里有 Host SHM，某一笔仍会排除它？
+3. 本地组 63 项，远端组 1 项，能否满足本地加速的数量条件？
+4. 入口拒绝第 3 项和第 2 张卡提交失败，调用者看到的副作用相同吗？
+
+<details>
+<summary>展开参考答案</summary>
+
+1. 0 的池已映射进 1，实际指针仍指向那份内存。纯设备 RDMA 且已导入 0 时执行对为 (1, 0)。
+2. 缓存给出候选，访问范围和同机 RDMA 策略可以在本次调用中排除 SHM。
+3. 不能。进入本机优化的是分组后的请求。
+4. 入口检查尚未派发。后者可能已有写入，补同步没有事务回滚语义。
+
+</details>
+
+---
+
+**下一讲的入口**　正在写入时如果 Provider 2 离开，Proxy 1 什么时候停止使用旧连接，服务端又在等谁确认？我们沿 REMOVE 和退组应答把这件事拆开。
