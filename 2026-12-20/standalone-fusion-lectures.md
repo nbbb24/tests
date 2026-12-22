@@ -2,7 +2,7 @@
 
 **进度**　十二讲已全部收录。第十二讲附按职责复盘的路线和核查方法。
 
-[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[第十一讲 · 退组与异常处理](#lesson-11)　·　[第十二讲 · 整体复盘](#lesson-12)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
+[第一讲 · 全局架构](#lesson-1)　·　[第二讲 · 初始化与对象创建](#lesson-2)　·　[A5 修复复盘](#a5-fix)　·　[第三讲 · 地址窗口与共享池](#lesson-3)　·　[HostShmPool 七函数新旧对照](#shm-pool)　·　[第四讲 · 多卡注册与回滚](#lesson-4)　·　[第五讲 · Export](#lesson-5)　·　[第六讲 · Join 与 Config Store](#lesson-6)　·　[第七讲 · Import 与 Prepare](#lesson-7)　·　[第八讲 · 多卡选卡](#lesson-8)　·　[第九讲 · Establish](#lesson-9)　·　[第十讲 · Copy 与 BatchCopy](#lesson-10)　·　[第十一讲 · 退组与异常处理](#lesson-11)　·　[第十二讲 · 整体复盘](#lesson-12)　·　[实施指南](./standalone-fusion-implementation-guide.md)　·　[下载源码对照页](https://github.com/nbbb24/tests/raw/refs/heads/main/2026-12-20/PR1949.html)
 
 十二讲与离线导读对照 [master @ 86e4ccd5](https://gitcode.com/Ascend/memfabric_hybrid/tree/86e4ccd57361c54b5b8848861658b47199ed28c2) 和 [PR #1949 @ c27a073a](https://gitcode.com/nbbb24/memfabric_hybrid/tree/c27a073aba62ace9dae209524b3b4f52b2ee469a)。`16060613` 是修复前的 PR 快照。`d3884453` 修复初始化时的角色判断，`c337150b` 只调整配套单测。`c27a073a` 将传输初始化中的 `provider` 改名为 [`isProvider`](#is-provider)。后续每讲在本文追加，并注明所依据的代码版本。
 
@@ -15,6 +15,7 @@
 | 01 | [全局架构](#lesson-1) | 哪些能力可以复用，哪些差异必须保留？ |
 | 02 | [初始化与对象创建](#lesson-2) | 谁创建多卡管理器，谁负责创建拷贝对象？ |
 | 03 | [内存申请与映射](#lesson-3) | 为什么 Proxy 没有池，也要预留地址空间？ |
+| 03 补充 | [HostShmPool 逐函数对照](#shm-pool) | 两种段共享了哪些代码，哪些细节改变了？ |
 | 04 | [内存注册](#lesson-4) | 同一份池为什么需要逐卡注册？ |
 | 05 | [Export](#lesson-5) | 实体、切片和访问 Key 分别描述什么？ |
 | 06 | [Join 与 Config Store](#lesson-6) | GM 如何识别角色并选择需要建链的成员？ |
@@ -847,7 +848,11 @@ sliceCount_ = 0;
 
 <a id="l3-map"></a>
 
+<a id="shm-pool-start"></a>
+
 ### 3.5 第二步，Provider 怎样建立共享池？
+
+想对照两种段的旧代码，可以跳到[七个公共函数](#shm-pool)、[两组建池函数全文](#shm-pool-callers)或[Provider 文件的 30 个函数去向](#shm-pool-moves)。
 
 [第 173 行](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L173) 是这段流程里最值得在白板上画出来的分支。
 
@@ -1397,6 +1402,1570 @@ if (rank == localRank && offset < localSize && size <= localSize - offset) {
 起点满足 `offset < localSize`，长度却不满足 `size <= localSize - offset`。整笔请求不能被归到本地 SHM。仅凭这个结论，也不能推断网络写入一定成功。等讲到 Copy 时，我们会再用这个例子区分窗口归属和有效访问范围。
 
 </details>
+
+---
+
+<a id="shm-pool"></a>
+
+### 第三讲补充 · HostShmPool 的七个函数从哪里来？
+
+**先把两个名字分清。** 假设同机的 Provider 0 建池，Proxy 1 要打开它。独立部署使用 Device RDMA 并显式开启 HOST_SHM 时，两端的 DRAM 段都选 `HybmConnBasedSegment`。见 [SelectDramSegmentKind](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_mem_segment.cpp#L155)，独立非 SDMA 分支在 `hasHostShm` 判断之前返回。换到融合部署的普通 HOST_SHM 路径，才会看到另一个类 `HybmHostShmSegment`。两种段都要建池、打开文件、做映射，所以它们共享 `HostShmPool` 这组静态函数。
+
+原来的 `hybm_conn_based_provider.cpp` 就在实现 `HybmConnBasedSegment` 的成员。读删除行时分两步看，先找仍由这个类保存的状态，再看哪些操作进入了 `hybm_host_shm_util.cpp`。下文把前者简称为 **ConnBased**，把另一种段简称为 **HostShm**。
+
+```text
+本地建池    TryMapMemfd ── 成功 ──→ Map 已完成，调用者保存 fd
+                │ 禁用或失败
+                ↓
+            Directory → 各段拼文件名 → CreateFile → MapFile → Map
+                                        ↑
+                           ConnBased 还会先锁目录
+
+同机导入    memfd 走 MemfdPath → OpenPeer → 各段校验并映射
+            具名文件按段分开
+              HostShm   → GetShmFilePath → OpenPeer
+              ConnBased → OpenLocalProviderPool → OpenProviderShm
+```
+
+**怎么读**　只准备讲解时，先读表格和每节结论。逐行核查时，展开旧代码和新调用方。源代码取自讲义使用的 `86e4ccd5 → c27a073a`。另核对了 `4865ec37 → 9029d959`，本节对比的七个实现和相关建池、打开函数内容一致，行号以讲义版本为准。本文的“等价”指所列分支的源码行为，未运行故障注入或性能测试。
+
+| 新函数 | 旧 ConnBased | 旧 HostShm | 核对结果 |
+| --- | --- | --- | --- |
+| [1 · Directory](#shm-pool-1) | GetProviderShmFilePath、AcquireProviderShm | GetShmFilePath | 目录选择等价，保留各自命名 |
+| [2 · MemfdPath](#shm-pool-2) | GetProviderMemfdPath | OpenImportedShmFd 内拼接 | 路径等价，入参改成 pid 和 fd |
+| [3 · OpenPeer](#shm-pool-3) | OpenProviderMemfd 的重试循环 | OpenImportedShmFd 的重试循环 | HostShm 最后一次失败少等 10 ms，等待方式和日志也变了 |
+| [4 · CreateFile](#shm-pool-4) | OpenAndLockLocalShm、CleanupStaleLocalShm、AcquireProviderShm | MapLocalShm 的建文件部分 | 合并成两轮循环，保留清理时对 ENOENT 的不同处理 |
+| [5 · MapFile](#shm-pool-5) | MapProviderShm 的具名文件分支 | MapLocalShm 的具名文件分支 | 保留分配策略，HostShm 失败清理顺序调整 |
+| [6 · TryMapMemfd](#shm-pool-6) | CreateProviderMemfd、MapProviderShm | TryMapLocalMemfdHuge、MapLocalShm | 开关内移，返回 fd，状态回到调用者 |
+| [7 · Map](#shm-pool-7) | MapInterleavedProviderShm 和普通 mmap | 两处普通 mmap | 普通映射合并，原 NUMA 分支保留 |
+
+[两边的完整建池入口，新旧四个函数](#shm-pool-callers)　·　[旧 Provider 文件的 30 个函数去了哪里](#shm-pool-moves)　·　[讲给同事听和自测](#shm-pool-recap)
+
+源码摘自 MemFabric_Hybrid，Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved. 适用 [Mulan PSL v2](http://license.coscl.org.cn/MulanPSL2)，各代码块附原文件和起始行。
+
+<a id="shm-pool-1"></a>
+
+#### 1 · Directory 只选目录，谁决定文件名？
+
+两边都要在 `/dev/hugepages` 和 `/dev/shm` 中二选一。传进来的布尔值已经表示选哪一个，探测大页是否可用仍由调用方完成。
+
+<details>
+<summary>展开旧实现 · 两套常量和完整路径函数</summary>
+
+**旧 ConnBased 的三个常量**　[hybm_conn_based_provider.cpp L53–55](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L53)
+
+```cpp
+constexpr const char *HOST_PROVIDER_HUGEPAGE_DIR = "/dev/hugepages";
+constexpr const char *HOST_PROVIDER_FALLBACK_DIR = "/dev/shm";
+constexpr const char *HOST_PROVIDER_SHM_NAME = "/memfabric_hybrid_provider";
+```
+
+**旧 ConnBased 按节点身份取名**　[hybm_conn_based_provider.cpp L76–84](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L76)
+
+```cpp
+std::string HybmConnBasedSegment::GetProviderShmFilePath(bool useHugetlbfs) const noexcept
+{
+    const char *baseDir = useHugetlbfs ? HOST_PROVIDER_HUGEPAGE_DIR : HOST_PROVIDER_FALLBACK_DIR;
+    // 后缀为节点身份哈希的 16 位小写十六进制：身份相同则池路径相同。
+    char suffix[17] = {0};
+    (void)std::snprintf(suffix, sizeof(suffix), "%016llx",
+                        static_cast<unsigned long long>(IdentityHash(selfIdentity_)));
+    return std::string(baseDir) + HOST_PROVIDER_SHM_NAME + "_" + suffix;
+}
+```
+
+**旧 AcquireProviderShm 也要选同一个目录**　[hybm_conn_based_provider.cpp L772](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L772)
+
+```cpp
+    const char *dir = useHugetlbfs_ ? HOST_PROVIDER_HUGEPAGE_DIR : HOST_PROVIDER_FALLBACK_DIR;
+```
+
+**旧 HostShm 的两个目录**　[hybm_host_shm_segment.cpp L38–39](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L38)
+
+```cpp
+constexpr const char *HOST_SHM_HUGEPAGE_DIR = "/dev/hugepages";
+constexpr const char *HOST_SHM_FALLBACK_DIR = "/dev/shm";
+```
+
+**旧 HostShm 的两个重载**　[hybm_host_shm_segment.cpp L353–362](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L353)
+
+```cpp
+std::string HybmHostShmSegment::GetShmFilePath(uint32_t rankId) const noexcept
+{
+    return GetShmFilePath(rankId, useHugetlbfs_);
+}
+
+std::string HybmHostShmSegment::GetShmFilePath(uint32_t rankId, bool useHugetlbfs) const noexcept
+{
+    const char *baseDir = useHugetlbfs ? HOST_SHM_HUGEPAGE_DIR : HOST_SHM_FALLBACK_DIR;
+    return std::string(baseDir) + "/memfabric_hybrid_" + std::to_string(rankId);
+}
+```
+
+</details>
+
+**util 中原本就有这两个目录**　[hybm_host_shm_util.cpp L37–38](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L37)
+
+```cpp
+constexpr const char *HUGETLBFS_DIR = "/dev/hugepages";
+constexpr const char *SHM_FALLBACK_DIR = "/dev/shm";
+```
+
+**新公共函数**　[hybm_host_shm_util.cpp L131–134](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L131)
+
+```cpp
+const char *HostShmPool::Directory(bool huge) noexcept
+{
+    return huge ? HUGETLBFS_DIR : SHM_FALLBACK_DIR;
+}
+```
+
+<details>
+<summary>展开新调用方 · 对比节点身份后缀和 rank 后缀</summary>
+
+**Provider 文件名前缀**　[hybm_conn_based_segment.cpp L809](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L809)
+
+```cpp
+constexpr const char *HOST_PROVIDER_SHM_NAME = "/memfabric_hybrid_provider";
+```
+
+**新 ConnBased**　[hybm_conn_based_segment.cpp L830–838](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L830)
+
+```cpp
+std::string HybmConnBasedSegment::GetProviderShmFilePath(bool useHugetlbfs) const noexcept
+{
+    const char *baseDir = HostShmPool::Directory(useHugetlbfs);
+    // 后缀为节点身份哈希的 16 位小写十六进制：身份相同则池路径相同。
+    char suffix[17] = {0};
+    (void)std::snprintf(suffix, sizeof(suffix), "%016llx",
+                        static_cast<unsigned long long>(IdentityHash(selfIdentity_)));
+    return std::string(baseDir) + HOST_PROVIDER_SHM_NAME + "_" + suffix;
+}
+```
+
+**新 AcquireProviderShm 取目录**　[hybm_conn_based_segment.cpp L1267](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1267)
+
+```cpp
+    const char *dir = HostShmPool::Directory(useHugetlbfs_);
+```
+
+**新 HostShm**　[hybm_host_shm_segment.cpp L337–346](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L337)
+
+```cpp
+std::string HybmHostShmSegment::GetShmFilePath(uint32_t rankId) const noexcept
+{
+    return GetShmFilePath(rankId, useHugetlbfs_);
+}
+
+std::string HybmHostShmSegment::GetShmFilePath(uint32_t rankId, bool useHugetlbfs) const noexcept
+{
+    const char *baseDir = HostShmPool::Directory(useHugetlbfs);
+    return std::string(baseDir) + "/memfabric_hybrid_" + std::to_string(rankId);
+}
+```
+
+</details>
+
+**结论 · 选目录的行为等价。** 例如同样传 `false`，HostShm 的 rank 3 得到 `/dev/shm/memfabric_hybrid_3`。Provider 得到 `/dev/shm/memfabric_hybrid_provider_` 加 16 位小写十六进制节点身份哈希。`suffix[17]` 留一位给字符串结束符。节点身份、格式串 `%016llx` 和前缀都还在 ConnBased。Provider 创建文件时锁哪个目录也没有变。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-2)
+
+<a id="shm-pool-2"></a>
+
+#### 2 · MemfdPath 怎样让另一个进程找到匿名池？
+
+假设 Provider 的 PID 为 1234，它创建的 memfd 编号是 7。Proxy 进程里编号 7 的文件可以完全不同。Proxy 要用 Provider 导出的两个数字拼出 `/proc/1234/fd/7`，再将它打开，拿到自己进程里的 fd。
+
+<details>
+<summary>展开旧实现 · 一个独立函数和一处内联拼接</summary>
+
+**旧 ConnBased 的拼接函数**　[hybm_conn_based_provider.cpp L123–126](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L123)
+
+```cpp
+std::string GetProviderMemfdPath(const HostExportInfo &info)
+{
+    return "/proc/" + std::to_string(info.memfdPid) + "/fd/" + std::to_string(info.memfdFd);
+}
+```
+
+**旧 ConnBased 获取池路径**　[hybm_conn_based_provider.cpp L238–244](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L238)
+
+```cpp
+std::string HybmConnBasedSegment::GetLocalProviderPoolPath(const HostExportInfo &info) const noexcept
+{
+    if (IsProviderMemfdImport(info)) {
+        return GetProviderMemfdPath(info);
+    }
+    return GetProviderShmFilePath(useHugetlbfs_);
+}
+```
+
+**旧 HostShm 选择路径的完整分支**　[hybm_host_shm_segment.cpp L508–514](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L508)
+
+```cpp
+    // memfd 无文件系统路径，经 /proc/<pid>/fd/<fd> 打开对端的 memfd 引用同一块共享大页内存
+    std::string shmPath;
+    if (remoteUseMemfd && remotePid > 0 && remoteFd >= 0) {
+        shmPath = "/proc/" + std::to_string(remotePid) + "/fd/" + std::to_string(remoteFd);
+    } else {
+        shmPath = GetShmFilePath(rankId, remoteUseHugetlbfs);
+    }
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L136–139](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L136)
+
+```cpp
+std::string HostShmPool::MemfdPath(int pid, int fd)
+{
+    return "/proc/" + std::to_string(pid) + "/fd/" + std::to_string(fd);
+}
+```
+
+<details>
+<summary>展开新调用方 · 哪些条件仍然由段来判断</summary>
+
+**新 ConnBased 获取池路径**　[hybm_conn_based_segment.cpp L908–914](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L908)
+
+```cpp
+std::string HybmConnBasedSegment::GetLocalProviderPoolPath(const HostExportInfo &info) const noexcept
+{
+    if (IsProviderMemfdImport(info)) {
+        return HostShmPool::MemfdPath(info.memfdPid, info.memfdFd);
+    }
+    return GetProviderShmFilePath(useHugetlbfs_);
+}
+```
+
+**新 HostShm 选择路径的完整分支**　[hybm_host_shm_segment.cpp L397–403](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L397)
+
+```cpp
+    // memfd 无文件系统路径，经 /proc/<pid>/fd/<fd> 打开对端的 memfd 引用同一块共享大页内存
+    std::string shmPath;
+    if (remoteUseMemfd && remotePid > 0 && remoteFd >= 0) {
+        shmPath = HostShmPool::MemfdPath(remotePid, remoteFd);
+    } else {
+        shmPath = GetShmFilePath(rankId, remoteUseHugetlbfs);
+    }
+```
+
+</details>
+
+**结论 · 路径拼接等价。** 旧函数从 `HostExportInfo` 读两个字段，新函数直接接收两个整数。HostShm 的 `remoteUseMemfd && remotePid > 0 && remoteFd >= 0` 仍保留，条件不满足就拼具名文件路径。ConnBased 依然用 `IsProviderMemfdImport` 做选择。完整打开函数紧接在下一节。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-3)
+
+<a id="shm-pool-3"></a>
+
+#### 3 · OpenPeer 打开失败时到底等多久？
+
+先区分打开文件、读取属性和保存 fd。两边只有打开和重试流程相同。ConnBased 要知道池有多大、是哪一个文件，HostShm 要按 rank 复用已打开的 fd。
+
+<details>
+<summary>展开旧 ConnBased · OpenProviderMemfd 完整函数和重试常量</summary>
+
+**旧重试常量**　[hybm_conn_based_provider.cpp L119–120](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L119)
+
+```cpp
+constexpr uint32_t HOST_PROVIDER_MEMFD_OPEN_RETRY_TIMES = 100U;
+constexpr uint32_t HOST_PROVIDER_MEMFD_OPEN_RETRY_INTERVAL_US = 10000U;
+```
+
+**旧 ConnBased 打开 memfd 并读取属性**　[hybm_conn_based_provider.cpp L129–159](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L129)
+
+```cpp
+Result HybmConnBasedSegment::OpenProviderMemfd(const HostExportInfo &info, ProviderShmFile &file) noexcept
+{
+    const std::string memfdPath = GetProviderMemfdPath(info);
+    // ENOENT 通常是 provider 刚拉起尚未就绪，短暂重试；权限等其它错误不重试。
+    for (uint32_t attempt = 0; attempt < HOST_PROVIDER_MEMFD_OPEN_RETRY_TIMES; attempt++) {
+        const int fd = open(memfdPath.c_str(), O_RDWR);
+        if (fd >= 0) {
+            struct stat fileStat {};
+            if (fstat(fd, &fileStat) != 0) {
+                BM_LOG_ERROR("Failed to stat provider memfd " << memfdPath << " error:" << errno);
+                close(fd);
+                return BM_ERROR;
+            }
+            file.fd = fd;
+            file.mapSize = std::min(static_cast<uint64_t>(fileStat.st_size), options_.maxSize);
+            file.dev = fileStat.st_dev;
+            file.ino = fileStat.st_ino;
+            return BM_OK;
+        }
+        const int err = errno;
+        if (err != ENOENT || attempt + 1 == HOST_PROVIDER_MEMFD_OPEN_RETRY_TIMES) {
+            BM_LOG_ERROR("Failed to open provider memfd " << memfdPath << " providerRank:" << info.rankId
+                                                          << " error:" << err << " " << SafeStrError(err)
+                                                          << ". provider and proxy must share one PID namespace"
+                                                             " and run as the same uid.");
+            return BM_ERROR;
+        }
+        usleep(HOST_PROVIDER_MEMFD_OPEN_RETRY_INTERVAL_US);
+    }
+    return BM_ERROR;
+}
+```
+
+</details>
+
+<details>
+<summary>展开旧 HostShm · OpenImportedShmFd 完整函数和重试常量</summary>
+
+**旧文件级常量**　[hybm_host_shm_segment.cpp L40–41](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L40)
+
+```cpp
+constexpr uint32_t HOST_SHM_IMPORT_OPEN_RETRY_TIMES = 50U;
+constexpr uint32_t HOST_SHM_IMPORT_OPEN_RETRY_INTERVAL_US = 10000U;
+```
+
+**旧 HostShm 打开并缓存 fd**　[hybm_host_shm_segment.cpp L491–533](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L491)
+
+```cpp
+int HybmHostShmSegment::OpenImportedShmFd(uint32_t rankId) noexcept
+{
+    auto fdIt = importedShmFds_.find(rankId);
+    if (fdIt != importedShmFds_.end()) {
+        return fdIt->second;
+    }
+    bool remoteUseHugetlbfs = useHugetlbfs_;
+    bool remoteUseMemfd = false;
+    int32_t remotePid = 0;
+    int32_t remoteFd = -1;
+    auto flagIt = importedSources_.find(rankId);
+    if (flagIt != importedSources_.end()) {
+        remoteUseHugetlbfs = flagIt->second.useHugetlbfs;
+        remoteUseMemfd = flagIt->second.useMemfd;
+        remotePid = flagIt->second.pid;
+        remoteFd = flagIt->second.fd;
+    }
+    // memfd 无文件系统路径，经 /proc/<pid>/fd/<fd> 打开对端的 memfd 引用同一块共享大页内存
+    std::string shmPath;
+    if (remoteUseMemfd && remotePid > 0 && remoteFd >= 0) {
+        shmPath = "/proc/" + std::to_string(remotePid) + "/fd/" + std::to_string(remoteFd);
+    } else {
+        shmPath = GetShmFilePath(rankId, remoteUseHugetlbfs);
+    }
+    constexpr uint32_t extendedRetryTimes = 100U;
+    for (uint32_t attempt = 0U; attempt < extendedRetryTimes; ++attempt) {
+        int fd = open(shmPath.c_str(), O_RDWR, S_IRUSR | S_IWUSR);
+        if (fd >= 0) {
+            importedShmFds_[rankId] = fd;
+            return fd;
+        }
+        if (errno != ENOENT) {
+            BM_LOG_ERROR("Failed to open imported shm file " << shmPath << " rank:" << rankId << " error:" << errno
+                                                             << " " << SafeStrError(errno));
+            return -1;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(HOST_SHM_IMPORT_OPEN_RETRY_INTERVAL_US));
+    }
+    BM_LOG_ERROR("Imported shm file not ready after retry "
+                 << shmPath << " rank:" << rankId << " retries:" << extendedRetryTimes << " interval(us):"
+                 << HOST_SHM_IMPORT_OPEN_RETRY_INTERVAL_US << " last error:" << errno << " " << SafeStrError(errno));
+    return -1;
+}
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L141–158](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L141)
+
+```cpp
+int HostShmPool::OpenPeer(const std::string &path, uint32_t rank) noexcept
+{
+    constexpr uint32_t attempts = 100;
+    constexpr uint32_t intervalUs = 10000;
+    for (uint32_t i = 0; i < attempts; ++i) {
+        int fd = open(path.c_str(), O_RDWR);
+        if (fd >= 0) {
+            return fd;
+        }
+        if (errno != ENOENT || i + 1 == attempts) {
+            break;
+        }
+        usleep(intervalUs);
+    }
+    BM_LOG_ERROR("cannot open peer pool " << path << " rank=" << rank << " errno=" << errno << " "
+                                          << SafeStrError(errno));
+    return -1;
+}
+```
+
+<details>
+<summary>展开新调用方 · 读取属性和缓存 fd 的代码都还在</summary>
+
+**新 ConnBased 打开 memfd**　[hybm_conn_based_segment.cpp L872–877](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L872)
+
+```cpp
+Result HybmConnBasedSegment::OpenProviderMemfd(const HostExportInfo &info, ProviderShmFile &file) noexcept
+{
+    const auto path = HostShmPool::MemfdPath(info.memfdPid, info.memfdFd);
+    file.fd = HostShmPool::OpenPeer(path, info.rankId);
+    return file.fd < 0 ? BM_ERROR : file.ReadMetadata(path, options_.maxSize);
+}
+```
+
+**新 ConnBased 读取元数据**　[hybm_conn_based_segment.cpp L858–870](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L858)
+
+```cpp
+Result HybmConnBasedSegment::ProviderShmFile::ReadMetadata(const std::string &path, uint64_t maxSize) noexcept
+{
+    struct stat info {};
+    if (fstat(fd, &info) != 0) {
+        BM_LOG_ERROR("cannot stat provider shm " << path << " errno=" << errno);
+        close(std::exchange(fd, -1));
+        return BM_ERROR;
+    }
+    mapSize = std::min(static_cast<uint64_t>(info.st_size), maxSize);
+    dev = info.st_dev;
+    ino = info.st_ino;
+    return BM_OK;
+}
+```
+
+**新 HostShm 打开并缓存 fd**　[hybm_host_shm_segment.cpp L380–409](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L380)
+
+```cpp
+int HybmHostShmSegment::OpenImportedShmFd(uint32_t rankId) noexcept
+{
+    auto fdIt = importedShmFds_.find(rankId);
+    if (fdIt != importedShmFds_.end()) {
+        return fdIt->second;
+    }
+    bool remoteUseHugetlbfs = useHugetlbfs_;
+    bool remoteUseMemfd = false;
+    int32_t remotePid = 0;
+    int32_t remoteFd = -1;
+    auto flagIt = importedSources_.find(rankId);
+    if (flagIt != importedSources_.end()) {
+        remoteUseHugetlbfs = flagIt->second.useHugetlbfs;
+        remoteUseMemfd = flagIt->second.useMemfd;
+        remotePid = flagIt->second.pid;
+        remoteFd = flagIt->second.fd;
+    }
+    // memfd 无文件系统路径，经 /proc/<pid>/fd/<fd> 打开对端的 memfd 引用同一块共享大页内存
+    std::string shmPath;
+    if (remoteUseMemfd && remotePid > 0 && remoteFd >= 0) {
+        shmPath = HostShmPool::MemfdPath(remotePid, remoteFd);
+    } else {
+        shmPath = GetShmFilePath(rankId, remoteUseHugetlbfs);
+    }
+    int fd = HostShmPool::OpenPeer(shmPath, rankId);
+    if (fd >= 0) {
+        importedShmFds_[rankId] = fd;
+    }
+    return fd;
+}
+```
+
+</details>
+
+**按一次失败推演。** 假设每次 `open` 都返回 `ENOENT`。旧 HostShm 虽然在文件顶部定义了 `50U`，循环实际使用函数内的 `extendedRetryTimes = 100U`。不要把这次修改讲成 50 次增加到 100 次。
+
+| 行为 | 旧 ConnBased 的 memfd | 旧 HostShm | 新 OpenPeer |
+| --- | --- | --- | --- |
+| 最多调用 open | 100 次 | 100 次 | 100 次 |
+| 连续 ENOENT 的等待 | 99 次 usleep | 100 次 sleep_for | 99 次 usleep |
+| 按 10 ms 计算的名义等待，不计系统调用和调度 | 990 ms | 1000 ms | 990 ms |
+| 其他错误，如 EACCES | 立即失败 | 立即失败 | 立即失败 |
+| 成功以后 | fstat，取 mapSize、dev、ino | 按 rank 缓存 fd | 返回 fd，左边的动作由调用方完成 |
+
+**结论 · HostShm 的等待行为有小改动。** `i + 1 == attempts` 成立时提前跳出，省去最后一次无意义的等待。旧 HostShm 调用 `open` 多传的文件权限参数在这里没有创建文件时用不到。ConnBased 的原错误日志有 PID 命名空间和用户身份提示，公共错误日志只保留路径、rank 和错误信息。新 `ReadMetadata` 在 `fstat` 失败时关闭 fd 并将成员重置为 −1。
+
+**别把另一种重试算进来。** [ConnBased 打开具名池](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L879) 仍然在两个目录之间查找，最多 50 轮，轮间 2 秒。它还要处理文件存在但大小暂时为 0 的情况。HostShm 的具名文件和 memfd 都能走 `OpenPeer`。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-4)
+
+<a id="shm-pool-4"></a>
+
+#### 4 · CreateFile 同名文件已经存在，能直接删吗？
+
+不能直接删。旧进程可能还持有池文件的锁。先用 `O_CREAT | O_EXCL` 尝试独占创建，若同名文件已存在，再打开旧文件并尝试获取非阻塞排他锁。拿不到锁就失败，拿到才能删除旧路径并再创建一次。
+
+旧 HostShm 的建池代码跨越第 4、5、6、7 节。下面按职责给出连续代码段，需要从函数签名一直看到最后一个大括号时，跳到[建池入口全文](#shm-pool-callers)。
+
+<details>
+<summary>展开旧 ConnBased · 创建加锁、清理残留、目录锁三个完整函数</summary>
+
+**旧文件创建和加锁**　[hybm_conn_based_provider.cpp L683–700](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L683)
+
+```cpp
+Result HybmConnBasedSegment::OpenAndLockLocalShm(const std::string &shmPath, int &fd) noexcept
+{
+    fd = open(shmPath.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        if (errno == EEXIST) {
+            return BM_NOT_INITIALIZED;
+        }
+        BM_LOG_ERROR("Failed to create provider shm " << shmPath << " error:" << errno << " " << SafeStrError(errno));
+        return BM_ERROR;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        BM_LOG_ERROR("Failed to lock provider shm " << shmPath << " error:" << errno << " " << SafeStrError(errno));
+        close(fd);
+        fd = -1;
+        return BM_ERROR;
+    }
+    return BM_OK;
+}
+```
+
+**旧残留清理**　[hybm_conn_based_provider.cpp L702–724](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L702)
+
+```cpp
+bool HybmConnBasedSegment::CleanupStaleLocalShm(const std::string &shmPath) noexcept
+{
+    int staleFd = open(shmPath.c_str(), O_RDWR);
+    if (staleFd < 0) {
+        if (errno == ENOENT) {
+            return true;
+        }
+        BM_LOG_ERROR("Failed to open existing provider shm " << shmPath << " error:" << errno);
+        return false;
+    }
+    if (flock(staleFd, LOCK_EX | LOCK_NB) != 0) {
+        close(staleFd);
+        BM_LOG_ERROR("Provider shm " << shmPath << " is in use, error:" << errno);
+        return false;
+    }
+    if (unlink(shmPath.c_str()) != 0 && errno != ENOENT) {
+        close(staleFd);
+        BM_LOG_ERROR("Failed to cleanup stale provider shm " << shmPath << " error:" << errno);
+        return false;
+    }
+    close(staleFd);
+    return true;
+}
+```
+
+**旧目录锁与创建重试**　[hybm_conn_based_provider.cpp L769–791](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L769)
+
+```cpp
+Result HybmConnBasedSegment::AcquireProviderShm(const std::string &shmPath) noexcept
+{
+    // Serialize creation and stale-file takeover before the new inode has its own lock.
+    const char *dir = useHugetlbfs_ ? HOST_PROVIDER_HUGEPAGE_DIR : HOST_PROVIDER_FALLBACK_DIR;
+    const int dirFd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirFd < 0) {
+        BM_LOG_ERROR("Failed to open provider shm directory " << dir << ", errno:" << errno);
+        return BM_ERROR;
+    }
+    auto guard = make_scope_guard(dirFd, [](int fd) { close(fd); });
+    if (flock(dirFd, LOCK_EX) != 0) {
+        BM_LOG_ERROR("Failed to lock provider shm directory " << dir << ", errno:" << errno);
+        return BM_ERROR;
+    }
+    auto ret = OpenAndLockLocalShm(shmPath, localShmFd_);
+    if (ret != BM_NOT_INITIALIZED) {
+        return ret;
+    }
+    if (!CleanupStaleLocalShm(shmPath)) {
+        return BM_ERROR;
+    }
+    return OpenAndLockLocalShm(shmPath, localShmFd_);
+}
+```
+
+</details>
+
+<details>
+<summary>展开旧 HostShm · MapLocalShm 从选择目录到成功持锁的完整分支</summary>
+
+**旧 HostShm 使用局部 lambda 加锁**　[hybm_host_shm_segment.cpp L401–450](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L401)
+
+```cpp
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    auto shmPath = GetShmFilePath(options_.rankId);
+    BM_LOG_INFO("MapLocalShm start: rankId=" << options_.rankId << " size=" << options_.size
+                                             << " useHugetlbfs=" << useHugetlbfs_ << " shmPath=" << shmPath);
+    auto openAndLockLocalShm = [&shmPath]() noexcept -> int {
+        int shmFd = open(shmPath.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+        if (shmFd < 0) {
+            return -1;
+        }
+        if (flock(shmFd, LOCK_EX | LOCK_NB) != 0) {
+            auto lockErr = errno;
+            close(shmFd);
+            errno = lockErr;
+            return -1;
+        }
+        return shmFd;
+    };
+
+    localShmFd_ = openAndLockLocalShm();
+    if (localShmFd_ < 0 && errno == EEXIST) {
+        BM_LOG_INFO("Local shm file already exists, trying cleanup: " << shmPath);
+        int staleShmFd = open(shmPath.c_str(), O_RDWR);
+        if (staleShmFd < 0) {
+            BM_LOG_ERROR("Failed to open existing shm file " << shmPath << " error:" << errno << " "
+                                                             << SafeStrError(errno));
+            return BM_ERROR;
+        }
+        if (flock(staleShmFd, LOCK_EX | LOCK_NB) != 0) {
+            auto lockErr = errno;
+            close(staleShmFd);
+            BM_LOG_ERROR("Local shm file is already in use " << shmPath << " error:" << lockErr << " "
+                                                             << SafeStrError(lockErr));
+            return BM_ERROR;
+        }
+        if (unlink(shmPath.c_str()) != 0) {
+            auto unlinkErr = errno;
+            close(staleShmFd);
+            BM_LOG_ERROR("Failed to cleanup stale shm file " << shmPath << " error:" << unlinkErr << " "
+                                                             << SafeStrError(unlinkErr));
+            return BM_ERROR;
+        }
+        close(staleShmFd);
+        localShmFd_ = openAndLockLocalShm();
+    }
+    if (localShmFd_ < 0) {
+        BM_LOG_ERROR("Failed to open local shm file " << shmPath << " size:" << options_.size << " error:" << errno
+                                                      << " " << SafeStrError(errno));
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("Local shm file opened and locked: " << shmPath << " fd=" << localShmFd_);
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L160–192](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L160)
+
+```cpp
+int HostShmPool::CreateFile(const std::string &path, bool allowMissing) noexcept
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        int fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+        if (fd >= 0) {
+            if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+                return fd;
+            }
+            BM_LOG_ERROR("cannot lock new shared pool " << path << " errno=" << errno);
+            close(fd);
+            return -1;
+        }
+        if (errno != EEXIST || attempt != 0) {
+            BM_LOG_ERROR("cannot create shared pool " << path << " errno=" << errno);
+            return -1;
+        }
+        fd = open(path.c_str(), O_RDWR);
+        if (fd < 0) {
+            if (allowMissing && errno == ENOENT) {
+                continue;
+            }
+            BM_LOG_ERROR("cannot open existing shared pool " << path << " errno=" << errno);
+            return -1;
+        }
+        if (flock(fd, LOCK_EX | LOCK_NB) != 0 || (unlink(path.c_str()) != 0 && !(allowMissing && errno == ENOENT))) {
+            BM_LOG_ERROR("cannot reclaim shared pool " << path << " errno=" << errno);
+            close(fd);
+            return -1;
+        }
+        close(fd);
+    }
+    return -1;
+}
+```
+
+<details>
+<summary>展开新调用方 · 为什么同一个函数传 true 和 false</summary>
+
+**新 ConnBased 仍然先拿目录锁**　[hybm_conn_based_segment.cpp L1264–1280](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1264)
+
+```cpp
+Result HybmConnBasedSegment::AcquireProviderShm(const std::string &shmPath) noexcept
+{
+    // Serialize creation and stale-file takeover before the new inode has its own lock.
+    const char *dir = HostShmPool::Directory(useHugetlbfs_);
+    const int dirFd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirFd < 0) {
+        BM_LOG_ERROR("Failed to open provider shm directory " << dir << ", errno:" << errno);
+        return BM_ERROR;
+    }
+    auto guard = make_scope_guard(dirFd, [](int fd) { close(fd); });
+    if (flock(dirFd, LOCK_EX) != 0) {
+        BM_LOG_ERROR("Failed to lock provider shm directory " << dir << ", errno:" << errno);
+        return BM_ERROR;
+    }
+    localShmFd_ = HostShmPool::CreateFile(shmPath, true);
+    return localShmFd_ < 0 ? BM_ERROR : BM_OK;
+}
+```
+
+**新 HostShm 直接调用 CreateFile**　[hybm_host_shm_segment.cpp L348–364](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L348)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        return BM_OK;
+    }
+    const auto name = "memfabric_hybrid_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, false);
+    useMemfd_ = localShmFd_ >= 0;
+    if (useMemfd_) {
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    const auto path = GetShmFilePath(options_.rankId);
+    localShmFd_ = HostShmPool::CreateFile(path, false);
+    return HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, true, false) ? BM_OK : BM_ERROR;
+}
+```
+
+</details>
+
+**读这段代码要看两把锁。** Provider 在 `AcquireProviderShm` 里先拿目录锁，串行处理创建和残留文件接管，函数退出时作用域保护对象关闭目录 fd。`CreateFile` 内部拿的是池文件锁，成功后带着锁返回打开的 fd。HostShm 只使用后者。两种锁的生命周期没有合并。
+
+| 遇到的情况 | ConnBased 传 true | HostShm 传 false |
+| --- | --- | --- |
+| 新文件创建成功且加锁成功 | 返回 fd | 返回 fd |
+| 旧文件还在使用，拿不到锁 | 失败，保留旧路径 | 失败，保留旧路径 |
+| 打开旧文件时它已消失，报 ENOENT | 进入第二轮创建 | 失败 |
+| 锁住旧文件后 unlink 报 ENOENT | 关闭旧 fd，再创建 | 关闭旧 fd，失败 |
+| 第二轮创建还是 EEXIST | 失败，不再接管 | 失败，不再接管 |
+
+**结论 · 把两套流程改写成一次循环，保留原有差别。** `allowMissing` 只决定清理旧路径时是否容忍文件已消失。`flock(...) != 0 || ...` 依靠短路求值保证拿锁失败时不会执行 `unlink`。原先 ConnBased 用 `BM_NOT_INITIALIZED` 表示首次创建碰到同名文件，现在由循环内部处理，对外返回 fd 或 −1。旧 HostShm 在新文件加锁失败时保存并恢复 errno，新代码在关闭前记日志，没有再恢复 errno。清理旧文件时的锁失败和删除失败也合并成同一条日志。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-5)
+
+<a id="shm-pool-5"></a>
+
+#### 5 · MapFile 两边为什么要保留两种文件分配方式？
+
+上一步已经拿到打开并加锁的文件。还要先设置文件空间，再把它映射到本进程预留的地址 `base`。`ftruncate` 设置文件长度，`fallocate` 请求为文件区间预分配空间。即使两个调用都成功，也不能把二者当成同一种分配操作。
+
+<details>
+<summary>展开旧 ConnBased · MapProviderShm 从具名文件回退到建池完成</summary>
+
+**旧 Provider 用 ftruncate，允许交错映射**　[hybm_conn_based_provider.cpp L830–862](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L830)
+
+```cpp
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    auto shmPath = GetProviderShmFilePath(useHugetlbfs_);
+    BM_LOG_INFO("provider shm path=" << shmPath << " identity=" << selfIdentity_ << " stage=create");
+    auto ret = AcquireProviderShm(shmPath);
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("Failed to open provider shm " << shmPath << " error:" << errno);
+        return ret;
+    }
+    if (ftruncate(localShmFd_, static_cast<off_t>(options_.size)) != 0) {
+        BM_LOG_ERROR("Failed to truncate provider shm " << shmPath << " size:" << options_.size << " error:" << errno);
+        (void)unlink(shmPath.c_str());
+        close(localShmFd_);
+        localShmFd_ = -1;
+        return BM_ERROR;
+    }
+    void *mapped = interleave ? MapInterleavedProviderShm(localVirtualBase_, options_.size, localShmFd_)
+                              : mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE,
+                                     MAP_FIXED | MAP_SHARED | MAP_POPULATE, localShmFd_, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_ERROR("Failed to mmap provider shm "
+                     << shmPath << " addr:" << reinterpret_cast<void *>(localVirtualBase_) << " size:" << options_.size
+                     << " error:" << errno);
+        (void)unlink(shmPath.c_str());
+        close(localShmFd_);
+        localShmFd_ = -1;
+        return BM_ERROR;
+    }
+    localShmBase_ = reinterpret_cast<uint8_t *>(mapped);
+    localShmSize_ = options_.size;
+    BM_LOG_INFO("provider shm mapped: path=" << shmPath << " va=" << mapped << " size=" << options_.size
+                                             << " useHugetlbfs=" << useHugetlbfs_);
+    return BM_OK;
+}
+```
+
+</details>
+
+<details>
+<summary>展开旧 HostShm · MapLocalShm 从分配空间到建池完成</summary>
+
+**旧 HostShm 用 fallocate 和普通映射**　[hybm_host_shm_segment.cpp L451–475](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L451)
+
+```cpp
+    if (fallocate(localShmFd_, 0, 0, static_cast<off_t>(options_.size)) != 0) {
+        BM_LOG_ERROR("Failed to allocate local shm file " << shmPath << " size:" << options_.size << " error:" << errno
+                                                          << " " << SafeStrError(errno));
+        close(localShmFd_);
+        localShmFd_ = -1;
+        (void)unlink(shmPath.c_str());
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("Local shm file allocated: " << shmPath << " size=" << options_.size);
+    void *mapped = mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE,
+                        localShmFd_, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_ERROR("Failed to mmap local shm file " << shmPath << " addr:" << static_cast<void *>(localVirtualBase_)
+                                                      << " size:" << options_.size << " ret:" << mapped
+                                                      << " error:" << errno << " " << SafeStrError(errno));
+        close(localShmFd_);
+        localShmFd_ = -1;
+        (void)unlink(shmPath.c_str());
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("MapLocalShm success: rankId=" << options_.rankId << " addr=" << static_cast<void *>(localVirtualBase_)
+                                               << " size=" << options_.size << " useHugetlbfs=" << useHugetlbfs_
+                                               << " fd=" << localShmFd_);
+    return BM_OK;
+}
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L194–211](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L194)
+
+```cpp
+bool HostShmPool::MapFile(const std::string &path, void *base, uint64_t size, int &fd, bool preallocate,
+                          bool interleave) noexcept
+{
+    if (fd < 0) {
+        return false;
+    }
+    const auto length = static_cast<off_t>(size);
+    const int ret = preallocate ? fallocate(fd, 0, 0, length) : ftruncate(fd, length);
+    if (ret == 0 && Map(base, size, fd, interleave) == base) {
+        return true;
+    }
+    BM_LOG_ERROR("cannot " << (ret == 0 ? "map" : "allocate") << " shared pool " << path << " size=" << size
+                           << " errno=" << errno);
+    (void)unlink(path.c_str());
+    close(fd);
+    fd = -1;
+    return false;
+}
+```
+
+<details>
+<summary>展开新调用方 · 直接对照最后两个布尔实参</summary>
+
+**新 ConnBased 的完整建池入口**　[hybm_conn_based_segment.cpp L1282–1304](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282)
+
+```cpp
+Result HybmConnBasedSegment::MapProviderShm() noexcept
+{
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+    const auto name = "memfabric_hybrid_provider_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, interleave);
+    if (localShmFd_ >= 0) {
+        useHugetlbfs_ = true;
+        providerShmPid_ = getpid();
+        providerShmMode_ = ProviderShmMode::MEMFD;
+    } else {
+        useHugetlbfs_ = TryHugetlbfsAvailable();
+        const auto path = GetProviderShmFilePath(useHugetlbfs_);
+        if (AcquireProviderShm(path) != BM_OK ||
+            !HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, false, interleave)) {
+            return BM_ERROR;
+        }
+        BM_LOG_INFO("provider shm mapped: path=" << path << " size=" << options_.size);
+    }
+    localShmBase_ = localVirtualBase_;
+    localShmSize_ = options_.size;
+    return BM_OK;
+}
+```
+
+**新 HostShm 的完整建池入口**　[hybm_host_shm_segment.cpp L348–364](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L348)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        return BM_OK;
+    }
+    const auto name = "memfabric_hybrid_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, false);
+    useMemfd_ = localShmFd_ >= 0;
+    if (useMemfd_) {
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    const auto path = GetShmFilePath(options_.rankId);
+    localShmFd_ = HostShmPool::CreateFile(path, false);
+    return HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, true, false) ? BM_OK : BM_ERROR;
+}
+```
+
+</details>
+
+| 调用方 | preallocate | interleave | 失败后先做什么 |
+| --- | --- | --- | --- |
+| ConnBased | false，调用 ftruncate | 由 Device RDMA 和性能模式决定 | 原来和现在都是 unlink → close → fd = −1 |
+| HostShm | true，调用 fallocate | false | 原来 close → fd = −1 → unlink，现在 unlink → close → fd = −1 |
+
+**结论 · 分配方式保留，HostShm 的失败清理顺序改变。** 以分配失败为例，旧 HostShm 先关闭 fd，释放文件锁，再删除路径。现在先尝试删除路径，随后关闭仍持锁的 fd。两种方式最终都尝试清理文件，其他进程能观察到的顺序不同。这个差异在映射失败时也成立。
+
+`fd` 按引用传入，所以失败时调用者的 `localShmFd_` 一起变成 −1。若传入的 fd 已经小于 0，直接返回 false，不再尝试删路径。旧代码显式判断 `mapped == MAP_FAILED || mapped != base`，新代码以 `Map(...) == base` 为成功条件。在这里 `base` 是有效的预留地址，映射失败不能通过检查。旧 HostShm 和 Provider 的多条成功日志也被精简。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-6)
+
+<a id="shm-pool-6"></a>
+
+#### 6 · TryMapMemfd 谁决定回退，谁负责保存状态？
+
+实际建池先执行这一节。成功时已经完成映射，后面的 `CreateFile` 和 `MapFile` 都不会执行。只有开关关闭、创建失败或映射失败，调用者才进入具名文件路径。
+
+<details>
+<summary>展开旧 ConnBased · MapProviderShm 开关与 CreateProviderMemfd 完整函数</summary>
+
+**旧入口判断开关和 NUMA 条件**　[hybm_conn_based_provider.cpp L820–829](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L820)
+
+```cpp
+Result HybmConnBasedSegment::MapProviderShm() noexcept
+{
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+    // memfd 开关只在首次建池时解析一次；memfd 路径任何失败都回退文件方式，并留下可定位的日志。
+    if (MfEnvUtil::GetOptionalUintOrDefault(env::MF_HOST_SHM_USE_MEMFD, 1u) == 1u) {
+        if (CreateProviderMemfd(interleave) == BM_OK) {
+            return BM_OK;
+        }
+    }
+```
+
+**旧 Provider 创建、映射并保存成员**　[hybm_conn_based_provider.cpp L793–818](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L793)
+
+```cpp
+Result HybmConnBasedSegment::CreateProviderMemfd(bool interleave) noexcept
+{
+    const auto name = "memfabric_hybrid_provider_" + std::to_string(options_.rankId);
+    const int fd = CreateHugeMemfd(name.c_str(), options_.size);
+    if (fd < 0) {
+        return BM_ERROR;
+    }
+    void *mapped = interleave ? MapInterleavedProviderShm(localVirtualBase_, options_.size, fd)
+                              : mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE,
+                                     MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_WARN("Failed to mmap provider memfd " << name << " addr:" << reinterpret_cast<void *>(localVirtualBase_)
+                                                     << " size:" << options_.size << " error:" << errno);
+        close(fd);
+        return BM_ERROR;
+    }
+    localShmFd_ = fd;
+    localShmBase_ = reinterpret_cast<uint8_t *>(mapped);
+    localShmSize_ = options_.size;
+    useHugetlbfs_ = true;
+    providerShmPid_ = static_cast<int>(getpid());
+    providerShmMode_ = ProviderShmMode::MEMFD;
+    BM_LOG_INFO("provider memfd mapped: name=" << name << " va=" << mapped << " size=" << options_.size
+                                               << " pid=" << providerShmPid_ << " fd=" << fd);
+    return BM_OK;
+}
+```
+
+</details>
+
+<details>
+<summary>展开旧 HostShm · MapLocalShm 开关与 TryMapLocalMemfdHuge 完整函数</summary>
+
+**旧入口判断大小、开关和状态**　[hybm_host_shm_segment.cpp L389–400](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L389)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        BM_LOG_INFO("MapLocalShm success: rankId=" << options_.rankId << " size=" << options_.size << " skip it");
+        return BM_OK;
+    }
+    if (MfEnvUtil::GetOptionalUintOrDefault(env::MF_HOST_SHM_USE_MEMFD, 1u) == 1u && TryMapLocalMemfdHuge()) {
+        useMemfd_ = true;
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useMemfd_ = false;
+```
+
+**旧 HostShm 创建、映射并保存 fd**　[hybm_host_shm_segment.cpp L364–387](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L364)
+
+```cpp
+bool HybmHostShmSegment::TryMapLocalMemfdHuge() noexcept
+{
+    auto name = "memfabric_hybrid_" + std::to_string(options_.rankId);
+    int fd = CreateHugeMemfd(name.c_str(), options_.size);
+    if (fd < 0) {
+        return false;
+    }
+    // memfd 为匿名文件，不存在具名冲突，无需 flock；MAP_POPULATE 触发大页分配，
+    // 大页池不足时 mmap 失败并回退到文件方式
+    void *mapped =
+        mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_WARN("Failed to mmap memfd hugepage addr: "
+                    << static_cast<void *>(localVirtualBase_) << " size: " << options_.size << " ret: " << mapped
+                    << " error: " << errno << " " << SafeStrError(errno) << ", fallback to file-based shm");
+        close(fd);
+        return false;
+    }
+    localShmFd_ = fd;
+    BM_LOG_INFO("MapLocalShm success via memfd hugepage: rankId=" << options_.rankId
+                                                                  << " addr=" << static_cast<void *>(localVirtualBase_)
+                                                                  << " size=" << options_.size << " fd=" << fd);
+    return true;
+}
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L213–228](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213)
+
+```cpp
+int HostShmPool::TryMapMemfd(const std::string &name, void *base, uint64_t size, bool interleave) noexcept
+{
+    if (MfEnvUtil::GetOptionalUintOrDefault(env::MF_HOST_SHM_USE_MEMFD, 1u) != 1u) {
+        return -1;
+    }
+    int fd = CreateHugeMemfd(name.c_str(), size);
+    if (fd < 0) {
+        return -1;
+    }
+    if (Map(base, size, fd, interleave) != base) {
+        BM_LOG_WARN("cannot map memfd " << name << " size=" << size << " errno=" << errno << ", falling back to file");
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+```
+
+<details>
+<summary>展开原有基础函数和两个新调用方 · 查清 ftruncate、PID 和状态写到了哪里</summary>
+
+**CreateHugeMemfd 原本就在 util 中，函数体未变**　[hybm_host_shm_util.cpp L112–129](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L112)
+
+```cpp
+int CreateHugeMemfd(const char *name, uint64_t size) noexcept
+{
+    const int fd = MemfdCreate(name, MFD_HUGETLB);
+    if (fd < 0) {
+        BM_LOG_WARN("memfd_create(MFD_HUGETLB) failed, name:" << name << " error:" << errno << " "
+                                                              << SafeStrError(errno) << ", fallback to file-based shm");
+        return -1;
+    }
+    if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
+        const int err = errno;
+        BM_LOG_WARN("Failed to truncate memfd hugepage size:" << size << " name:" << name << " error:" << errno << " "
+                                                              << SafeStrError(errno) << ", fallback to file-based shm");
+        close(fd);
+        errno = err;
+        return -1;
+    }
+    return fd;
+}
+```
+
+**新 Provider 保存 PID、模式和池范围**　[hybm_conn_based_segment.cpp L1282–1304](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282)
+
+```cpp
+Result HybmConnBasedSegment::MapProviderShm() noexcept
+{
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+    const auto name = "memfabric_hybrid_provider_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, interleave);
+    if (localShmFd_ >= 0) {
+        useHugetlbfs_ = true;
+        providerShmPid_ = getpid();
+        providerShmMode_ = ProviderShmMode::MEMFD;
+    } else {
+        useHugetlbfs_ = TryHugetlbfsAvailable();
+        const auto path = GetProviderShmFilePath(useHugetlbfs_);
+        if (AcquireProviderShm(path) != BM_OK ||
+            !HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, false, interleave)) {
+            return BM_ERROR;
+        }
+        BM_LOG_INFO("provider shm mapped: path=" << path << " size=" << options_.size);
+    }
+    localShmBase_ = localVirtualBase_;
+    localShmSize_ = options_.size;
+    return BM_OK;
+}
+```
+
+**新 HostShm 保存 useMemfd_ 和 useHugetlbfs_**　[hybm_host_shm_segment.cpp L348–364](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L348)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        return BM_OK;
+    }
+    const auto name = "memfabric_hybrid_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, false);
+    useMemfd_ = localShmFd_ >= 0;
+    if (useMemfd_) {
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    const auto path = GetShmFilePath(options_.rankId);
+    localShmFd_ = HostShmPool::CreateFile(path, false);
+    return HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, true, false) ? BM_OK : BM_ERROR;
+}
+```
+
+</details>
+
+| 动作 | 修改前 | 修改后 |
+| --- | --- | --- |
+| 读取 MF_HOST_SHM_USE_MEMFD，默认 1 | 两个调用方分别判断 | TryMapMemfd 统一判断，只有 1 才尝试 |
+| 创建大页 memfd，设置大小 | CreateHugeMemfd | 仍用 CreateHugeMemfd |
+| 映射失败 | 关闭 fd，旧函数返回 BM_ERROR 或 false | 关闭 fd，返回 −1 |
+| 映射成功 | 旧函数直接写 localShmFd_ | 返回 fd，由调用方接收，0 也是有效 fd |
+| Provider 状态 | CreateProviderMemfd 写 PID、MEMFD 模式、基址和大小 | MapProviderShm 成功分支写 PID、模式，两个成功分支在末尾统一写基址和大小 |
+| HostShm 状态 | TryMapLocalMemfdHuge 与 MapLocalShm 分开设置 | MapLocalShm 用 fd ≥ 0 得到 useMemfd_，成功时把 useHugetlbfs_ 设为 true |
+
+**结论 · 接口和状态写入位置改变，回退条件保留。** 开关关闭时，新调用方仍先构造名字，再进入公共函数返回 −1。旧版在检查开关之后才构造名字。`TryMapMemfd` 自己不创建具名文件。看到 −1 只能说明没走通 memfd，能否建池还要看调用者接下来的操作。
+
+[回到七个函数的对照表](#shm-pool)　·　[下一个函数](#shm-pool-7)
+
+<a id="shm-pool-7"></a>
+
+#### 7 · Map 是把 Provider 的 NUMA 规则带给了 HostShm 吗？
+
+HostShm 传入 `false`，第一处分支直接执行普通 `mmap`。只有 Provider 使用 Device RDMA 且没有设置性能模式标志时，才请求 NUMA 交错。这里的交错指让分配请求按允许的 NUMA 节点分布。是否真的切换策略还取决于线程当前策略和系统调用结果。
+
+<details>
+<summary>展开旧 ConnBased · 两处映射选择和完整 MapInterleavedProviderShm</summary>
+
+**旧 Provider 的启用条件**　[hybm_conn_based_provider.cpp L822–823](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L822)
+
+```cpp
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+```
+
+**旧 memfd 路径**　[hybm_conn_based_provider.cpp L800–802](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L800)
+
+```cpp
+    void *mapped = interleave ? MapInterleavedProviderShm(localVirtualBase_, options_.size, fd)
+                              : mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE,
+                                     MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+```
+
+**旧具名文件路径**　[hybm_conn_based_provider.cpp L845–847](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L845)
+
+```cpp
+    void *mapped = interleave ? MapInterleavedProviderShm(localVirtualBase_, options_.size, localShmFd_)
+                              : mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE,
+                                     MAP_FIXED | MAP_SHARED | MAP_POPULATE, localShmFd_, 0);
+```
+
+**旧 NUMA 交错映射**　[hybm_conn_based_provider.cpp L727–766](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L727)
+
+```cpp
+void *MapInterleavedProviderShm(void *base, uint64_t size, int fd) noexcept
+{
+    const auto mapMemory = [base, size, fd]() {
+        return mmap(base, size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+    };
+    int policy = MPOL_DEFAULT;
+    if (syscall(SYS_get_mempolicy, &policy, nullptr, 0, nullptr, 0) != 0) {
+        BM_LOG_WARN("Provider NUMA policy query failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    if (policy != MPOL_DEFAULT) {
+        return mapMemory();
+    }
+    constexpr size_t maxNodes = 1024;
+    std::array<unsigned long, maxNodes / (8 * sizeof(unsigned long))> nodes{};
+    if (syscall(SYS_get_mempolicy, nullptr, nodes.data(), maxNodes, nullptr, MPOL_F_MEMS_ALLOWED) != 0) {
+        BM_LOG_WARN("Provider allowed NUMA nodes query failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    if (syscall(SYS_set_mempolicy, MPOL_INTERLEAVE, nodes.data(), maxNodes) != 0) {
+        BM_LOG_WARN("Provider NUMA interleave request failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    void *mapped = mapMemory();
+    const int mapError = errno;
+    if (syscall(SYS_set_mempolicy, MPOL_DEFAULT, nullptr, 0) != 0) {
+        const int restoreError = errno;
+        BM_LOG_ERROR("Restore provider thread NUMA policy failed, addr:" << mapped << ", size:" << size
+                                                                         << ", errno:" << restoreError);
+        if (mapped != MAP_FAILED && munmap(mapped, size) != 0) {
+            BM_LOG_ERROR("Unmap provider memory after NUMA policy failure failed, addr:" << mapped << ", size:" << size
+                                                                                         << ", errno:" << errno);
+        }
+        errno = restoreError;
+        return MAP_FAILED;
+    }
+    BM_LOG_INFO("Requested provider pool NUMA interleave, size:" << size << ", restored thread policy to default");
+    errno = mapError;
+    return mapped;
+}
+```
+
+</details>
+
+<details>
+<summary>展开旧 HostShm · memfd 与具名文件的普通映射</summary>
+
+**旧匿名池映射**　[hybm_host_shm_segment.cpp L373–374](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L373)
+
+```cpp
+    void *mapped =
+        mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+```
+
+**旧具名池映射**　[hybm_host_shm_segment.cpp L460–461](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L460)
+
+```cpp
+    void *mapped = mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE,
+                        localShmFd_, 0);
+```
+
+</details>
+
+**新公共函数**　[hybm_host_shm_util.cpp L230–272](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L230)
+
+```cpp
+void *HostShmPool::Map(void *base, uint64_t size, int fd, bool interleave) noexcept
+{
+    const auto mapMemory = [base, size, fd]() {
+        return mmap(base, size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0);
+    };
+    if (!interleave) {
+        return mapMemory();
+    }
+    int policy = MPOL_DEFAULT;
+    if (syscall(SYS_get_mempolicy, &policy, nullptr, 0, nullptr, 0) != 0) {
+        BM_LOG_WARN("Shared pool NUMA policy query failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    if (policy != MPOL_DEFAULT) {
+        return mapMemory();
+    }
+    constexpr size_t maxNodes = 1024;
+    std::array<unsigned long, maxNodes / (8 * sizeof(unsigned long))> nodes{};
+    if (syscall(SYS_get_mempolicy, nullptr, nodes.data(), maxNodes, nullptr, MPOL_F_MEMS_ALLOWED) != 0) {
+        BM_LOG_WARN("Shared pool allowed NUMA nodes query failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    if (syscall(SYS_set_mempolicy, MPOL_INTERLEAVE, nodes.data(), maxNodes) != 0) {
+        BM_LOG_WARN("Shared pool NUMA interleave request failed, errno:" << errno << ", size:" << size);
+        return mapMemory();
+    }
+    void *mapped = mapMemory();
+    const int mapError = errno;
+    if (syscall(SYS_set_mempolicy, MPOL_DEFAULT, nullptr, 0) != 0) {
+        const int restoreError = errno;
+        BM_LOG_ERROR("Restore shared pool thread NUMA policy failed, addr:" << mapped << ", size:" << size
+                                                                            << ", errno:" << restoreError);
+        if (mapped != MAP_FAILED && munmap(mapped, size) != 0) {
+            BM_LOG_ERROR("Unmap shared pool memory after NUMA policy failure failed, addr:"
+                         << mapped << ", size:" << size << ", errno:" << errno);
+        }
+        errno = restoreError;
+        return MAP_FAILED;
+    }
+    BM_LOG_INFO("Requested shared pool NUMA interleave, size:" << size << ", restored thread policy to default");
+    errno = mapError;
+    return mapped;
+}
+```
+
+**逐条读返回路径。**
+
+1. `interleave == false`，直接映射，连当前 NUMA 策略都不查询。两边的普通映射仍使用 `MAP_FIXED | MAP_SHARED | MAP_POPULATE`，文件偏移为 0。
+2. 请求交错时，先查当前线程内存策略。如果查询失败或已有非默认策略，保留现状执行映射。
+3. 当前为默认策略时，获取允许使用的节点集合并尝试设置 `MPOL_INTERLEAVE`。这两步任一步失败，回到普通映射。
+4. 设置成功后执行映射，保存 errno，再尝试恢复默认策略。恢复成功时把映射时的 errno 放回去，返回映射结果。
+5. 恢复策略失败时，即使映射已经成功，也尝试 `munmap`，以恢复策略的错误码返回 `MAP_FAILED`。这一条旧实现就有。
+
+**结论 · NUMA 核心分支等价。** 旧 ConnBased 在两处调用点用三元表达式选择普通映射或交错映射。新实现把选择放进 `Map` 的开头，日志从 Provider 改为 Shared pool。HostShm 两种建池方式都传 false。
+
+**只抽取本地建池映射。** 对端导入仍有独立的映射。看 [ConnBased 的 Proxy 映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1141) 和 [HostShm 的导入映射](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L434)，两处都没有 `MAP_POPULATE`，HostShm 还要使用 `im.mappingOffset`。所以不能把这个改动讲成“以后所有 mmap 都走 HostShmPool”。
+
+<a id="shm-pool-callers"></a>
+
+#### 把七个函数放回两个建池入口
+
+读下面两组完整函数时，只盯住三个变量。`localShmFd_` 保存本进程的文件描述符，`localVirtualBase_` 指向预留地址，`options_.size` 是要映射的池大小。先沿 memfd 成功走一次，再假设它失败，沿具名文件走一次。
+
+| 实参 | ConnBased Provider | HostShm |
+| --- | --- | --- |
+| CreateFile 的 allowMissing | true，外层先锁目录 | false |
+| MapFile 的 preallocate | false，ftruncate | true，fallocate |
+| TryMapMemfd 和 MapFile 的 interleave | Device RDMA 且未设性能模式标志时为 true | false |
+| 具名池文件名 | 节点身份哈希 | rankId |
+| memfd 调试名称 | memfabric_hybrid_provider_ 加 rankId | memfabric_hybrid_ 加 rankId |
+
+<details>
+<summary>对照 A · ConnBased 的 MapProviderShm，修改前后完整函数</summary>
+
+**修改前**　[hybm_conn_based_provider.cpp L820–862](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L820)
+
+```cpp
+Result HybmConnBasedSegment::MapProviderShm() noexcept
+{
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+    // memfd 开关只在首次建池时解析一次；memfd 路径任何失败都回退文件方式，并留下可定位的日志。
+    if (MfEnvUtil::GetOptionalUintOrDefault(env::MF_HOST_SHM_USE_MEMFD, 1u) == 1u) {
+        if (CreateProviderMemfd(interleave) == BM_OK) {
+            return BM_OK;
+        }
+    }
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    auto shmPath = GetProviderShmFilePath(useHugetlbfs_);
+    BM_LOG_INFO("provider shm path=" << shmPath << " identity=" << selfIdentity_ << " stage=create");
+    auto ret = AcquireProviderShm(shmPath);
+    if (ret != BM_OK) {
+        BM_LOG_ERROR("Failed to open provider shm " << shmPath << " error:" << errno);
+        return ret;
+    }
+    if (ftruncate(localShmFd_, static_cast<off_t>(options_.size)) != 0) {
+        BM_LOG_ERROR("Failed to truncate provider shm " << shmPath << " size:" << options_.size << " error:" << errno);
+        (void)unlink(shmPath.c_str());
+        close(localShmFd_);
+        localShmFd_ = -1;
+        return BM_ERROR;
+    }
+    void *mapped = interleave ? MapInterleavedProviderShm(localVirtualBase_, options_.size, localShmFd_)
+                              : mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE,
+                                     MAP_FIXED | MAP_SHARED | MAP_POPULATE, localShmFd_, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_ERROR("Failed to mmap provider shm "
+                     << shmPath << " addr:" << reinterpret_cast<void *>(localVirtualBase_) << " size:" << options_.size
+                     << " error:" << errno);
+        (void)unlink(shmPath.c_str());
+        close(localShmFd_);
+        localShmFd_ = -1;
+        return BM_ERROR;
+    }
+    localShmBase_ = reinterpret_cast<uint8_t *>(mapped);
+    localShmSize_ = options_.size;
+    BM_LOG_INFO("provider shm mapped: path=" << shmPath << " va=" << mapped << " size=" << options_.size
+                                             << " useHugetlbfs=" << useHugetlbfs_);
+    return BM_OK;
+}
+```
+
+**修改后**　[hybm_conn_based_segment.cpp L1282–1304](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282)
+
+```cpp
+Result HybmConnBasedSegment::MapProviderShm() noexcept
+{
+    const bool interleave = (options_.dataOpType & HYBM_DOP_TYPE_DEVICE_RDMA) != 0U &&
+                            (options_.flags & (1U << HYBM_PERFORMANCE_MODE_FLAG_INDEX)) == 0U;
+    const auto name = "memfabric_hybrid_provider_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, interleave);
+    if (localShmFd_ >= 0) {
+        useHugetlbfs_ = true;
+        providerShmPid_ = getpid();
+        providerShmMode_ = ProviderShmMode::MEMFD;
+    } else {
+        useHugetlbfs_ = TryHugetlbfsAvailable();
+        const auto path = GetProviderShmFilePath(useHugetlbfs_);
+        if (AcquireProviderShm(path) != BM_OK ||
+            !HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, false, interleave)) {
+            return BM_ERROR;
+        }
+        BM_LOG_INFO("provider shm mapped: path=" << path << " size=" << options_.size);
+    }
+    localShmBase_ = localVirtualBase_;
+    localShmSize_ = options_.size;
+    return BM_OK;
+}
+```
+
+</details>
+
+<details>
+<summary>对照 B · HostShm 的 MapLocalShm，修改前后完整函数</summary>
+
+**修改前**　[hybm_host_shm_segment.cpp L389–475](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L389)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        BM_LOG_INFO("MapLocalShm success: rankId=" << options_.rankId << " size=" << options_.size << " skip it");
+        return BM_OK;
+    }
+    if (MfEnvUtil::GetOptionalUintOrDefault(env::MF_HOST_SHM_USE_MEMFD, 1u) == 1u && TryMapLocalMemfdHuge()) {
+        useMemfd_ = true;
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useMemfd_ = false;
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    auto shmPath = GetShmFilePath(options_.rankId);
+    BM_LOG_INFO("MapLocalShm start: rankId=" << options_.rankId << " size=" << options_.size
+                                             << " useHugetlbfs=" << useHugetlbfs_ << " shmPath=" << shmPath);
+    auto openAndLockLocalShm = [&shmPath]() noexcept -> int {
+        int shmFd = open(shmPath.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+        if (shmFd < 0) {
+            return -1;
+        }
+        if (flock(shmFd, LOCK_EX | LOCK_NB) != 0) {
+            auto lockErr = errno;
+            close(shmFd);
+            errno = lockErr;
+            return -1;
+        }
+        return shmFd;
+    };
+
+    localShmFd_ = openAndLockLocalShm();
+    if (localShmFd_ < 0 && errno == EEXIST) {
+        BM_LOG_INFO("Local shm file already exists, trying cleanup: " << shmPath);
+        int staleShmFd = open(shmPath.c_str(), O_RDWR);
+        if (staleShmFd < 0) {
+            BM_LOG_ERROR("Failed to open existing shm file " << shmPath << " error:" << errno << " "
+                                                             << SafeStrError(errno));
+            return BM_ERROR;
+        }
+        if (flock(staleShmFd, LOCK_EX | LOCK_NB) != 0) {
+            auto lockErr = errno;
+            close(staleShmFd);
+            BM_LOG_ERROR("Local shm file is already in use " << shmPath << " error:" << lockErr << " "
+                                                             << SafeStrError(lockErr));
+            return BM_ERROR;
+        }
+        if (unlink(shmPath.c_str()) != 0) {
+            auto unlinkErr = errno;
+            close(staleShmFd);
+            BM_LOG_ERROR("Failed to cleanup stale shm file " << shmPath << " error:" << unlinkErr << " "
+                                                             << SafeStrError(unlinkErr));
+            return BM_ERROR;
+        }
+        close(staleShmFd);
+        localShmFd_ = openAndLockLocalShm();
+    }
+    if (localShmFd_ < 0) {
+        BM_LOG_ERROR("Failed to open local shm file " << shmPath << " size:" << options_.size << " error:" << errno
+                                                      << " " << SafeStrError(errno));
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("Local shm file opened and locked: " << shmPath << " fd=" << localShmFd_);
+    if (fallocate(localShmFd_, 0, 0, static_cast<off_t>(options_.size)) != 0) {
+        BM_LOG_ERROR("Failed to allocate local shm file " << shmPath << " size:" << options_.size << " error:" << errno
+                                                          << " " << SafeStrError(errno));
+        close(localShmFd_);
+        localShmFd_ = -1;
+        (void)unlink(shmPath.c_str());
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("Local shm file allocated: " << shmPath << " size=" << options_.size);
+    void *mapped = mmap(localVirtualBase_, options_.size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_POPULATE,
+                        localShmFd_, 0);
+    if (mapped == MAP_FAILED || mapped != localVirtualBase_) {
+        BM_LOG_ERROR("Failed to mmap local shm file " << shmPath << " addr:" << static_cast<void *>(localVirtualBase_)
+                                                      << " size:" << options_.size << " ret:" << mapped
+                                                      << " error:" << errno << " " << SafeStrError(errno));
+        close(localShmFd_);
+        localShmFd_ = -1;
+        (void)unlink(shmPath.c_str());
+        return BM_ERROR;
+    }
+    BM_LOG_INFO("MapLocalShm success: rankId=" << options_.rankId << " addr=" << static_cast<void *>(localVirtualBase_)
+                                               << " size=" << options_.size << " useHugetlbfs=" << useHugetlbfs_
+                                               << " fd=" << localShmFd_);
+    return BM_OK;
+}
+```
+
+**修改后**　[hybm_host_shm_segment.cpp L348–364](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_host_shm_segment.cpp#L348)
+
+```cpp
+Result HybmHostShmSegment::MapLocalShm() noexcept
+{
+    if (options_.size == 0) {
+        return BM_OK;
+    }
+    const auto name = "memfabric_hybrid_" + std::to_string(options_.rankId);
+    localShmFd_ = HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, false);
+    useMemfd_ = localShmFd_ >= 0;
+    if (useMemfd_) {
+        useHugetlbfs_ = true;
+        return BM_OK;
+    }
+    useHugetlbfs_ = TryHugetlbfsAvailable();
+    const auto path = GetShmFilePath(options_.rankId);
+    localShmFd_ = HostShmPool::CreateFile(path, false);
+    return HostShmPool::MapFile(path, localVirtualBase_, options_.size, localShmFd_, true, false) ? BM_OK : BM_ERROR;
+}
+```
+
+</details>
+
+<a id="shm-pool-moves"></a>
+
+#### 附查 · 删除的 Provider 文件里，30 个函数分别去了哪里？
+
+只看文件删除量容易高估改动。按旧文件顺序，7 个函数签名和函数体逐字相同，1 个只改签名，21 个经过改写、提取或合并，1 个仅在旧单测中直接调用的函数被删除。表中旧行号指 `hybm_conn_based_provider.cpp`，新行号默认指 `hybm_conn_based_segment.cpp`，标有 util 的跳到 `hybm_host_shm_util.cpp`。
+
+<details>
+<summary>展开 30 行逐函数对照表，点击行号查源码</summary>
+
+| 旧函数 | 旧行 | 新行 | 去向与变化 |
+| --- | --- | --- | --- |
+| `ReleaseProviderMapping` | [57](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L57) | [811](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L811) | 原样迁移，释放映射或恢复预留 |
+| `GetProviderShmFilePath` | [76](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L76) | [830](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L830) | 仅将目录选择交给 Directory，节点哈希保留 |
+| `OpenProviderShm` | [86](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L86) | [840](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L840) | 保留具名池打开，fstat 提到 ReadMetadata。旧版检查文件大小，新版检查截到 maxSize 后的 mapSize |
+| `GetProviderMemfdPath` | [123](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L123) | [util 136](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L136) | 变为 MemfdPath，参数改为 pid、fd |
+| `OpenProviderMemfd` | [129](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L129) | [872](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L872) | 拆成 MemfdPath、OpenPeer 和 ReadMetadata |
+| `OpenProviderShmWithRetry` | [161](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L161) | — | 删除。旧生产代码无调用，[旧单测](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L997) 直接调用，[新单测](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/test/ut/testcase/hybm/mm/hybm_conn_based_segment_test.cpp#L1014) 改测 OpenProviderShm。双目录重试见下一行 |
+| `OpenLocalProviderShm` | [193](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L193) | [879](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L879) | 并入 OpenLocalProviderPool，保留双目录重试 |
+| `OpenLocalProviderPool` | [230](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L230) | [879](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L879) | 保留 memfd 分流，同时接收具名文件的重试循环 |
+| `GetLocalProviderPoolPath` | [238](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L238) | [908](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L908) | memfd 分支改用 MemfdPath |
+| `UnlinkProviderShmFile` | [247](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L247) | [917](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L917) | 原样迁移，删除 Provider 具名文件 |
+| `MapProviderShmAt` | [259](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L259) | [1116](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1116) | 内联到 MapLocalProviderShmInternal，导入仍不带 MAP_POPULATE |
+| `TryLocalUrmaBatch` | [270](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L270) | [929](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L929) | 把 IsHostProxy 调用换成显式角色判断 |
+| `UnmapLocalProviderRegionAsReserved` | [322](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L322) | [981](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L981) | 原样迁移，恢复预留区 |
+| `CloseImportedShmFd` | [347](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L347) | [1006](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1006) | 原样迁移，关闭导入 fd |
+| `TeardownLocalProviderShm` | [356](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L356) | [1015](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1015) | 原样迁移，拆除本地 Provider 映射 |
+| `PreOpenLocalProviderShm` | [369](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L369) | [1028](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1028) | 筛选类型从 HYBM_DRAM_PROVIDER 改为 HYBM_MST_DRAM |
+| `~ProviderShmFile` | [386](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L386) | [1045](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1045) | 原样迁移，析构时关闭仍持有的 fd |
+| `ImportHostProvider` | [396](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L396) | [1055](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1055) | 统一登记和重映射流程，只有符合条件的 Proxy 执行同机映射，条目标为 PeerSlice |
+| `VerifyMappedProviderShm` | [456](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L456) | [1093](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1093) | 原样迁移，核对已映射池的身份 |
+| `MapLocalProviderShmInternal` | [479](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L479) | [1116](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1116) | 导入入口已要求窗口起点，去掉非零 offset 计算，主机地址直接使用 base |
+| `RegisterLocalShmForUrma` | [549](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L549) | [1174](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1174) | 仅签名去掉未使用的 info，函数体一致 |
+| `ClassifyGvaLocked` | [569](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L569) | [1203](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1203) | 本地分类校验整段长度和实际切片大小，同时返回 scope、rank |
+| `GetAddressScope` | [618](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L618) | [1229](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1229) | 由 GetAddressInfo 取代，加入访问长度 |
+| `ClassifyGvaBatch` | [626](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L626) | [1235](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1235) | 按批量请求分别处理源和目标，复用分类结果 |
+| `OpenAndLockLocalShm` | [683](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L683) | [util 160](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L160) | 并入 CreateFile 的独占创建和加锁部分 |
+| `CleanupStaleLocalShm` | [702](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L702) | [util 160](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L160) | 并入 CreateFile 的旧文件接管部分 |
+| `MapInterleavedProviderShm` | [727](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L727) | [util 230](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L230) | 移到 Map，新增普通映射直返分支 |
+| `AcquireProviderShm` | [769](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L769) | [1264](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1264) | 保留目录锁，创建和清理交给 CreateFile |
+| `CreateProviderMemfd` | [793](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L793) | [util 213](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/common/hybm_host_shm_util.cpp#L213) | 通用部分进入 TryMapMemfd，成员赋值回到 MapProviderShm |
+| `MapProviderShm` | [820](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L820) | [1282](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1282) | 保留选策略和保存状态，复用 TryMapMemfd、MapFile |
+
+</details>
+
+**还要区分 ConnBased 自己的重构。** 读取池文件的 `ReadMetadata` 和计算本地有效切片大小的 [LocalSliceSizeLocked](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1191) 都留在段内。旧 [ImportProviderPools](https://gitcode.com/Ascend/memfabric_hybrid/blob/86e4ccd57361c54b5b8848861658b47199ed28c2/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L416) 只在 Device URMA 下为 Provider 登记其他池。新 [Import](https://gitcode.com/nbbb24/memfabric_hybrid/blob/c27a073aba62ace9dae209524b3b4f52b2ee469a/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L350) 让独立角色共享对端 DRAM 校验和登记流程，检查 rank、窗口起点与大小。需要映射同节点池时，再由 Proxy 执行。把这些变化与共享内存工具提取分开讲，后续可接[第七讲](#lesson-7)和[第十讲](#lesson-10)。
+
+<a id="shm-pool-recap"></a>
+
+#### 讲给同事听
+
+> 先问谁在建池。独立非 SDMA 路径由 ConnBased 的 Provider 建池，融合的普通 HOST_SHM 路径由 HostShm 建池。两个类都先试 memfd，失败后再走具名文件。共用的七个函数负责目录、路径、打开、加锁、分配和映射。选择哪种分配方式、需不需要交错、保存哪些身份信息，依然由各自的段决定。两处容易漏掉的行为变化都在 HostShm，一处少等最后一次重试间隔，另一处把失败清理改成先删路径再关 fd。
+
+**合上代码自测**
+
+1. Provider 0 的匿名池导出 fd 7，Proxy 1 能直接把 7 传给 mmap 吗？
+2. 看到 CreateFile 的第二个参数为 true，能否推断要用大页？哪一个参数决定 fallocate？
+3. 同机 Proxy 找不到 Provider 的具名池文件，应该查 100 次重试还是 50 轮重试？
+4. 设置 NUMA 交错失败与映射完成后恢复默认策略失败，两个分支都能继续使用映射吗？
+
+<details>
+<summary>展开核对答案</summary>
+
+1. 不能。用 Provider 的 PID 和 fd 拼出 /proc 路径，再打开得到 Proxy 自己的 fd。
+2. 不能。allowMissing 管理旧文件在清理期间消失的情况。MapFile 的 preallocate 为 true 时才使用 fallocate。
+3. 查 OpenLocalProviderPool 的 50 轮双目录重试。Proxy 打开 Provider 的 memfd 才使用 OpenPeer 的 100 次尝试。
+4. 设置交错失败会继续按原策略映射。恢复默认策略失败会尝试撤销已成功的映射，并返回 MAP_FAILED。
+
+</details>
+
+[回到七个函数的对照表](#shm-pool)　·　[回到第三讲建池入口](#shm-pool-start)　·　[回到第三讲](#lesson-3)
 
 ---
 
