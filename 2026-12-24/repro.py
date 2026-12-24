@@ -13,7 +13,10 @@ REVS = {
     "release/1.3": "140a24fd",
     "master": "7ced4c66",
     "release/1.5": "c0b5b75e",
+    "pr2081": "7d50c6ee",
+    "pr2082": "7d2030d5",
 }
+FIXED = {"release/1.3", "pr2081", "pr2082"}
 
 
 def require(ok, message):
@@ -21,9 +24,9 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def check_trace(ref, inject, results, trace):
+def check_trace(ref, inject, failure, results, trace):
     """Require proof of the exact path. A nonzero copy result alone proves nothing."""
-    old = inject and ref in {"v1.3.1", "master", "release/1.5"}
+    old = inject and ref not in FIXED
     rounds = len(results)
     expected_rc = [False, inject] + [old] * (rounds - 2)
     require([x != 0 for x in results] == expected_rc, f"unexpected rc={results}")
@@ -50,7 +53,10 @@ def check_trace(ref, inject, results, trace):
         if blocked:
             expected.append(["invalid", str(INVALID)])
         else:
-            expected.append(["synced", str(i), str(int(inject and i == 2))])
+            if inject and i == 2 and failure == "wait":
+                expected.append(["waitfail", "2"])
+            else:
+                expected.append(["synced", str(i), str(int(inject and i == 2 and failure == "sync"))])
             expected.append(["exit", "1" if old and i == 2 else "0"])
     require(events == expected, f"unexpected trace, expected {expected}")
     if inject:
@@ -72,11 +78,13 @@ def rank_main(rank, args, barrier):
 
     with tempfile.TemporaryFile() as probe:
         os.environ.pop("MF_TEST_URMA_INJECT", None)
+        os.environ.pop("MF_TEST_URMA_FAILURE", None)
         os.environ.pop("MF_TEST_URMA_FD", None)
         if rank == 0:
             os.environ["MF_TEST_URMA_FD"] = str(probe.fileno())
             if args.inject:
                 os.environ["MF_TEST_URMA_INJECT"] = "1"
+                os.environ["MF_TEST_URMA_FAILURE"] = args.failure
             print("package", mf.__file__, "pid", os.getpid(), flush=True)
         require(mf.initialize() == 0, "mf.initialize")
         ready = joined = False
@@ -116,10 +124,10 @@ def rank_main(rank, args, barrier):
                 probe.seek(0)
                 trace = probe.read().decode()
                 print(trace, flush=True)
-                check_trace(args.ref, args.inject, results, trace)
+                check_trace(args.ref, args.inject, args.failure, results, trace)
             barrier.wait()
             if rank == 1:
-                old = args.inject and args.ref in {"v1.3.1", "master", "release/1.5"}
+                old = args.inject and args.ref not in FIXED
                 verify = [0] if old else list(range(args.rounds))
                 if args.inject and not old:
                     verify = [i for i in range(args.rounds) if i != 1]
@@ -150,6 +158,8 @@ def main():
     p.add_argument("--store", default="tcp://127.0.0.1:18572")
     p.add_argument("--nic", default="tcp://127.0.0.1:19005")
     p.add_argument("--inject", action="store_true")
+    p.add_argument("--failure", choices=("sync", "wait"), default="sync",
+                   help="inject after stream sync or at notify wait enqueue")
     p.add_argument("--rounds", type=int, default=32)
     p.add_argument("--timeout", type=int, default=180)
     args = p.parse_args()
@@ -177,7 +187,7 @@ def main():
                     proc.kill()
                     proc.join(5)
     result = "CONTROL_OK" if not args.inject else (
-        "REPRODUCED" if args.ref in {"v1.3.1", "master", "release/1.5"} else "RECOVERED"
+        "REPRODUCED" if args.ref not in FIXED else "RECOVERED"
     )
     print("PASS", args.ref, result)
 

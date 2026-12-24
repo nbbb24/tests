@@ -1,6 +1,6 @@
 # A5 上复现 Device URMA 同步失败后旧 pending 阻塞新 IO
 
-**测试状态**　A5 待执行。已用四个版本提取的 C++ 同步代码和模拟设备接口验证脚本判定逻辑。下表为预期结果。
+**测试状态**　A5 待执行。已用四个基线版本和两个 PR head 提取的 C++ 同步代码，并用模拟设备接口验证脚本判定逻辑。下表为预期结果。
 
 只测普通 BM 的 `DEVICE_URMA`。同一台 A5 上两个进程各占一张卡。rank 0 的同一线程向 rank 1 连续写 32 笔 4 KiB G2G，使用不同地址。IO 1 预热，IO 2 触发一次错误，IO 3–32 继续提交新请求。全程不重建连接，不重启 rank，不单独重试同步。rank 1 对成功的 IO 逐字节验数。
 
@@ -10,6 +10,8 @@
 | [release/1.3 分支快照](https://gitcode.com/Ascend/memfabric_hybrid/blob/140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3345) | `140a24fd` | 全成功 | 0、非零、后续为 0 | 稳定为 2 | 保持 0 |
 | `release/1.5` | `c0b5b75e` | 全成功 | 0、非零、后续非零 | 线性增长 | 1 后线性增长 |
 | `master` | `7ced4c66` | 全成功 | 0、非零、后续非零 | 线性增长 | 1 后线性增长 |
+| PR2081 `not_mas` | `7d50c6ee` | 全成功 | 0、非零、后续为 0 | 稳定 | 保持 0 |
+| PR2082 `not_1.5` | `7d2030d5` | 全成功 | 0、非零、后续为 0 | 稳定 | 保持 0 |
 
 [PR !1865](https://gitcode.com/Ascend/memfabric_hybrid/pull/1865) 合入提交 [beb9cf2e](https://gitcode.com/Ascend/memfabric_hybrid/commit/beb9cf2e9a20d6a35f6be0d88b06bd5ea9e9a68d)。[第 3353–3356 行](https://gitcode.com/Ascend/memfabric_hybrid/blob/beb9cf2e9a20d6a35f6be0d88b06bd5ea9e9a68d/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3353) 在同步错误路径调用 `ExtractRankPending` 和 `ReleasePendingTransfersLocked`，移除本批次的 pending，保留失败 notify 到关闭设备。两个快照还包含其他差异。本测试通过记录实际分支来定位阻塞，不能据此验证整个 PR 的高可用行为。
 
@@ -17,7 +19,9 @@
 
 Python BM 接口不能指定某一次原生 notify 同步失败。[instrument.py](instrument.py) 仅修改独立源码副本里的 `device_urma_transport_manager.cpp`，校验提交和文件 SHA-256 后插入观测点及一次返回值注入。普通 wheel 缺少这些记录，无法通过本测试。
 
-启用 `--inject` 时，rank 0 在第二次对 rank 1 的真实 wait 入队和 stream 同步都成功后，才将局部 `syncRet` 改为 `BM_ERROR`。各版本均经过原有失败处理，脚本不修改 pending 或空闲链表。IO 2 的数据可能已写入，不据此判成功。IO 3–32 用于观察后续每次申请和释放。此方法不模拟真实断链、持续超时、设备未完成写入或非法槽位，也不测资源池耗尽。
+启用 `--inject --failure sync` 时，rank 0 在第二次真实 wait 入队和 stream 同步都成功后，才将局部 `syncRet` 改为 `BM_ERROR`；启用 `--inject --failure wait` 时，将第二次 wait 入队返回值改为 `BM_ERROR`。两种方式都经过原有失败处理，脚本不修改 pending 或空闲链表。IO 2 的数据可能已写入，不据此判成功。IO 3–32 用于观察后续每次申请和释放。此方法不模拟真实断链、持续超时、设备未完成写入或非法槽位，也不测资源池耗尽。
+
+PR2081 和 PR2082 还修改了故障 rank 的 stream 隔离。先运行 `python3 stream_abort_model.py` 做逻辑预检查；真实代码应运行仓库的 `DeviceUrmaTransportManagerTest` mock 场景。当前 A5 复现只有两个 rank、一个 stream，不能区分旧的全局 abort 和新的按 rank abort。
 
 ## A5 操作指导
 
@@ -35,6 +39,9 @@ CASE="$PWD"
 LAB="$(mktemp -d)"
 echo "本次目录 $LAB"
 git clone --no-checkout https://gitcode.com/Ascend/memfabric_hybrid.git "$LAB/mf"
+git -C "$LAB/mf" fetch https://gitcode.com/nbbb24/memfabric_hybrid.git \
+    refs/heads/not_mas:refs/remotes/pr/not_mas \
+    refs/heads/not_1.5:refs/remotes/pr/not_1.5
 ```
 
 ### 2. 构建和运行
@@ -61,20 +68,23 @@ run_urma_case() (
     mfcli kernel info
     args=(--ref "$ref" --devices 0 1 --rounds 32 --timeout 180)
     python3 -u "$CASE/repro.py" "${args[@]}" 2>&1 | tee "$dir-control.log"
-    python3 -u "$CASE/repro.py" "${args[@]}" --inject 2>&1 | tee "$dir-inject.log"
+    python3 -u "$CASE/repro.py" "${args[@]}" --inject --failure sync 2>&1 | tee "$dir-sync-failure.log"
+    python3 -u "$CASE/repro.py" "${args[@]}" --inject --failure wait 2>&1 | tee "$dir-wait-failure.log"
 )
 
 run_urma_case v1.3.1 137c52fb9f4275c80acc51d73e09928aee86b2d5
 run_urma_case release/1.3 140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b
 run_urma_case release/1.5 c0b5b75ec0350de60f33591215fc1c1d7f9c41a3
 run_urma_case master 7ced4c6688c8d9ca693bf5e69bceca397b80cf81
+run_urma_case pr2081 7d50c6eeeba66bcf9ad9d101d66b9d1424c94750
+run_urma_case pr2082 7d2030d5e38f35f39dcac61cc8a9de952433cb65
 ```
 
 如果平台统一管理算子，请用已配套的独立测试镜像代替安装步骤。不要在共享环境覆盖已有算子。各版本都要先通过无注入对照。如果对照失败，先查环境、卡号、路由及加载的原生库，不能据此判断 pending 缺陷。
 
 ### 3. 看日志和判定
 
-`enter` 后依次为源码提交前缀、TLS 上下文地址、对端 rank、pending 数量、首条索引、新条目索引和 notify 池大小。`synced N 1` 表示第 N 次真实同步成功后注入错误，末位 0 表示未注入。`exit N` 是同步处理后剩余的 pending 数量。`invalid` 表示在等待前已被校验拦截。
+`enter` 后依次为源码提交前缀、TLS 上下文地址、对端 rank、pending 数量、首条索引、新条目索引和 notify 池大小。`synced N 1` 表示第 N 次真实同步成功后注入错误，末位 0 表示未注入；`waitfail N` 表示第 N 次 wait 入队被注入错误。`exit N` 是同步处理后剩余的 pending 数量。`invalid` 表示在等待前已被校验拦截。
 
 以下为注入组的关键行示意，地址和有效槽号随环境变化。
 
