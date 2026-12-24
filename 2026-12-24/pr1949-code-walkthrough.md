@@ -66,36 +66,39 @@ sequenceDiagram
     participant Store as SMEM ConfigStore
     participant Prov as 独立 Provider (rank=1, 多卡 phy=0..7)
 
-    Note over Prov: 1. InitTransManager: standalone=true, allVisibleDevices=true
-    Prov->>Prov: MultiDeviceTransportManager::OpenDevice<br/>枚举可见 NPU 并按 phyId 升序排序
-    Note over Prov: 2. 建池与多卡注册
+    Note over Prov: 1. 本地 Initialize(): 多卡打开、建池注册、一次性导出全卡信息（此时尚未选卡）
+    Prov->>Prov: MultiDevice::OpenDevice (枚举可见 NPU 并按 phyId 升序排序)
     Prov->>Prov: HybmConnBasedSegment + HostShmPool 建共享池
     Prov->>Prov: MultiDevice::RegisterMemoryRegion<br/>逐卡切 ACL Context + HalHostRegister(DVA) + 单卡 URMA 注册
+    Prov->>Prov: hybm_export(slice): 导出 8 张卡拼接的 MemoryKey<br/>hybm_export(entity): 导出含 CARD_LIST(phy=0..7) 的 PrivateData
 
-    Note over Proxy: 1. InitTransManager: standalone=true, allVisibleDevices=false
-    Proxy->>Proxy: ComposeTransportManager -> 单卡 DeviceUrma::OpenDevice<br/>记录 singlePhyId_=2
+    Note over Proxy: 1. 本地 Initialize(): 单卡打开并导出单卡信息
+    Proxy->>Proxy: ComposeTransportManager -> 单卡 DeviceUrma::OpenDevice (singlePhyId_=2)<br/>hybm_export(entity): 导出单卡 PrivateData (phyDevId=2, eid)
 
-    Note over Proxy,Prov: 3. 阶段一：实体入组 (ImportEntityExchangeInfo -> ImportForTransport(false))
-    Prov->>Store: 导出 PrivateData (含 CARD_LIST: phy=0..7 的 nic/ip/eid)
-    Proxy->>Store: 导出 PrivateData (单卡 phyDevId=2, eid)
-    Store-->>Proxy: 下发 Provider 实体信息
-    Store-->>Prov: 下发 Proxy 实体信息
+    Note over Proxy,Prov: 2. Join() 一次性上报 & ConfigStore 广播 ADD（同一份全卡信息服务 phy=0..7 所有 Proxy）
+    Prov->>Store: JOINREQ (一次携带 entityInfo[CARD_LIST] + sliceInfo[8卡 MemoryKey])
+    Proxy->>Store: JOINREQ (携带单卡 entityInfo[phyDevId=2, eid])
+    Store-->>Proxy: ADD (原样下发 Provider 的 entityInfo + sliceInfo)
+    Store-->>Prov: ADD (下发 Proxy 的 entityInfo)
 
+    Note over Proxy,Prov: 3. 接收端 ADD 回调阶段一：实体导入 (ImportEntityExchangeInfo -> ImportForTransport(false))
     Proxy->>Proxy: Compose::Prepare -> MultiDevice::ProjectPeerCard<br/>调用 SelectMatchedCards(local=[phy2], peer=[phy0..7]) -> 选中 phy2
     Prov->>Prov: MultiDevice::PrepareRanks<br/>调用同一个 SelectMatchedCards(local=[phy0..7], peer=[phy2]) -> 选中 phy2
-    Note over Proxy,Prov: 两端无握手、数学严格对称地选出同一对卡！
+    Note over Proxy,Prov: 两端无握手、数学严格对称地选出同一对卡，并建立 HCOMM channel！
 
-    Note over Proxy,Prov: 4. 阶段二：切片导入 (ImportSliceExchangeInfo -> ImportForTransport(true))
-    Prov->>Store: 导出切片 MemoryKey (8张卡变长拼接)
-    Store-->>Proxy: 下发切片 MemoryKey
-    Proxy->>Proxy: ProjectPeerCard 同步裁出 phy2 的 MemoryKey -> UpdateRankOptions
+    Note over Proxy,Prov: 4. 接收端 ADD 回调阶段二：切片导入 (ImportSliceExchangeInfo -> ImportForTransport(true))
     Proxy->>Proxy: HybmConnBasedSegment::Import (同机锁外 PreOpen + 锁内 Verify/mmap)
+    Proxy->>Proxy: 从同一份 ADD 携带的 8 卡 MemoryKey 中，经 ProjectPeerCard 裁出 phy2 的 Key<br/>调 UpdateRankOptions 导入远端内存 Key
 
-    Note over Proxy,Prov: 5. 对称建链 (ConnectRank)
+    Note over Proxy,Prov: 5. ESTABLISH 对称建链 (ConnectRank)
     Note right of Proxy: rank0 < rank1 => Proxy 做 Server<br/>port = 60001 + min(0,1) = 60001
     Note left of Prov: rank1 > rank0 => Provider 做 Client<br/>port = 60001 + min(0,1) = 60001
     Proxy<<->>Prov: HcommChannelCreate + ConnectRank(只等目标 rank 就绪)
 ```
+
+> **为什么 Provider 要导出全部 8 张卡的 `CARD_LIST` 和 `MemoryKey`，而不是只导出选中的 `phy2`？**  
+> 1. **时序上**：`hybm_export` 在本地 `Initialize()` 时就已完成，早于 `Join()` 和任何 `SelectMatchedCards` 选卡；  
+> 2. **拓扑上**：Config Store 只存 Provider 的**唯一一份** `entityInfo + sliceInfo` 并广播给集群里分布在 `phy0..7` 上的所有 Proxy（对 Proxy-0 是卡 0，对 Proxy-2 是卡 2），且每张卡 `HalHostRegister` 得到的 DVA 和 URMA MR Key 都不同，因此广播包必须带齐全部卡，各 Proxy 收到 `ADD` 后自己在本地用 `ProjectPeerCard` 裁出对应那 1 张卡的信息。
 
 ### 1.4 流程二：数据面单笔 & 批量拷贝路由决策（流程图）
 
