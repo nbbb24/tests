@@ -4,7 +4,13 @@
 
 ## 结论
 
-**在 1–4 卡上，两种部署的适用方向都通过了拷贝校验。独立部署需要调整共享内存配置，退出阶段仍有错误。** 本轮用一台 A5 模拟两组节点，未验证物理跨机。不能据此判定默认配置、全部设备或完整资源生命周期均已通过。
+**在 1–4 卡上，两种部署的适用方向都通过了拷贝校验。本次环境下独立部署需要调整共享内存配置，退出阶段仍有错误。** 首轮为同机及双组模拟，12 月 25 日补测两台 A5 各一张卡。不能据此判定默认配置、全部设备或完整资源生命周期均已通过。
+
+- **设备引用问题在 master 已存在。** 同参单卡、双卡分别残留 1、2。仅修复当前线程的引用释放后均归零。每端两卡、显式设置 Provider 标志时，原 PR 同进程三轮剩余 1 → 2 → 3，修复后为 0 → 0 → 0。
+- **真实跨机原版 PR** 的融合 `mfcli` 152/152、独立 `mfcli` 38/38、独立 Provider G2G 152/152。独立两项均在退出时每端剩 1 个引用。master 模拟 1+1 的 G2G 另有 38 个批量拉取失败，PR 均通过。
+- **普通页匿名 memfd 可行。** 同机一个 Provider 和两个 Proxy 的读写 38/38 通过。相同节点标识下第二个 Provider 的 JOIN 被拒绝（-402），不能靠匿名文件解除该限制。普通页与引用修复分别验证，两个实验副本均未合入 PR。
+
+### 首轮同机与双组模拟
 
 | 场景 | 方向数 × 块大小档数 | 通过测点 | mfcli 退出码 | 退出时 HYBM 错误 |
 |---|---:|---:|---|---|
@@ -14,7 +20,7 @@
 | 独立同机 | 2 × 19 | 38/38 | 0 | Provider 剩 4 个引用 |
 | 独立双组模拟 | 2 × 19 | 38/38 | 两端均为 0 | 两个 Provider 各剩 2 个引用 |
 
-主测试共 418 个测点，其中 `--direction all` 为 380 个，另有 38 个本地方向测点。独立部署额外用 0–5 卡跑完 38 个同机测点，合计 456 个。单卡和双卡诊断不计入。以上只统计完成的扫描，首次启动、默认大页和含 0 卡建链失败均单独记录在下文。
+首轮主测试共 418 个测点，其中 `--direction all` 为 380 个，另有 38 个本地方向测点。独立部署额外用 0–5 卡跑完 38 个同机测点，合计 456 个。单卡和双卡诊断不计入。以上只统计完成的扫描，首次启动、默认大页和含 0 卡建链失败均单独记录在下文。
 
 ### 64 MiB 块的发起端平均带宽（GB/s）
 
@@ -37,7 +43,7 @@
 
 - 2026-12-24 23:43（北京时间）开始构建，23:44 首次执行 kernel 安装，23:46 在主机网络容器内再次确认安装。单台 A5，Ascend 950PR，aarch64，`npu-smi` 26.3.0.b060，CANN 9.3.0.P253，GCC 12.3.1，Python 3.12.13，torch 2.13.0+cpu，torch-npu 2.13.0.post1。
 - `npu-smi info` 只列出 0–6，`info -m` 对应芯片物理 ID 1–7。下文卡号均按前者。7 张卡初查无进程，健康状态均为 Warning，有电源传感器数据转换告警，SIO 收发错误计数均为 0。每轮启动前复查进程、利用率和显存占用。卡号 6 未纳入偶数配对，未见卡号 7。链路可用性另用 UB 探测验证。
-- 采用 CMake、RELEASE、NPU、Python ON、旧 C++ ABI。在独立工作目录中切到 PR 源分支，未改 PR 源码。只读容器内使用独立 venv、SDK 和 CANN 写层。安装包 SHA-256 为 `b9b635c42388ab315203de19b9f75c76d1df0476f173d91a82f3809cca897279`。SDK 的 `version.info` 中 CommitId 与 PR 一致。安装器提示镜像预装的 vllm-ascend 和 memcache-hybrid 对旧版本有依赖，本次仅运行新环境内的 mfcli，未验证这些上层应用。
+- 采用 CMake、RELEASE、NPU、Python ON、旧 C++ ABI。在独立工作目录中切到 PR 源分支，未改 PR 源码。只读容器内使用独立 venv、SDK 和 CANN 写层。安装包 SHA-256 为 `b9b635c42388ab315203de19b9f75c76d1df0476f173d91a82f3809cca897279`。SDK 的 `version.info` 中 CommitId 与 PR 一致。安装器提示镜像预装的 vllm-ascend 和 memcache-hybrid 对旧版本有依赖，首轮仅运行新环境内的 mfcli，未验证这些上层应用。
 
 以下为关键命令。假定 PR 对象已导入，`W` 是独立工作目录，容器已提供 NPU 设备、驱动和 CANN，运行阶段使用主机网络、36 GiB 私有共享内存及容器内独立的 CANN 写层。
 
@@ -173,7 +179,132 @@ ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5 MF_HOST_SHM_USE_MEMFD=0 \
 2. `mm/hybm_mem_segment.cpp:183,395–406` 初始化内存段时还会强制设置设备。`multi_device_transport_manager.cpp:142–181` 遍历可见卡，`device_urma_transport_manager.cpp:866` 在独立部署中设置对应设备。`ascend_api_impl.cpp:230–257` 对实际成功的 SetDevice 逐次增加线程和进程引用计数，非强制且当前设备相同时直接返回。
 3. `MultiDeviceTransportManager::CloseDevice` 切换上下文关闭各卡资源，`DeviceUrmaTransportManager::CloseDevice` 没有逐卡配对 ResetDevice。`hybm_entry.cpp:137–146` 仅对 `initedDeviceId` 归还一次引用，随后检查进程计数，记录 ERROR 并清理库。该函数返回 void，`benchmark/bm/pairwise.py:178–188` 仍能发布成功结果。线程局部引用表的析构晚于这次检查，不能保证此处已清零。
 
-建议按线程和设备记录本次实际取得的引用，在关闭关联资源后、卸载运行库前配对释放。回归时在同一进程重复初始化、建池和销毁，检查引用回到初值，并核实调用方已有的设备上下文不受影响。本轮未修改代码，也未证明长期运行进程会产生永久泄漏。12 月 25 日 00:06 停止并移除测试容器后，`npu-smi info` 显示 0–6 卡利用率均为 0，均无运行进程。
+建议按线程和设备记录本次实际取得的引用，在关闭关联资源后、卸载运行库前配对释放。回归时在同一进程重复初始化、建池和销毁，检查引用回到初值，并核实调用方已有的设备上下文不受影响。首轮未修改代码，后续独立副本的建销实验见第 5 节。12 月 25 日 00:06 停止并移除测试容器后，`npu-smi info` 显示 0–6 卡利用率均为 0，均无运行进程。
+
+### 5. master 对照与设备引用修复（12 月 25 日）
+
+**#1949 之前已经能复现。** 拉取上游后，`master` 为 [207e0749](https://gitcode.com/Ascend/memfabric_hybrid/commit/207e07494fe56e4f14f14d0da431177d4f608d11)，也是与 PR 的共同基点。`git rev-list --left-right --count 207e0749...a8365f07` 为 `0 26`。对比这两个提交，`hybm_entry.cpp`、`ascend_api_impl.cpp`、`hybm_mem_segment.cpp` 和 `hybm_gva.cpp` 无差异。进一步对 master 的 `hybm_entry.cpp:140` 执行 `git blame`，并核对 [3d6bc7e2 的差异](https://gitcode.com/Ascend/memfabric_hybrid/commit/3d6bc7e2c0f308a92c4be0f6adc5f54b06b1026f)。12 月 21 日这次改动将 `ResetOwnedDevices()` 替换为 `ResetDevice(initedDeviceId)`，并将逐卡归还移到线程局部对象析构。退出检查在析构之前执行。该提交是现有单次归还逻辑的源码来源，未对它及其父提交逐一做实机二分。
+
+在同一台 A5、相同 CANN 和容器镜像中，分别切换到 master、PR，两个实验副本也分别从 PR 的原始提交切出。每个版本在独立目录按上文顺序构建、安装 run 包、执行 `mfcli kernel install --soc-version A5` 和 `mfcli kernel info`，再做硬件测试。实验副本只改各自要验证的逻辑，未提交产品代码。master 首次运行容器缺少 UMMU 设备映射，plog 在 SetDevice 507033 前报映射检查及 token 分配失败。补齐容器内的 `/dev/ummu/tid`、`/dev/iommu` 映射后重新安装检查 kernel，以下对照均已进入拷贝。
+
+| 代码 | 同机独立部署，1 MiB | Provider 主线程成功 SetDevice | 成功 ResetDevice（按设备计） | 退出检查剩余 |
+|---|---|---|---|---:|
+| master | 单卡，2/2 | 0、0 | 0 × 1 | 1 |
+| PR | 单卡，2/2 | 0、0 | 0 × 1 | 1 |
+| master | 双卡，2/2 | 0、0、1 | 0 × 1 | 2 |
+| PR | 双卡，2/2 | 0、0、1 | 0 × 1 | 2 |
+| PR 仅修引用 | 单卡，2/2 | 0、0 | 0 × 2 | 0 |
+| PR 仅修引用 | 双卡，2/2 | 0、0、1 | 0 × 2、1 × 1 | 0 |
+
+master 的双卡、单卡在 00:35:44 和 00:36:06 分别报剩余 2、1。master 在 `urma_provider_control_server.cpp:51–54` 遍历卡，经 `urma_provider_device.cpp:38–41` 进入 `device_urma_transport_manager.cpp:827–839`。PR 改用 `MultiDeviceTransportManager` 遍历，各卡仍会按需 SetDevice。两版最终都只 Reset 初始化设备一次。
+
+**只改角色标志不够。** 两版直接调用 BM 时，在 Provider 的 `bm.initialize` 前设置 `cfg.flags |= 1 << 12`（`SMEM_BM_FLAG_PROVIDER`），可跳过单设备 GVA 初始化。每个 Provider 可见一张卡时，退出剩余从 1 降到 0，两张卡时从 2 降到 1。建议给 benchmark 显式传递 Provider 标志，并用具名常量。多卡仍需修生命周期。
+
+**仅修改设备引用释放的实验。** 在 `codex/diag-refs` 保留原来的角色配置和共享内存逻辑，设置 `MF_HOST_SHM_USE_MEMFD=0`。将 Ascend 的 `DeviceRefLedger` 析构逻辑提取为可重复调用的 `Release()`，由析构及 `ReleaseCurrentThreadDeviceRefs()` 共用。在最后一次 `hybm_uninit` 中，先释放通知、缓冲和流，再用这个接口替换单次 `ResetDevice(initedDeviceId)`，然后检查进程总计数并卸载库。释放范围限定为本库在当前线程实际取得且尚未归还的引用，不按卡数盲目 Reset，也不直接清零总数。
+
+```diff
+     HybmStreamManager::ExplicitDestroyAllThreadHybmStream();
+-    VendorApi::Api()->ResetDevice(initedDeviceId);
++    VendorApi::Api()->ReleaseCurrentThreadDeviceRefs();
+     auto outstanding = VendorApi::Api()->OutstandingDeviceRefs();
+```
+
+每个 Provider 保持原进程，连续三轮 BM 初始化、创建、入组、1 MiB G2G、退组、销毁及反初始化。每轮 8 个组合各执行 1 次。下列每种配置均为两端一致，每轮 8/8。表内 0 由归还成功日志、每卡剩余及非零检查共同核对。第一次带标志的修复版 2+2 探针因同步端口处于 TIME_WAIT 未启动，另选端口后完整重跑。
+
+| 每个 Provider 的配置 | PR 原版三轮剩余 | 仅修引用三轮剩余 |
+|---|---|---|
+| 单卡，默认 | 1 → 1 → 1 | 0 → 0 → 0 |
+| 单卡，设 Provider 标志 | 0 → 0 → 0 | 未测 |
+| 双卡，默认 | 未做三轮 | 0 → 0 → 0 |
+| 双卡，设 Provider 标志 | **1 → 2 → 3** | **0 → 0 → 0** |
+
+- 单、双卡 `mfcli` 退出均为 0。双卡 01:02:15.833 连续两次归还设备 0，依次剩 1、0，01:02:26.418 归还设备 1 后剩 0。最后一次调用耗时约 10.6 秒，期间有运行时 `GetTaskInfo: taskId is invalid` 告警。此次验证不承诺退出时延。融合部署双卡补测 1 MiB 的 8 个方向全部通过。
+- aarch64 DEBUG 定向 UT 通过 20/20，包括新增的重复绑定与多设备归还、保留调用方已有绑定、二次初始化失败不影响首次引用。隔离环境无法拉取 HCOM 依赖，关闭 HCOM/RDMA 后另有 `compose_transport_manager_test.cpp` 的 `COMPOSE_HOST_RDMA` 编译错误，故仅在独立 UT 副本编译 `hybm_thread_device_test.cpp` 的两组测试，未完成全量 UT。
+- 已证明特定多卡配置中，同进程计数会累积。进程退出后的永久泄漏没有证据。正式修复仍应保证其他持有引用的线程在卸载前自行释放，并单独核查初始化失败回滚。现有账本在 Reset 失败时也会扣减计数，回归必须同时检查实际调用结果，不能只看总数。
+
+### 6. Provider 之间的 Host G2G
+
+`mfcli benchmark bm --direction all` 没有独立部署 Provider ↔ Provider 这一项。另起两个 Python BM 进程，使用同一 TCP store，各自注册为 Provider，无 Proxy。以下 1+1 代表两端各独占一张卡，2+2 代表各两张卡。模拟两组时分别设置 `TEST_MF_STANDALONE_NODE_GROUP=0/1`，真实跨机时取消这个变量。
+
+| 版本与拓扑 | 单次推送 | 单次拉取 | 批量推送 | 批量拉取 | 合计通过 | 每端退出剩余引用 |
+|---|---:|---:|---:|---:|---:|---:|
+| master，模拟 1+1 | 38 | 38 | 38 | 0 | 114/152 | 1 |
+| PR，模拟 1+1 | 38 | 38 | 38 | 38 | 152/152 | 1 |
+| PR，模拟 2+2 | 38 | 38 | 38 | 38 | 152/152 | 2 |
+| PR，真实跨机 1+1 | 38 | 38 | 38 | 38 | 152/152 | 1 |
+| 仅改普通页 memfd，模拟 1+1 | 38 | 38 | 38 | 38 | 152/152 | 1 |
+| 仅修引用，模拟 2+2 | 38 | 38 | 38 | 38 | 152/152 | 0 |
+
+每种操作都测 0 → 1、1 → 0，源端发起为推送，目的端发起为拉取。每个方向 256 B 到 64 MiB 共 19 档。批量使用两个相互独立的区间，起点为 1 MiB、97 MiB。每档预热 5 次、正式 5 次，两阶段分别写入新随机源数据和按位取反的目标数据，前后各放 64 字节哨兵。阶段结束同步后，两端逐字节检查源、目标和哨兵。任一调用返回错误即判该点失败。两端共同完成一个测点，只计一次。PR 模拟 2+2 时 rank 0 有一条 32 KiB 批量推送记录与 DEBUG 行交错，按对端完整明细和两端 `TOTAL 152 0` 复核。此表记录功能校验，未测 G2G 带宽。
+
+复现时各端先 `mf.initialize()`，在 `bm.BmConfig` 中设 `rank_id`、`auto_ranking=False`、`start_store=(rank == 0)`，以 `bm.initialize(url, 2, 0, cfg)` 初始化。下列为关键调用，两个 rank 都创建和加入，拷贝只由当轮发起端调用，`src`、`dst` 为 rank 编号。退出时按 rank 1、0 顺序 leave，随后 destroy、uninitialize。
+
+```python
+h = bm.create2(id=0, local_dram_size=4 << 30, max_dram_size=4 << 30,
+               local_hbm_size=0, max_hbm_size=0, data_op_type=bm.BmDataOpType.DEVICE_URMA,
+               enable_56bits_gva=True, flags=0, deployment_mode=bm.BmDeploymentMode.STANDALONE)
+h.join()
+g = [h.peer_rank_ptr(i, bm.BmMemType.HOST) for i in range(2)]
+local_va = h.gva_to_va(g[rank], bm.BmMemType.LOCAL_HOST)
+s = [g[src] + off for off in (1 << 20, 97 << 20)]
+d = [g[dst] + off for off in (1 << 20, 97 << 20)]
+if batch:
+    rc = h.copy_data_batch(s, d, [n, n], 2, bm.BmCopyType.G2G, 0)
+else:
+    rc = h.copy_data(s[0], d[0], n, bm.BmCopyType.G2G, 0)
+```
+
+**master 的 38 个失败全部是批量拉取。** 首次失败在 00:37:42.980468，256 B，`BatchDataCopy` 报 `invalid URMA provider copy range`，返回 -2。master 的 `urma_provider_control_server.cpp:492–507` 对单次拷贝接受源或目的在本端，但 `:534–538` 的批量校验只接受本地源写远端。拉取在发起传输前就被拒绝。PR 的 `hybm_data_op_device_urma.cpp:364–392,708–759` 和 `multi_device_transport_manager.cpp:771–813` 支持两个方向。日志包含 `role=provider`、`CopyGH2GH` 和批量 `localGroups=0, remoteGroups=1`。
+
+**两个模拟节点共用同一张物理卡另测失败。** 1 MiB 的 8 个组合全部失败，两端 JOIN 后首个故障为 00:45:04 的 `NOTIFY_WAIT` 任务超时（60 秒）。`SynchronizePreSubmittedNotifiesLocked` 记录 `waitRet=0, syncRet=107020`，随后注册内存失败。改成两端各一张卡可通过。已定位到通知同步环节，现有证据不足以判断共卡时超时的底层原因。这一项不与单 Provider 单卡、两卡模拟或物理跨机混算。
+
+### 7. 能否改用匿名文件
+
+**可以用普通页匿名 memfd。它能解决这里的大页分配和命名文件锁冲突，但同一节点的第二个 Provider 仍无法入组。** 这里要在独立进程之间共享内存，采用带文件描述符的 `memfd_create` 加共享映射，保留原有 Proxy 获取 fd 的机制。
+
+| 同机两进程，未覆盖节点标识 | 首个阻断点 | 结果 |
+|---|---|---|
+| 原版 PR，默认大页 memfd | 4 GiB 映射返回 ENOMEM（12） | 未建成池 |
+| master 和 PR，禁用 memfd，普通页命名文件 | 已有共享池锁定失败，errno=11 | 未进入拷贝 |
+| PR 仅改普通页 memfd | 两份池均建成，第二个 Provider 被 TCP store 拒绝，返回 -402 | 未进入拷贝 |
+
+1. 两台机器预留大页数均为 0。在单机用同一名字单独创建两个普通页 memfd，4 GiB 共享映射得到不同 inode，首尾写入后读回互不影响。该探针只触及首尾，实际数据通路另测。master 的 `hybm_conn_based_provider.cpp:790–828` 使用 `MFD_HUGETLB`。PR 虽已有 `CreateNormalMemfd`，但 `MapProviderShm` 默认要求大页，`MF_HYBM_ENABLE_4K_PAGE` 不会改变这里的选择。
+2. 在 `codex/diag-anon` 仅把 `hybm_conn_based_segment.cpp` 的 Provider 调用改成 `HostShmPool::TryMapMemfd(name, localVirtualBase_, options_.size, interleave, false)`，并让 `useHugetlbfs_ = false`，保持 `MF_HOST_SHM_USE_MEMFD=1`。同节点 00:48:23.518539 报 `same node provider conflict, rank=1 rejected, existing provider rank=0`。两版 `smem_group_manager_server.cpp:185–203` 的 `HasSameNodeProvider` 按 nodeKey 检查唯一性，PR 在 `smem_tcp_config_store_server.cpp:1966` 的 JOIN 路径拒绝第二个 Provider。更换名字或匿名化都不会改变该检查。
+3. 两个模拟节点各用一张卡时，进程映射显示两份独立的 `rw-s /memfd:memfabric_hybrid_provider_… (deleted)`，Host G2G 152/152。同机采用一个 Provider 和两个 Proxy，1 MiB 读写 2/2。两个 Proxy 的 `MapLocalProviderShmInternal` 均映射 `/proc/275/fd/189`（inode 89122）。全量重跑时三个进程的 `/proc/<pid>/maps` 指向同一个 4 GiB `/memfd:memfabric_hybrid_provider_0 (deleted)`，设备号 00:01，inode 68708。全量扫描中，`D2rH`、`rH2D` 共 38/38 通过，64 MiB 分别为 35.631、28.624 GB/s。退出码为 0，Provider 仍剩 2 个引用。两轮高日志量诊断中途停止，未计入结果。完整扫描用 `ASCEND_GLOBAL_LOG_LEVEL=3` 和 `--log 2`，可见卡为 1、2，`--device 0-1`，预热和拷贝次数与首轮一致。`aproxy3.json` 的 SHA-256 为 `0beb4629578255058dae21eed7ee72e4fabc9d42fde836e0d77a58d77c3e67fc`。
+4. 建议将普通页 memfd 作为明确可选策略，或在允许降级且大页不足时回退，同时准确记录实际页类型。若要支持同一节点多个 Provider，还需定义 Proxy 到 Provider 的选择和路由规则。此次未关闭入组检查，也未更改主机大页配置。
+
+### 8. 两台 A5 实机各一张卡
+
+PR 原版分别在两台主机切换到相同提交并按规定顺序构建安装。第二台主机最初有其他任务，待卡空闲并复核后才运行 kernel 和实验。组 0 用主机 A 的 3 卡，组 1 用主机 B 的 1 卡，两个容器内都只向测试进程暴露一张逻辑设备 0。单卡映射容器内照搬宿主机编号，首次导致可见设备下标越界，修正设备可见范围后重测。两端通过主机网络使用相同的 TCP 地址，不设模拟节点标识。
+
+| 原版测试 | 全局 rank | 校验通过 | 两端退出码 | 退出检查 |
+|---|---:|---:|---|---|
+| 融合 `mfcli` | 2 | 152/152 | 0、0 | 未见引用错误 |
+| 独立 `mfcli` | 4 | 38/38 | 0、0 | 每个 Provider 剩 1 |
+| 独立 Provider G2G | 2 | 152/152 | 0、0 | 每个 Provider 剩 1 |
+
+两台机器各自设置 `GROUP` 为 0、1，`STORE_HOST` 指向组 0 的可达地址。分别执行两轮，`MODE=standalone` 时用 42203，`MODE=in_process` 时用 42207。两端同时启动，组 0 保存全局矩阵。
+
+```bash
+unset TEST_MF_STANDALONE_NODE_GROUP
+export MF_HOST_SHM_USE_MEMFD=0 MF_QP_READY_CHECK_TIMEOUT_BASE=25
+result=()
+if [ "$GROUP" = 0 ]; then result=(--result "$MODE.json"); fi
+mfcli benchmark bm --protocol device_urma --deployment-mode "$MODE" \
+  --device 0 --group "$GROUP" --ip "tcp://$STORE_HOST:$PORT" \
+  --direction all --block-size 256B:64M --warmup-count 5 --copy-count 5 --log 2 "${result[@]}"
+```
+
+组 0 与组 1 的 G2G 明细各有 152 条，排序后 SHA-256 相同（`c93b349fe23ebca08ad7ed7809efe602c2b5566a16c4c81180cedda418844d2f`），两端均记录 `TOTAL 152 0` 和 `CLEANED`。跨机完成后已停止两端的测试容器。01:11:51 最后的同机匿名文件容器也已停止，`npu-smi info` 复查未见测试进程。以上跨机测试仅验证两台机器所选卡之间的连接，未覆盖全部卡对、真实跨机 master 或两个实验副本的真实跨机运行。
+
+### 补测版本记录
+
+| 版本 | run 包 SHA-256 |
+|---|---|
+| PR，跨机组 1 独立构建 | `7059b2ad71735ad743c2b78cb1e81164181c3085b9244948aa468cb7e9d7f739` |
+| master，207e0749 | `ab4699754b93924e41f209543935a1eab8298b885b9fe006c63f66fd32ee2ac1` |
+| PR 仅改普通页 memfd | `2f031294ed569473cb001aef396bea6e8be260f376d9fe98e732b66605691530` |
+| PR 仅改引用释放 | `ba27753118b29ea103c587c3fea100430ce206b31e4b30537953ab10308cb6de` |
 
 ## 完整带宽矩阵（GB/s）
 
@@ -273,6 +404,32 @@ ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5 MF_HOST_SHM_USE_MEMFD=0 \
 | 32 MiB | 34.778 | 28.659 | 42.118 | 41.208 | 25.907 | 26.764 |
 | 64 MiB | 34.798 | 28.433 | 42.047 | 41.547 | 26.705 | 26.762 |
 
+### 两台 A5 实机 · 每台一张卡
+
+前八列是融合部署，最后两列是独立部署，均为组 0 汇总结果。
+
+| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H | 独立 D2rH | 独立 rH2D |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256 B | 0.288 | 0.288 | 0.289 | 0.287 | 0.274 | 0.272 | 0.273 | 0.272 | 0.279 | 0.278 |
+| 512 B | 0.571 | 0.567 | 0.570 | 0.566 | 0.553 | 0.548 | 0.550 | 0.545 | 0.557 | 0.556 |
+| 1 KiB | 1.137 | 1.131 | 1.133 | 1.124 | 1.104 | 1.092 | 1.104 | 1.094 | 1.123 | 1.105 |
+| 2 KiB | 2.303 | 2.292 | 2.299 | 2.286 | 2.214 | 2.193 | 2.196 | 2.193 | 2.214 | 2.213 |
+| 4 KiB | 4.601 | 4.570 | 4.559 | 4.559 | 4.405 | 4.359 | 4.387 | 4.365 | 4.441 | 4.389 |
+| 8 KiB | 9.150 | 9.078 | 9.112 | 9.049 | 8.752 | 8.668 | 8.697 | 8.682 | 8.789 | 8.660 |
+| 16 KiB | 18.128 | 17.964 | 18.051 | 17.910 | 17.243 | 17.068 | 17.203 | 17.118 | 17.449 | 17.235 |
+| 32 KiB | 35.953 | 33.520 | 32.904 | 32.057 | 34.308 | 33.524 | 33.399 | 32.512 | 32.890 | 31.690 |
+| 64 KiB | 69.147 | 38.300 | 37.670 | 37.344 | 65.422 | 38.341 | 38.220 | 37.522 | 37.766 | 36.232 |
+| 128 KiB | 125.211 | 41.356 | 40.989 | 40.542 | 118.483 | 41.320 | 41.377 | 40.770 | 40.919 | 39.083 |
+| 256 KiB | 169.865 | 42.995 | 42.867 | 42.483 | 172.974 | 42.833 | 42.959 | 42.583 | 42.622 | 40.853 |
+| 512 KiB | 187.401 | 43.838 | 43.713 | 43.431 | 189.438 | 43.955 | 43.876 | 43.597 | 43.551 | 41.185 |
+| 1 MiB | 193.736 | 44.335 | 44.243 | 44.005 | 194.557 | 44.160 | 44.273 | 44.288 | 44.005 | 42.322 |
+| 2 MiB | 211.172 | 45.173 | 44.979 | 44.791 | 214.556 | 45.072 | 45.183 | 45.130 | 44.909 | 43.632 |
+| 4 MiB | 224.155 | 45.451 | 45.533 | 45.283 | 226.161 | 45.482 | 45.392 | 45.605 | 45.470 | 43.206 |
+| 8 MiB | 225.425 | 45.854 | 45.690 | 45.641 | 231.098 | 45.793 | 45.848 | 45.493 | 45.812 | 43.233 |
+| 16 MiB | 228.023 | 46.040 | 45.749 | 45.544 | 236.292 | 45.756 | 46.042 | 45.786 | 45.988 | 43.087 |
+| 32 MiB | 232.028 | 45.957 | 45.838 | 45.757 | 241.229 | 45.830 | 45.899 | 45.899 | 45.967 | 43.920 |
+| 64 MiB | 234.767 | 46.085 | 45.956 | 45.670 | 237.829 | 44.361 | 46.039 | 45.922 | 46.131 | 43.901 |
+
 ## 结果校验记录
 
 对每份结果核对了源码提交、A5 标识、模式、协议、预热和拷贝次数、方向集合、19 档块大小和批次。方向与块大小的组合无缺失、无重复，所有带宽均为有限正数。下列 SHA-256 对应测试目录中的原始 JSON，表格保留三位小数。时间为北京时间。
@@ -285,3 +442,5 @@ ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5 MF_HOST_SHM_USE_MEMFD=0 \
 | s3.json | 12-25 00:04:49 | 5 / 5 | 38 | `6371b7963dbf263ac1d7b663918e2002b6eb40224c73dade6a34ef7324c5a140` |
 | sx.json | 12-24 23:57:57 | 6 / 3 | 38 | `1d84afdea098dbb0125373cc99fc97585f16cf0ff5d4584f98721bcfaed87c6f` |
 | s2.json | 12-24 23:54:31 | 7 / 7 | 38 | `b3f340c2398f1810d3b1c0a601f795b619acadf13c15efa55dcdfd7a85620e7a` |
+| xstand.json | 12-25 00:56:29 | 4 / 2 | 38 | `5016013fc7f5c008ef7abface7b164bdefd15c674970822e3aee3a4e537e8f15` |
+| xfuse.json | 12-25 01:00:31 | 2 / 1 | 152 | `427d2781a1f80042ea5b950a3392408187823e5f3baa7fa5b9a3501937a9ac54` |
