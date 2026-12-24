@@ -135,32 +135,35 @@
 
 ---
 
-## 4. 如果你不想重新拆 PR，只想在现有 PR #1949 上直接收敛怎么办？
+## 4. 单 PR 收口落地清单（已在 `refac` 分支按确认方案实施）
 
-如果你希望直接基于当前 `refac` 分支把 PR #1949 收口合入，可以按下面这份**最小必做清单**逐项勾选（不推翻现有结构，但保证零已知回归）：
+已确认单 PR 方案取舍：
+- **`HostShmPool`**：保留抽取，且 `HybmHostShmSegment` 与 `HybmConnBasedSegment` 均已复用；
+- **SMEM `PendingLeave`**：已去掉 `SMEM_RANK_PROTOCOL_STANDALONE_URMA` 协议耦合，统一按 `SMEM_GROUP_RANK_ROLE_PROVIDER` 角色触发，后续 RDMA 零改动复用；
+- **多卡 Provider 端口**：暂保持 `60001 + min(rank, peer)`，待 A5 真机复核。
 
-### 必须完成的修改（合入前 Blocker）
+### 已完成的修复项
 
-- [ ] **1. `ConnectRank` 按 rank 等待**：修改 `DeviceUrmaTransportManager::ConnectRank(rankId)` 只等待 `remoteRanks_.find(rankId)`。
-- [ ] **2. `MultiDeviceTransportManager` 锁与生命周期**：
-  - `Dispatch` 解锁后执行阻塞 IO/`ConnectRank`/`Synchronize`；`RemoveRanks` 不持大锁阻塞排空；
+- [x] **1. `ConnectRank` 按 rank 等待**：修改 `DeviceUrmaTransportManager::ConnectRank(rankId)` 只等待 `remoteRanks_.find(rankId)`，补齐按目标 rank 等待的 UT。
+- [x] **2. `MultiDeviceTransportManager` 锁与生命周期**：
+  - `Dispatch` 解锁后执行阻塞 IO/`ConnectRank`/`Synchronize`；`RemoveRanks` 解锁后执行底层摘除，避免排空死锁；
   - 补析构函数，补 `OpenDevice`/`PrepareRanks`/`RemoveRanks`/`CloseDevice` 部分失败回滚或全遍历；
   - `GetNic`/`GetPrivateData`/`QueryMemoryKey`/`UpdateMemoryKey` 加锁并判 `cards_.empty()`；
-  - 重写 `SynchronizeRanks`；`DecodeCards` 兼容空 key；`GetConnectedProtocols` 缺路由不打 `BM_LOG_ERROR`。
-- [ ] **3. `HybmStreamManager` 多卡流析构**：`AclrtStream` 记录 `context_`，析构时切回对应 context，禁用拷贝/移动，报错日志补 `devId`。
-- [ ] **4. `DataOpDeviceURMA::FreeSwapMemory` & Provider swap**：修复独立部署 `ReleaseResources` 先 `CloseDevice` 导致 swap HBM 必泄漏问题，且多卡 Provider 不走单卡 HBM swap 注册。
-- [ ] **5. `CopyData` 补 `UNKNOWN` 快失败**：`MemEntityDefault::CopyData` 检查 `srcInfo.scope == UNKNOWN || dstInfo.scope == UNKNOWN` 直接返回 `BM_GVA_NOT_FOUND`。
-- [ ] **6. `HybmConnBasedSegment` 锁与校验回归**：
-  - `PROXY` 补 `info.gva` 校验（或恢复 offset 逻辑）；
+  - 重写 `SynchronizeRanks` 按卡批同步；`DecodeCards` 兼容空 key；`GetConnectedProtocols` 缺路由不打 `BM_LOG_ERROR`；将 `CanConnectPeer` 提到 `TransportManager` 基类。
+- [x] **3. `HybmStreamManager` 多卡流析构**：`AclrtStream` 记录 `context_`，析构时切回对应 context，禁用拷贝/移动，报错日志补 `devId`。
+- [x] **4. `DataOpDeviceURMA::FreeSwapMemory` & Provider swap**：通过 `swapRegistered_` + `RetainsRegistration(addr)` 修复独立/融合 swap HBM 泄漏；通过 `SupportsHbmSwap()` 避免多卡 Provider 分配单卡 HBM swap。
+- [x] **5. `CopyData` 补 `UNKNOWN` 快失败**：`MemEntityDefault::CopyData` 检查 `srcInfo.scope == UNKNOWN || dstInfo.scope == UNKNOWN` 直接返回 `BM_GVA_NOT_FOUND`。
+- [x] **6. `HybmConnBasedSegment` & `HostShmPool` 回归修复**：
+  - `PROXY` 补 `info.gva` 与 `offset` 校验，消除 `TryLocalUrmaBatch` 无符号下溢风险；
   - `VerifyMappedProviderShm` 复用锁外预打开 fd，杜绝写锁内重试 100s；
-  - `useHugetlbfs` 改为通过 `ProviderShmFile` 在锁内提交；
-  - `allocatedSize_` 写加锁并在释放时回退；重启重映射更新 `importedProviders_`；同机切换先 teardown。
-- [ ] **7. SMEM `PendingLeave` 健壮性与解耦**：
-  - 去掉 `SMEM_RANK_PROTOCOL_STANDALONE_URMA`，改为按角色（`PROVIDER`）或通用退组等待语义；
-  - 在 `Checkout` / `OnLinkBroken` / `SendBatchAddRemove` 失败 / 非 0 `REMWACK` 时清理 `pendingLeaves_` 中对应 peer，消除必卡 5 秒；
-  - `AccStoreServer::Shutdown` 先停 `groupManager_` 再停 `accTcpServer_`；`MarkRankReconnected` 拦截 `pendingLeaves_`。
-- [ ] **8. `ComposeTransportManager` 3 处小修**：统一 MR `references` 计数与加锁、`TransportBatch::Submit` 不用 `map::merge`、`GetLiveProtocols` 按底层 `GetConnectedMask(rankId)` 返回。
-- [ ] **9. 确认多卡端口方案 + 放开 `ReadEntityExportInfo` 多卡 key 上限 + 更新 PR 正文**（删掉已回退的 Host RDMA / Device RDMA 过期说明）。
+  - `useHugetlbfs` 通过 `ProviderShmFile` 在锁内提交；
+  - `allocatedSize_` 写加锁并在 `ReleaseSliceMemory` 时回退；重启重映射更新 `importedProviders_`；同机切换先 teardown；补齐 `HostShmPool::MapFile` 日志与 `MAP_FAILED` 检查。
+- [x] **7. SMEM `PendingLeave` 健壮性与解耦**：
+  - 去掉 `SMEM_RANK_PROTOCOL_STANDALONE_URMA`、`rankProtocol_` 及 wire/entry 特判（3 个文件归零 diff），统一按 `SMEM_GROUP_RANK_ROLE_PROVIDER` 触发；
+  - 在 `Checkout` / `OnLinkBroken` / `SendBatchAddRemove` 失败时清理 `pendingLeaves_` 中对应 peer 并唤醒 `driverCond_`，消除必卡 5 秒；
+  - `AccStoreServer::Shutdown` 先停 `groupManager_` 再停 `accTcpServer_`；`MarkRankReconnected` / `ApplyLinkStateReportLocked` 拦截排空中 rank。
+- [x] **8. `ComposeTransportManager` 3 处小修**：统一 MR `references` 计数与加锁、`TransportBatch::Submit` 用循环追加 `unregisteredGroups`、`GetLiveProtocols` 按底层 `GetConnectedMask(rankId)` 返回，补齐 `RetainsRegistration` 和 `CurrentThreadPendingCount`。
+- [x] **9. `ReadEntityExportInfo` 放开多卡 key 上限**（与 `ReadSliceTransportKey` 对齐）；待在 Linux/A5 环境编译跑 UT 与真机回归，并更新 GitCode PR 正文。
 
 ---
 
