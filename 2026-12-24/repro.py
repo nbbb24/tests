@@ -1,4 +1,4 @@
-"""A5, two ranks. Verify exactly three G2G calls and their native pending records."""
+"""A5, two ranks. Stress notify allocation after one injected sync failure."""
 import argparse
 import ctypes as ct
 import multiprocessing as mp
@@ -24,18 +24,29 @@ def require(ok, message):
 def check_trace(ref, inject, results, trace):
     """Require proof of the exact path. A nonzero copy result alone proves nothing."""
     old = inject and ref in {"v1.3.1", "master", "release/1.5"}
-    require([x != 0 for x in results] == [False, inject, old], f"unexpected rc={results}")
+    rounds = len(results)
+    expected_rc = [False, inject] + [old] * (rounds - 2)
+    require([x != 0 for x in results] == expected_rc, f"unexpected rc={results}")
     events = [row.split() for row in trace.splitlines()]
     entries = [e for e in events if e[0] == "enter"]
-    require(len(entries) == 3 and all(len(e) == 7 for e in entries), "missing/extra URMA calls")
+    require(len(entries) == rounds and all(len(e) == 8 for e in entries), "missing/extra URMA calls")
     ctx = entries[0][2]
     expected = []
     for i, event in enumerate(entries, 1):
-        blocked = old and i == 3
+        blocked = old and i >= 3
         slot = int(event[6])
+        pool_size = int(event[7])
         require(0 <= slot < 65536, "invalid new slot")
-        expected.append(["enter", REVS[ref], ctx, "1", "2" if blocked else "1",
-                         str(INVALID if blocked else slot), str(slot)])
+        if not inject:
+            expected_pool_size = 1
+        elif old:
+            expected_pool_size = 1 if i <= 2 else i - 1
+        else:
+            expected_pool_size = 1 if i <= 2 else 2
+        expected_pending = i - 1 if blocked else 1
+        expected_first = INVALID if blocked else slot
+        expected.append(["enter", REVS[ref], ctx, "1", str(expected_pending),
+                         str(expected_first), str(slot), str(expected_pool_size)])
         if blocked:
             expected.append(["invalid", str(INVALID)])
         else:
@@ -44,6 +55,12 @@ def check_trace(ref, inject, results, trace):
     require(events == expected, f"unexpected trace, expected {expected}")
     if inject:
         require(entries[1][6] != entries[2][6], "quarantined notify reused")
+        if old:
+            require(len({entry[6] for entry in entries[2:]}) == rounds - 2,
+                    "old logic did not allocate a new notify per blocked request")
+        else:
+            require(len({entry[6] for entry in entries[2:]}) == 1,
+                    "fixed logic did not reuse the released notify")
 
 
 def rank_main(rank, args, barrier):
@@ -80,13 +97,13 @@ def rank_main(rank, args, barrier):
             copy = handle.copy_data
             types = bm.BmCopyType
             buf = ct.create_string_buffer(SIZE)
-            for i in range(3):
+            for i in range(args.rounds):
                 ct.memset(buf, 41 + i if rank == 0 else 0, SIZE)
                 require(copy(ct.addressof(buf), local + i * SIZE, SIZE, types.H2G, 0) == 0, "local fill")
             barrier.wait()
             if rank == 0:
                 results = []
-                for i in range(3):
+                for i in range(args.rounds):
                     off = i * SIZE
                     rc = copy(local + off, remote + off, SIZE, types.G2G, 0)
                     results.append(rc)
@@ -99,9 +116,10 @@ def rank_main(rank, args, barrier):
                 check_trace(args.ref, args.inject, results, trace)
             barrier.wait()
             if rank == 1:
-                verify = [0] if args.inject and args.ref == "v1.3.1" else [0, 2]
-                if not args.inject:
-                    verify.append(1)
+                old = args.inject and args.ref in {"v1.3.1", "master", "release/1.5"}
+                verify = [0] if old else list(range(args.rounds))
+                if args.inject and not old:
+                    verify = [i for i in range(args.rounds) if i != 1]
                 for i in verify:
                     require(copy(local + i * SIZE, ct.addressof(buf), SIZE, types.G2H, 0) == 0, "local read")
                     require(buf.raw == bytes([41 + i]) * SIZE, f"payload mismatch io={i+1}")
@@ -129,10 +147,11 @@ def main():
     p.add_argument("--store", default="tcp://127.0.0.1:18572")
     p.add_argument("--nic", default="tcp://127.0.0.1:19005")
     p.add_argument("--inject", action="store_true")
+    p.add_argument("--rounds", type=int, default=32)
     p.add_argument("--timeout", type=int, default=180)
     args = p.parse_args()
-    if min(args.devices) < 0 or len(set(args.devices)) != 2 or args.timeout <= 0:
-        p.error("two distinct nonnegative devices and a positive timeout required")
+    if min(args.devices) < 0 or len(set(args.devices)) != 2 or args.timeout <= 0 or args.rounds < 3:
+        p.error("two distinct nonnegative devices, at least three rounds and a positive timeout required")
     ctx = mp.get_context("spawn")
     barrier = ctx.Barrier(2, timeout=args.timeout)
     ranks = [ctx.Process(target=rank_main, args=(i, args, barrier)) for i in range(2)]

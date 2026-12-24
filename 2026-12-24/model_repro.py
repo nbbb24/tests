@@ -60,7 +60,7 @@ class UrmaModel:
         return True
 
 
-def run_case(clear_failed):
+def run_case(clear_failed, rounds=32):
     model = UrmaModel()
     model.submit()
     assert model.synchronize() is True
@@ -70,25 +70,33 @@ def run_case(clear_failed):
     failed_pool_size = len(model.pool.slots)
     failed_pending = len(model.pending)
 
-    model.submit()
-    recovered = model.synchronize()
+    results = []
+    for _ in range(rounds - 2):
+        model.submit()
+        results.append(model.synchronize())
     return {
         "clear_failed": clear_failed,
+        "rounds": rounds,
         "failed_pool_size": failed_pool_size,
         "pending_after_failure": failed_pending,
-        "recovered_new_io": recovered,
+        "recovered_new_io": all(results),
         "final_pool_size": len(model.pool.slots),
         "final_pending": len(model.pending),
     }
 
 
 def main():
-    buggy = run_case(clear_failed=False)
-    fixed = run_case(clear_failed=True)
+    rounds = 32
+    buggy = run_case(clear_failed=False, rounds=rounds)
+    fixed = run_case(clear_failed=True, rounds=rounds)
     assert buggy["pending_after_failure"] == 1
     assert buggy["recovered_new_io"] is False
+    assert buggy["final_pool_size"] == rounds - 1
+    assert buggy["final_pending"] == rounds - 1
     assert fixed["pending_after_failure"] == 0
     assert fixed["recovered_new_io"] is True
+    assert fixed["final_pool_size"] == 2
+    assert fixed["final_pending"] == 0
     print("buggy:", buggy)
     print("fixed:", fixed)
 

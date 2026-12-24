@@ -2,12 +2,14 @@
 
 **测试状态**　A5 待执行。已用两个版本提取的 C++ 同步代码和模拟设备接口验证脚本判定逻辑。下表为预期结果。
 
-只测普通 BM 的 `DEVICE_URMA`。同一台 A5 上两个进程各占一张卡。rank 0 的同一线程向 rank 1 连续写三笔 4 KiB G2G，使用三个不同的地址。IO 1 预热，IO 2 触发一次错误，IO 3 提交新请求。全程不重建连接，不重启 rank，不单独重试同步。rank 1 对成功的 IO 逐字节验数。
+只测普通 BM 的 `DEVICE_URMA`。同一台 A5 上两个进程各占一张卡。rank 0 的同一线程向 rank 1 连续写 32 笔 4 KiB G2G，使用不同地址。IO 1 预热，IO 2 触发一次错误，IO 3–32 继续提交新请求。全程不重建连接，不重启 rank，不单独重试同步。rank 1 对成功的 IO 逐字节验数。
 
-| 来源 | 固定提交 | 无注入 | 注入时三笔 IO 的返回值 | IO 2 返回后 pending | IO 3 的证据 |
+| 来源 | 固定提交 | 无注入 | 注入时 IO 返回值 | notify 池趋势 | pending 趋势 |
 |---|---|---|---|---|---|
-| [v1.3.1 标签](https://gitcode.com/Ascend/memfabric_hybrid/blob/137c52fb9f4275c80acc51d73e09928aee86b2d5/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3058) | `137c52fb` | 全成功 | 0、非零、非零 | 1 | 新槽位已分配，旧索引 4294967295 导致提前返回 |
-| [release/1.3 分支快照](https://gitcode.com/Ascend/memfabric_hybrid/blob/140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3345) | `140a24fd` | 全成功 | 0、非零、0 | 0 | 新槽位同步成功，pending 为 0，接收数据一致 |
+| [v1.3.1 标签](https://gitcode.com/Ascend/memfabric_hybrid/blob/137c52fb9f4275c80acc51d73e09928aee86b2d5/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3058) | `137c52fb` | 全成功 | 0、非零、后续非零 | 线性增长 | 1 后线性增长 |
+| [release/1.3 分支快照](https://gitcode.com/Ascend/memfabric_hybrid/blob/140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3345) | `140a24fd` | 全成功 | 0、非零、后续为 0 | 稳定为 2 | 保持 0 |
+| `release/1.5` | `c0b5b75e` | 全成功 | 0、非零、后续非零 | 线性增长 | 1 后线性增长 |
+| `master` | `7ced4c66` | 全成功 | 0、非零、后续非零 | 线性增长 | 1 后线性增长 |
 
 [PR !1865](https://gitcode.com/Ascend/memfabric_hybrid/pull/1865) 合入提交 [beb9cf2e](https://gitcode.com/Ascend/memfabric_hybrid/commit/beb9cf2e9a20d6a35f6be0d88b06bd5ea9e9a68d)。[第 3353–3356 行](https://gitcode.com/Ascend/memfabric_hybrid/blob/beb9cf2e9a20d6a35f6be0d88b06bd5ea9e9a68d/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3353) 在同步错误路径调用 `ExtractRankPending` 和 `ReleasePendingTransfersLocked`，移除本批次的 pending，保留失败 notify 到关闭设备。两个快照还包含其他差异。本测试通过记录实际分支来定位阻塞，不能据此验证整个 PR 的高可用行为。
 
@@ -15,7 +17,7 @@
 
 Python BM 接口不能指定某一次原生 notify 同步失败。[instrument.py](instrument.py) 仅修改独立源码副本里的 `device_urma_transport_manager.cpp`，校验提交和文件 SHA-256 后插入观测点及一次返回值注入。普通 wheel 缺少这些记录，无法通过本测试。
 
-启用 `--inject` 时，rank 0 在第二次对 rank 1 的真实 wait 入队和 stream 同步都成功后，才将局部 `syncRet` 改为 `BM_ERROR`。两版均经过原有失败处理，脚本不修改 pending 或空闲链表。IO 2 的数据可能已写入，不据此判成功。IO 3 检查的是新请求是否被旧记录拦截。此方法不模拟真实断链、持续超时、设备未完成写入或非法槽位，也不测资源池耗尽。
+启用 `--inject` 时，rank 0 在第二次对 rank 1 的真实 wait 入队和 stream 同步都成功后，才将局部 `syncRet` 改为 `BM_ERROR`。各版本均经过原有失败处理，脚本不修改 pending 或空闲链表。IO 2 的数据可能已写入，不据此判成功。IO 3–32 用于观察后续每次申请和释放。此方法不模拟真实断链、持续超时、设备未完成写入或非法槽位，也不测资源池耗尽。
 
 ## A5 操作指导
 
@@ -57,7 +59,7 @@ run_urma_case() (
     bash "$run_pkg" 2>&1 | tee "$dir-install.log"
     mfcli kernel install
     mfcli kernel info
-    args=(--ref "$ref" --devices 0 1 --timeout 180)
+    args=(--ref "$ref" --devices 0 1 --rounds 32 --timeout 180)
     python3 -u "$CASE/repro.py" "${args[@]}" 2>&1 | tee "$dir-control.log"
     python3 -u "$CASE/repro.py" "${args[@]}" --inject 2>&1 | tee "$dir-inject.log"
 )
@@ -72,7 +74,7 @@ run_urma_case master 7ced4c6688c8d9ca693bf5e69bceca397b80cf81
 
 ### 3. 看日志和判定
 
-`enter` 后依次为源码提交前缀、TLS 上下文地址、对端 rank、pending 数量、首条索引、新条目索引。`synced N 1` 表示第 N 次真实同步成功后注入错误，末位 0 表示未注入。`exit N` 是同步处理后剩余的 pending 数量。`invalid` 表示在等待前已被校验拦截。
+`enter` 后依次为源码提交前缀、TLS 上下文地址、对端 rank、pending 数量、首条索引、新条目索引和 notify 池大小。`synced N 1` 表示第 N 次真实同步成功后注入错误，末位 0 表示未注入。`exit N` 是同步处理后剩余的 pending 数量。`invalid` 表示在等待前已被校验拦截。
 
 以下为注入组的关键行示意，地址和有效槽号随环境变化。
 
@@ -80,21 +82,23 @@ run_urma_case master 7ced4c6688c8d9ca693bf5e69bceca397b80cf81
 v1.3.1
 synced 2 1
 exit 1
-enter 137c52fb <ctx> 1 2 4294967295 1
+enter 137c52fb <ctx> 1 2 4294967295 1 2
+invalid 4294967295
+enter 137c52fb <ctx> 1 3 4294967295 1 3
 invalid 4294967295
 PASS v1.3.1 REPRODUCED
 
 release/1.3
 synced 2 1
 exit 0
-enter 140a24fd <ctx> 1 1 1 1
+enter 140a24fd <ctx> 1 1 1 1 2
 synced 3 0
 exit 0
-rank=1 io=3 payload=OK
+rank=1 io=32 payload=OK
 PASS release/1.3 RECOVERED
 ```
 
-- 无注入两版均应以 `PASS <ref> CONTROL_OK` 结束。注入组中 `REPRODUCED` 表示确认旧版本缺陷，`RECOVERED` 表示新请求成功。脚本退出 0 表示观察结果符合该版本预期。
+- 无注入各版本均应以 `PASS <ref> CONTROL_OK` 结束。注入组中 `REPRODUCED` 表示确认旧版本缺陷，`RECOVERED` 表示新请求成功。脚本退出 0 表示观察结果符合该版本预期。
 - 如果只看到连续非零返回值，缺失 `synced 2 1` 或旧版没有 `invalid 4294967295`，则证据不足。检查是否加载了未插桩的 wheel、是否进入 Device URMA、是否混用其他版本的动态库。超时或退出非零要保存完整日志。
 - 两轮间使用全新进程。若需重复，复用对应版本的测试环境及算子，每次重新运行两条 Python 命令。测试后保留日志和源码差异，退出独立测试环境。分享日志前去掉环境路径、地址及其他敏感信息。
 
@@ -102,9 +106,13 @@ PASS release/1.3 RECOVERED
 
 记录设备型号和卡号、驱动、CANN、AICPU、Python、wheel 路径、提交号和执行日期。
 
-| 版本 | 对照 / 注入 | IO 1 / 2 / 3 返回值 | IO 2 后 pending | IO 3 关键行与验数 | 日志 / 结论 |
+| 版本 | 对照 / 注入 | IO 1–32 返回值 | notify 池大小 | pending 数量 | 日志 / 结论 |
 |---|---|---|---|---|---|
 | v1.3.1 | 对照 | | | | 待执行 |
 | v1.3.1 | 注入 | | | | 待执行 |
 | release/1.3 | 对照 | | | | 待执行 |
 | release/1.3 | 注入 | | | | 待执行 |
+| release/1.5 | 对照 | | | | 待执行 |
+| release/1.5 | 注入 | | | | 待执行 |
+| master | 对照 | | | | 待执行 |
+| master | 注入 | | | | 待执行 |

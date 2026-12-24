@@ -25,9 +25,9 @@ def instrument(text, rev):
     const char *probeFd = std::getenv("MF_TEST_URMA_FD");
     if (probeFd && !ctx.pendingTransfers.empty()) {
         const auto &last = ctx.pendingTransfers.back();
-        ::dprintf(std::atoi(probeFd), "enter REV %p %u %zu %u %u\n", static_cast<void *>(&ctx),
+        ::dprintf(std::atoi(probeFd), "enter REV %p %u %zu %u %u %u\n", static_cast<void *>(&ctx),
                   last.rankId, ctx.pendingTransfers.size(), ctx.pendingTransfers.front().notifyPoolIndex,
-                  last.notifyPoolIndex);
+                  last.notifyPoolIndex, notifyPoolSize_.load(std::memory_order_acquire));
     }
 '''.replace("REV", rev[:8]))
     insert('                BM_LOG_ERROR("device_urma SynchronizeRanks invalid pending, rankId: "', r'''
