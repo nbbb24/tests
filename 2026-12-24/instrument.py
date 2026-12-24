@@ -8,6 +8,8 @@ SOURCE = "src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_man
 PINS = {
     "137c52fb9f4275c80acc51d73e09928aee86b2d5": "1655a9d7ddf7bd903b0dab180c7929c86bd72c82efc3b7f52c00dac3b6bb7aa9",
     "140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b": "0bee23931cab3293a798563c83a94ea2ed6ffe8f0cca71ef3b4b09dfb7872a06",
+    "7ced4c6688c8d9ca693bf5e69bceca397b80cf81": "bb3185b1c1117330913b2c31104dbb15bbaf7f21f916ee386f3d3cf2c5f5758c",
+    "c0b5b75ec0350de60f33591215fc1c1d7f9c41a3": "a0ca15301c14051adc81eb99db93cacc34f11a18eaa7512670bfe13fff622a3b",
 }
 
 

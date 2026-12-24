@@ -37,7 +37,7 @@ git clone --no-checkout https://gitcode.com/Ascend/memfabric_hybrid.git "$LAB/mf
 
 ### 2. 构建和运行
 
-下列函数每版创建一份独立源码和 Python 环境。在已有构建依赖的 Python 环境下执行。AICPU 安装命令会改变当前用户的算子环境，应先确认隔离。若平台需要新 ABI，两个版本构建时都增加 `--build_open_abi ON`。依赖见 [1.3 安装说明](https://gitcode.com/Ascend/memfabric_hybrid/blob/140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b/docs/zh/installation.md)。
+每个版本必须按固定顺序执行：切换到固定提交，执行 `bash script/build_and_pack_run.sh`，执行 `bash output/memfabric_hybrid-*.run` 安装包，执行 `mfcli kernel install` 和 `mfcli kernel info`，最后运行实验。每个版本使用独立源码树和全新进程。若平台需要新 ABI，在构建命令中增加 `--build_open_abi ON`。
 
 ```bash
 run_urma_case() (
@@ -48,16 +48,15 @@ run_urma_case() (
     git -C "$LAB/mf" worktree add --detach "$dir" "$rev"
     cd "$dir"
     git submodule update --init --recursive
-    python3 -m venv --system-site-packages "$dir-venv"
-    source "$dir-venv/bin/activate"
     python3 "$CASE/instrument.py" "$dir"
     git diff --check
     git diff > "$dir-probe.diff"
     bash script/build_and_pack_run.sh --xpu_type NPU --build_python ON 2>&1 | tee "$dir-build.log"
-    python3 -m pip install --no-deps --force-reinstall output/memfabric_hybrid/wheel/memfabric_hybrid-*.whl
+    run_pkg=$(find output -maxdepth 1 -type f -name 'memfabric_hybrid-*.run' | head -1)
+    test -n "$run_pkg"
+    bash "$run_pkg" 2>&1 | tee "$dir-install.log"
     mfcli kernel install
     mfcli kernel info
-    python3 -c 'import memfabric_hybrid as mf; print(mf.__file__)'
     args=(--ref "$ref" --devices 0 1 --timeout 180)
     python3 -u "$CASE/repro.py" "${args[@]}" 2>&1 | tee "$dir-control.log"
     python3 -u "$CASE/repro.py" "${args[@]}" --inject 2>&1 | tee "$dir-inject.log"
@@ -65,6 +64,8 @@ run_urma_case() (
 
 run_urma_case v1.3.1 137c52fb9f4275c80acc51d73e09928aee86b2d5
 run_urma_case release/1.3 140a24fdfa3fd0fa09f5080d3fd96fe0cb56d53b
+run_urma_case release/1.5 c0b5b75ec0350de60f33591215fc1c1d7f9c41a3
+run_urma_case master 7ced4c6688c8d9ca693bf5e69bceca397b80cf81
 ```
 
 如果平台统一管理算子，请用已配套的独立测试镜像代替安装步骤。不要在共享环境覆盖已有算子。两版都要先通过无注入对照。如果对照失败，先查环境、卡号、路由及加载的原生库，不能据此判断 pending 缺陷。

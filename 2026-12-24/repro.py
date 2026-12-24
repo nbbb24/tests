@@ -8,7 +8,12 @@ import time
 
 SIZE = 4096
 INVALID = 2**32 - 1
-REVS = {"v1.3.1": "137c52fb", "release/1.3": "140a24fd"}
+REVS = {
+    "v1.3.1": "137c52fb",
+    "release/1.3": "140a24fd",
+    "master": "7ced4c66",
+    "release/1.5": "c0b5b75e",
+}
 
 
 def require(ok, message):
@@ -18,7 +23,7 @@ def require(ok, message):
 
 def check_trace(ref, inject, results, trace):
     """Require proof of the exact path. A nonzero copy result alone proves nothing."""
-    old = inject and ref == "v1.3.1"
+    old = inject and ref in {"v1.3.1", "master", "release/1.5"}
     require([x != 0 for x in results] == [False, inject, old], f"unexpected rc={results}")
     events = [row.split() for row in trace.splitlines()]
     entries = [e for e in events if e[0] == "enter"]
@@ -148,7 +153,9 @@ def main():
                 if proc.is_alive():
                     proc.kill()
                     proc.join(5)
-    result = "CONTROL_OK" if not args.inject else ("REPRODUCED" if args.ref == "v1.3.1" else "RECOVERED")
+    result = "CONTROL_OK" if not args.inject else (
+        "REPRODUCED" if args.ref in {"v1.3.1", "master", "release/1.5"} else "RECOVERED"
+    )
     print("PASS", args.ref, result)
 
 
