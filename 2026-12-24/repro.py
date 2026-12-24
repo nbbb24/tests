@@ -64,6 +64,9 @@ def check_trace(ref, inject, results, trace):
 
 
 def rank_main(rank, args, barrier):
+    # Keep the pool-size expectation deterministic. This test intentionally
+    # uses one peer channel because the defect is independent of lane count.
+    os.environ["MF_HYBM_URMA_CHANNEL_NUM"] = "1"
     import memfabric_hybrid as mf
     from memfabric_hybrid import bm
 
@@ -150,8 +153,9 @@ def main():
     p.add_argument("--rounds", type=int, default=32)
     p.add_argument("--timeout", type=int, default=180)
     args = p.parse_args()
-    if min(args.devices) < 0 or len(set(args.devices)) != 2 or args.timeout <= 0 or args.rounds < 3:
-        p.error("two distinct nonnegative devices, at least three rounds and a positive timeout required")
+    if (min(args.devices) < 0 or len(set(args.devices)) != 2 or args.timeout <= 0 or
+            args.rounds < 3 or args.rounds > 256):
+        p.error("two distinct nonnegative devices, 3..256 rounds and a positive timeout required")
     ctx = mp.get_context("spawn")
     barrier = ctx.Barrier(2, timeout=args.timeout)
     ranks = [ctx.Process(target=rank_main, args=(i, args, barrier)) for i in range(2)]
