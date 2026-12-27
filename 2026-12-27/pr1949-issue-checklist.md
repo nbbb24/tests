@@ -8,7 +8,7 @@
 
 | 排序 | 原编号 | 优先级 | 影响范围 | 主要发现 | 建议 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | #1 | P0 | URMA Provider 内存释放 | 反注册失败后仍会释放段内存，设备可能继续访问失效映射 | 保留失败的 slice 和 backing memory，清理完成后再释放 |
+| 1 | #1 | P0 | URMA Provider 内存释放 | **已解决（本地）**。反注册失败且仍持有注册时，阻止释放 Provider 内存池 | 9 项隔离测试通过，修复尚未推送至 GitCode PR |
 | 2 | #4 | P0 | URMA Provider 入组与退组 | Join 应答丢失或退出顺序变化可能跳过排空，REMOVE ACK 丢失后重试受阻，销毁失败还会跳过其余 Entry | 补齐入组结果确认和退组重试，逐个清理 Entry |
 | 3 | #13 | P0 | 独立 URMA Provider 退出 | 分层协议覆盖后，实际使用 URMA 的 Provider 可能跳过排空确认 | 按最终生效的协议判断是否等待 REMOVE ACK |
 | 4 | #3 | P1 | URMA Proxy 跨线程调用 | 部分回调和销毁入口缺少 ACL Context 切换与 HCOMM 设备刷新 | 恢复跨线程设备上下文保护 |
@@ -25,19 +25,26 @@
 
 ## 合入前处理顺序
 
-按代码依赖建议先处理 **#1 → #4 → #13**，再处理 **#3 → #2 → #6 → #14 → #8**。其余项目按上表确认设计约束和回归范围。
+**#1 已在本地解决，待推送至 PR。** 后续按代码依赖建议先处理 **#4 → #13**，再处理 **#3 → #2 → #6 → #14 → #8**。其余项目按上表确认设计约束和回归范围。
 
-### P0 · #1 反注册失败仍释放内存
+### P0 · #1 反注册失败仍释放内存（已解决，待推送）
 
-`SmemBmEntry::Uninitialize` 忽略 `hybm_free_local_memory` 的返回值，清空 slice 后继续调用 `hybm_unreserve_mem_space`。独立 URMA Provider 已改用 `transportManager_`，原先的 `providerServer_->CleanupComplete()` 无法保护这条路径。`ReleaseResources` 中的关闭失败保护执行得更晚。
+**本地修复**　`UnReserveMemorySpace()` 通过 `RetainsRegistration()` 检查 Provider 内存池的注册状态。仍有注册时先返回错误，阻止提前解除映射。销毁时 `ReleaseResources()` 调用 `CloseDevice()` 再次清理，成功后释放内存，失败则沿用 `RetainUnreleasedTransport()` 保留传输对象和底层内存。GitCode PR 的 `558577cb` 尚未包含此修复。
 
-- [ ] 反注册失败时保留相应 slice、entity 和底层映射，避免提前调用 `munmap`。
-- [ ] 覆盖多卡部分注册成功、回滚失败的初始化路径。即使上层没拿到 slice，也应保留仍被设备使用的内存。
-- [ ] 注入 HCOMM 反注册和 HAL 解除映射失败，检查重试仅处理未释放的资源。
+**原始问题**　`SmemBmEntry::Uninitialize` 忽略 `hybm_free_local_memory` 的返回值，清空 slice 后继续调用 `hybm_unreserve_mem_space`。独立 URMA Provider 已改用 `transportManager_`，原先的 `providerServer_->CleanupComplete()` 无法保护这条路径。`ReleaseResources` 中的关闭失败保护执行得更晚。
+
+本地隔离测试共 9 项，修复前 5 项失败，修复后全部通过。设备和 HAL 接口使用模拟实现。
+
+- [x] 反注册失败且关闭设备也失败时保留底层映射，关闭成功时再释放。
+- [x] 多卡部分注册后回滚失败，即使上层未取得 slice，仍保护内存池。
+- [x] 模拟第二张卡反注册失败和 HAL 解除映射失败，验证不会提前释放内存池。
+- [ ] 真机验证重试只处理尚未释放的资源。
 
 定位文件为 `smem_bm_entry.cpp:225–281`、`hybm_entity_default.cpp:230–257, 406–414, 2184–2195`、`hybm_conn_based_segment.cpp:523–578`、`multi_device_transport_manager.cpp:269–303`。
 
 ### P0 · #4 入组结果不明和退组顺序均可能影响排空确认
+
+**仍待处理。** #1 已覆盖本地反注册失败。Proxy 先退组时，隔离测试确认 Provider 可能在 Proxy 开始本地清理前收到退组成功。此时反注册能否保证远端已下发的 IO 完成，仍待真机验证。REMOVE ACK 丢失后的重试和 `Destroy` 遇到失败后跳过其余 Entry 也尚未解决。
 
 #### 退出顺序与 REMOVE ACK
 
@@ -148,4 +155,4 @@ Provider 也会为 Proxy 建立反向路由。Proxy 的本地状态依据 SHM，
 
 补充核对在 macOS 临时兼容环境中运行了 5 个隔离用例，分别复现协议覆盖、换卡清理失败、准备回滚失败、Join 应答丢失和旧 REMOVE 删除新实例。用例使用项目组管理和多卡路由代码，模拟设备、网络应答和内存释放。协议选择用例用观察对象代替真实设备打开。A5 同机路径另行核对了选卡、建链、地址分组和链路状态判断。
 
-隔离测试仅验证了分支、返回值和调用顺序，未验证真实设备发生失效内存访问。仓库完整 UT、真实网络丢包测试和 A5 真机 ST 尚未执行。上方复选框为待完成的修复与验收项。
+隔离测试仅验证了分支、返回值和调用顺序，未验证真实设备发生失效内存访问。仓库完整 UT、真实网络丢包测试和 A5 真机 ST 尚未执行。已勾选项表示完成了所述范围内的验证。
