@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1080" width="1440" height="1080">
+<defs>
+<marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+            </marker>
+<marker id="arr-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#EA580C"/>
+            </marker>
+<marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#DC2626"/>
+            </marker>
+<marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0D9488"/>
+            </marker>
+<marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0284C7"/>
+            </marker>
+<filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+                <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+            </filter>
+</defs>
+<rect x="0" y="0" width="1440" height="1080" rx="18" fill="#FFFFFF"/>
+<rect x="1" y="1" width="1438" height="1078" rx="17" fill="none" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="1" y="1" width="1438" height="88" rx="17" fill="#0F172A"/>
+<rect x="1" y="68" width="1438" height="21" fill="#0F172A"/>
+<rect x="1" y="88" width="1438" height="4" fill="#14B8A6"/>
+<rect x="32" y="18" width="257" height="24" rx="12" fill="#134E4A"/>
+<text x="45" y="34" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#5EEAD4">ARCHITECTURE OVERVIEW</text>
+<text x="32" y="68" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#F8FAFC">1.2 整体架构对比：从「融合/独立双轨割裂」到「统一主干 + MultiDevice 组合」</text>
+<text x="1408" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">PR #1949 · 207e0749 -&gt; aab316f5</text>
+<rect x="24" y="112" width="1392" height="445" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+<rect x="40" y="126" width="144" height="26" rx="13" fill="#EA580C"/>
+<text x="112.0" y="144" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构前 BEFORE</text>
+<text x="196" y="144" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#9A3412">融合部署一套，独立部署另起炉灶（多出 9 个专用文件、约 2,590 行平行代码）</text>
+<rect x="50" y="162" width="1340" height="56" rx="10" fill="#FFFFFF" stroke="#FB923C" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="50" y="162" width="6" height="56" rx="3" fill="#EA580C"/>
+<text x="720.0" y="195.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">MemEntityDefault（入口充斥独立部署特判：InitProviderService / GetUrmaProvider / ConnectProviderPeers / RemoveProviderRanks）</text>
+<rect x="50" y="240" width="420" height="295" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+<text x="68" y="270" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#334155">世界 A：融合部署路径</text>
+<rect x="72" y="286" width="376" height="62" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="86" y="312" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0F172A">ComposeTransportManager</text>
+<text x="86" y="333" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">控制面统一入口</text>
+<rect x="72" y="366" width="376" height="62" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="86" y="392" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0F172A">HostComposeDataOp -&gt; DataOpDeviceURMA</text>
+<text x="86" y="413" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">数据面统一调度</text>
+<rect x="72" y="452" width="376" height="64" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="86" y="478" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0F172A">DeviceUrmaTransportManager</text>
+<text x="86" y="499" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">单卡标准传输管理器</text>
+<line x1="260" y1="218" x2="260" y2="284" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="230.0" y="223" width="60" height="22" rx="6" fill="#FFFFFF" stroke="#64748B" stroke-opacity="0.25" stroke-width="1"/>
+<text x="260" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#64748B">融合路径</text>
+<line x1="260" y1="348" x2="260" y2="364" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<line x1="260" y1="428" x2="260" y2="450" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="496" y="240" width="894" height="295" rx="14" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="514" y="270" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#991B1B">世界 B：独立部署 URMA 专用路径（全部被本次重构删除）</text>
+<rect x="518" y="286" width="382" height="76" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="518" y="286" width="6" height="76" rx="3" fill="#DC2626"/>
+<text x="534" y="312" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#0F172A">UrmaProviderControlServer</text>
+<text x="534" y="333" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">私有 TCP 监听 Socket + AcceptLoop + 会话表</text>
+<text x="534" y="352" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">同时截胡 Provider 主动 G2G CopyData</text>
+<rect x="817" y="294" width="73" height="21" rx="10" fill="#FEE2E2"/>
+<text x="853.5" y="309" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">-750行</text>
+<rect x="518" y="384" width="184" height="62" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="532" y="410" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0F172A">UrmaProviderDevice</text>
+<text x="532" y="431" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">x N 逐卡私有包装</text>
+<rect x="716" y="384" width="184" height="62" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="730" y="410" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0F172A">providerPeerClient_</text>
+<text x="730" y="431" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">互访外挂 Proxy</text>
+<rect x="518" y="464" width="382" height="54" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="709.0" y="496.0" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#0F172A">DeviceUrmaTransportManager（底层单卡）</text>
+<rect x="996" y="286" width="372" height="76" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="996" y="286" width="6" height="76" rx="3" fill="#DC2626"/>
+<text x="1012" y="312" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#0F172A">UrmaProxyTransportManager</text>
+<text x="1012" y="333" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">Proxy 专用包装 + ControlLoop 维护长连接</text>
+<text x="1012" y="352" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">DataOp 靠 dynamic_cast 强耦合识别它</text>
+<rect x="1285" y="294" width="73" height="21" rx="10" fill="#FEE2E2"/>
+<text x="1321.5" y="309" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">-612行</text>
+<rect x="996" y="384" width="372" height="62" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="996" y="384" width="6" height="62" rx="3" fill="#DC2626"/>
+<text x="1012" y="410" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#0F172A">hybm_conn_based_provider.cpp</text>
+<text x="1012" y="431" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">861 行独立共享池实现，与 HostShmSegment 重复</text>
+<rect x="1285" y="392" width="73" height="21" rx="10" fill="#FEE2E2"/>
+<text x="1321.5" y="407" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">-861行</text>
+<rect x="996" y="464" width="372" height="54" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="1182.0" y="496.0" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#0F172A">DeviceUrmaTransportManager（底层单卡）</text>
+<line x1="709" y1="218" x2="709" y2="284" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="618.5" y="223" width="181" height="22" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-opacity="0.25" stroke-width="1"/>
+<text x="709" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#DC2626">Provider 绕过常规路径</text>
+<line x1="1182" y1="218" x2="1182" y2="284" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="1108.0" y="223" width="148" height="22" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1182" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#DC2626">Proxy 走专用管理器</text>
+<line x1="610" y1="362" x2="610" y2="382" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<line x1="808" y1="362" x2="808" y2="382" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<line x1="610" y1="446" x2="610" y2="462" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<line x1="808" y1="446" x2="808" y2="462" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<line x1="996" y1="324" x2="902" y2="324" stroke="#EA580C" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#arr-orange)"/>
+<rect x="907" y="294" width="84" height="40" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-opacity="0.35" stroke-width="1"/>
+<text x="949" y="311" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700" fill="#C2410C">私有 TCP</text>
+<text x="949" y="327" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="600" fill="#C2410C">4帧/DRAIN</text>
+<path d="M 1368 324 L 1380 324 L 1380 491 L 1370 491" fill="none" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="24" y="578" width="1392" height="445" rx="14" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+<rect x="40" y="592" width="132" height="26" rx="13" fill="#0D9488"/>
+<text x="106.0" y="610" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构后 AFTER</text>
+<text x="184" y="610" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#115E59">一条统一主干 + MultiDevice 组合适配（删 9 增 4，净减 1,062 行，控制面/数据面/内存层全收口）</text>
+<rect x="50" y="628" width="380" height="76" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="50" y="628" width="6" height="76" rx="3" fill="#0284C7"/>
+<text x="66" y="654" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#075985">SMEM TcpConfigStore（单轨）</text>
+<text x="66" y="675" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">全量导出卡列表与 Key · 无私有控制端口</text>
+<text x="66" y="694" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">LEAVE(drain) + pendingLeaves_ + REMOVE_ACK</text>
+<rect x="358" y="636" width="62" height="21" rx="10" fill="#E0F2FE"/>
+<text x="389.0" y="651" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0369A1">复用升级</text>
+<rect x="520" y="628" width="400" height="76" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="628" width="6" height="76" rx="3" fill="#0D9488"/>
+<text x="536" y="654" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">MemEntityDefault（大幅瘦身）</text>
+<text x="536" y="675" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">砍掉 URMA 专用胶水与 GetUrmaProvider() 截胡</text>
+<text x="536" y="694" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">融合 / Proxy / Provider 统一编排入口</text>
+<rect x="975" y="628" width="415" height="76" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="975" y="628" width="6" height="76" rx="3" fill="#0D9488"/>
+<text x="991" y="654" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">HybmConnBasedSegment + HostShmPool</text>
+<text x="991" y="675" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">删除 hybm_conn_based_provider.cpp</text>
+<text x="991" y="694" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">与 HostShmSegment 复用同一套 memfd/大页工具</text>
+<rect x="1318" y="636" width="62" height="21" rx="10" fill="#CCFBF1"/>
+<text x="1349.0" y="651" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0F766E">统一复用</text>
+<line x1="430" y1="666" x2="518" y2="666" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="438" y="641" width="72" height="20" rx="5" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.3" stroke-width="1"/>
+<text x="474" y="655" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0369A1">单轨控制面</text>
+<line x1="920" y1="666" x2="973" y2="666" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="50" y="738" width="636" height="76" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="50" y="738" width="6" height="76" rx="3" fill="#0D9488"/>
+<text x="66" y="764" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#115E59">ComposeTransportManager（控制面统一入口）</text>
+<text x="66" y="785" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">OpenTransport 按 allVisibleDevices 分发单卡 / 多卡</text>
+<text x="66" y="804" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">内置 urma_card_selector：Proxy 对称选卡 + 按下标裁剪池 Key</text>
+<rect x="754" y="738" width="636" height="76" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="754" y="738" width="6" height="76" rx="3" fill="#0284C7"/>
+<text x="770" y="764" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#075985">HostComposeDataOp -&gt; DataOpDeviceURMA（数据面统一调度）</text>
+<text x="770" y="785" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">Provider 与 Proxy 全部走同一套 DataOp；去掉 RTTI 强耦合</text>
+<text x="770" y="804" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">初始化直接持有底层 Transport，热路径零中间转发层</text>
+<line x1="630" y1="704" x2="430" y2="736" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="505.0" y="707" width="50" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="530" y="722" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">控制面</text>
+<line x1="800" y1="704" x2="980" y2="736" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="865.0" y="707" width="50" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="890" y="722" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">数据面</text>
+<rect x="50" y="864" width="430" height="140" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="50" y="864" width="6" height="140" rx="3" fill="#0D9488"/>
+<text x="66" y="890" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#115E59">DeviceUrmaTransportManager</text>
+<text x="66" y="911" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">融合部署 &amp; 独立 Proxy 直接复用</text>
+<text x="66" y="930" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">不再需要 UrmaProxyTransportManager 包装层</text>
+<text x="66" y="949" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">原生支持两阶段 Prepare + BeginRankDrain</text>
+<text x="66" y="968" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">删除旧定制后门，能力沉淀为基类虚函数</text>
+<rect x="408" y="872" width="62" height="21" rx="10" fill="#CCFBF1"/>
+<text x="439.0" y="887" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0F766E">直接复用</text>
+<rect x="530" y="856" width="860" height="150" rx="14" fill="#CCFBF1" stroke="#0D9488" stroke-width="2"/>
+<text x="548" y="886" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">MultiDeviceTransportManager（独立 Provider 新增组合器 · 实现标准 TransportManager 接口）</text>
+<rect x="552" y="898" width="396" height="92" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="552" y="898" width="6" height="92" rx="3" fill="#0284C7"/>
+<text x="568" y="924" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#0F172A">Card 0 · DeviceUrma（主卡）</text>
+<text x="568" y="945" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">passive_=false，一套实例双职责：</text>
+<text x="568" y="964" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">1) 承接分配到 0 卡的 Proxy 入站</text>
+<text x="568" y="983" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">2) 承担 Provider &lt;-&gt; Provider 主动 G2G 读写</text>
+<rect x="865" y="906" width="73" height="21" rx="10" fill="#E0F2FE"/>
+<text x="901.5" y="921" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0369A1">0卡双职责</text>
+<rect x="972" y="898" width="396" height="92" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="972" y="898" width="6" height="92" rx="3" fill="#0D9488"/>
+<text x="988" y="924" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#0F172A">Card 1..N-1 · DeviceUrma（从卡）</text>
+<text x="988" y="945" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">passive_=true，仅承接 Proxy 入站</text>
+<text x="988" y="964" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">循环 for devId in 0..N-1 创建普通单卡</text>
+<text x="988" y="983" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#475569">DeviceContext 统一管理 ACL/HCOMM 切卡</text>
+<rect x="1296" y="906" width="62" height="21" rx="10" fill="#CCFBF1"/>
+<text x="1327.0" y="921" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0F766E">循环单卡</text>
+<line x1="200" y1="814" x2="200" y2="862" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="115.0" y="827" width="170" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="200" y="842" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">融合 / Proxy（单卡）</text>
+<line x1="620" y1="814" x2="620" y2="854" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="546.0" y="829" width="148" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="620" y="844" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">Provider（多卡）</text>
+<line x1="1070" y1="814" x2="1070" y2="854" stroke="#0284C7" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#arr-blue)"/>
+<rect x="952.0" y="823" width="236" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1070" y="838" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">按 routes_[peer] 切卡直达</text>
+<path d="M 754 786 L 724 786 L 724 822 L 420 822 L 420 862" fill="none" stroke="#0284C7" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#arr-blue)"/>
+<rect x="373.5" y="829" width="93" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="420" y="844" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">热路径直连单卡</text>
+<rect x="24" y="1038" width="1392" height="28" rx="8" fill="#F1F5F9"/>
+<text x="38" y="1057" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">核心口诀：组合替代特化（MultiDevice 循环普通单卡） · 对称计算替代网络协商（urma_card_selector） · 复用控制面替代另起炉灶（ConfigStore 单轨）</text>
+</svg>

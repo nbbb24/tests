@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1040" width="1440" height="1040">
+<defs>
+<marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+            </marker>
+<marker id="arr-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#EA580C"/>
+            </marker>
+<marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#DC2626"/>
+            </marker>
+<marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0D9488"/>
+            </marker>
+<marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0284C7"/>
+            </marker>
+<filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+                <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+            </filter>
+</defs>
+<rect x="0" y="0" width="1440" height="1040" rx="18" fill="#FFFFFF"/>
+<rect x="1" y="1" width="1438" height="1038" rx="17" fill="none" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="1" y="1" width="1438" height="88" rx="17" fill="#0F172A"/>
+<rect x="1" y="68" width="1438" height="21" fill="#0F172A"/>
+<rect x="1" y="88" width="1438" height="4" fill="#14B8A6"/>
+<rect x="32" y="18" width="400" height="24" rx="12" fill="#134E4A"/>
+<text x="45" y="34" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#5EEAD4">FLOW 02 · TCP EXCHANGE &amp; HANDSHAKE</text>
+<text x="32" y="68" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#F8FAFC">流程 2：TCP 控制面交换与建链对比（双轨 vs 单轨）</text>
+<text x="1408" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">核心亮点：全量导出 + 两端确定性对称选卡，彻底消灭私有 TCP 服务与长连接</text>
+<rect x="24" y="112" width="1392" height="388" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+<rect x="40" y="126" width="144" height="26" rx="13" fill="#EA580C"/>
+<text x="112.0" y="144" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构前 BEFORE</text>
+<text x="196" y="144" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#9A3412">双轨 TCP：ConfigStore 只给控制地址，真正选卡和拿 MR Key 靠私有 TCP 4 帧握手 + 长连接</text>
+<rect x="110" y="158" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#FB923C" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="250.0" y="185.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">Proxy (X2 · 专用代理)</text>
+<rect x="580" y="158" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="720.0" y="185.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#334155">SMEM TcpConfigStore</text>
+<rect x="1050" y="158" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="1190.0" y="185.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#991B1B">Provider (P1 · 私有控制服务)</text>
+<line x1="250" y1="202" x2="250" y2="484" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="720" y1="202" x2="720" y2="484" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="1190" y1="202" x2="1190" y2="484" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="1190" y1="232" x2="720" y2="232" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="760.0" y="211" width="390" height="22" rx="6" fill="#FFF7ED" stroke="#64748B" stroke-opacity="0.25" stroke-width="1"/>
+<text x="955" y="226" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#64748B">1. JOIN（nic = 私有控制 URL，无卡端点/无 Key）</text>
+<line x1="720" y1="268" x2="250" y2="268" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="290.0" y="247" width="390" height="22" rx="6" fill="#FFF7ED" stroke="#64748B" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="262" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#64748B">2. ADD + ESTABLISH（仅下发控制 URL 与池基址）</text>
+<rect x="190" y="294" width="1060" height="156" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="208" y="314" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#B91C1C">私有 TCP 长连接（UrmaProviderControlServer · 额外维护端口、AcceptLoop、ControlLoop）</text>
+<line x1="250" y1="342" x2="1190" y2="342" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="481.0" y="321" width="478" height="22" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-opacity="0.25" stroke-width="1"/>
+<text x="720" y="336" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#DC2626">3. [私有 TCP] HELLO（rank / phyId / endpoint）</text>
+<line x1="1190" y1="382" x2="250" y2="382" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="420.5" y="361" width="599" height="22" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-opacity="0.25" stroke-width="1"/>
+<text x="720" y="376" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#DC2626">4. [私有 TCP] OFFER（P1 单方挑卡 -&gt; 返回选中卡端点 + MR Key + port）</text>
+<line x1="250" y1="422" x2="1190" y2="422" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
+<rect x="437.0" y="401" width="566" height="22" rx="6" fill="#FEF2F2" stroke="#EA580C" stroke-opacity="0.25" stroke-width="1"/>
+<text x="720" y="416" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EA580C">5. [私有 TCP] READY  &lt;---&gt;  ACK（完成后仍维持长连接用于退出 DRAIN）</text>
+<line x1="250" y1="470" x2="720" y2="470" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="389.0" y="451" width="192" height="22" rx="6" fill="#FFF7ED" stroke="#64748B" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="466" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#64748B">6. ESTABLISH_ACK</text>
+<rect x="24" y="520" width="1392" height="466" rx="14" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+<rect x="40" y="534" width="132" height="26" rx="13" fill="#0D9488"/>
+<text x="106.0" y="552" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构后 AFTER</text>
+<text x="184" y="552" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#115E59">单轨 TCP：彻底消灭私有控制服务，全量导出 + 两阶段 ADD + 两端确定性对称选卡</text>
+<rect x="110" y="566" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="250.0" y="593.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">Proxy (X2 · 标准单卡)</text>
+<rect x="580" y="566" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="720.0" y="593.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#075985">SMEM TcpConfigStore</text>
+<rect x="1050" y="566" width="280" height="44" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="1190.0" y="593.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">Provider (P1 · MultiDevice)</text>
+<line x1="250" y1="610" x2="250" y2="968" stroke="#99F6E4" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="720" y1="610" x2="720" y2="968" stroke="#99F6E4" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="1190" y1="610" x2="1190" y2="968" stroke="#99F6E4" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="1190" y1="642" x2="720" y2="642" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="677.5" y="621" width="555" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="955" y="636" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">1. JOIN（baseInfo=全量卡端点列表, externalInfo=各卡 MR Key）</text>
+<line x1="250" y1="678" x2="720" y2="678" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="235.0" y="657" width="500" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="672" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">2. JOIN（baseInfo=单卡端点+phyId, externalInfo=空）</text>
+<line x1="720" y1="718" x2="250" y2="718" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="323.0" y="697" width="324" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="712" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">3a. ADD(P1)：先 Entity 后 Slice</text>
+<line x1="720" y1="718" x2="1190" y2="718" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="787.5" y="697" width="335" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="955" y="712" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">3b. ADD(X2)：仅 Entity（无 Slice）</text>
+<rect x="50" y="738" width="410" height="100" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="50" y="738" width="6" height="100" rx="3" fill="#0D9488"/>
+<text x="66" y="764" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">X2 本地对称计算（零网络往返）</text>
+<text x="66" y="785" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">① ProjectPeerCard：连通筛选 -&gt; 同 phyId -&gt; rank % N</text>
+<text x="66" y="804" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">② 记下 CardSelection{index, count}</text>
+<text x="66" y="823" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">③ SelectPeerMemoryKey 按 index 裁出该卡 Key -&gt; Prepare</text>
+<rect x="980" y="738" width="410" height="100" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="980" y="738" width="6" height="100" rx="3" fill="#0D9488"/>
+<text x="996" y="764" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">P1 本地对称计算（同一套规则！）</text>
+<text x="996" y="785" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">① SelectMatchedCards 运行同一个 SelectProviderCard</text>
+<text x="996" y="804" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">   （若对端也是 Provider 卡列表 -&gt; 固定双方可见 0 卡）</text>
+<text x="996" y="823" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">② MultiDevice 切到对应单卡 Prepare -&gt; 写入 routes_[X2]</text>
+<rect x="500" y="756" width="440" height="64" rx="10" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<text x="514" y="782" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#075985">urma_card_selector 对称算法保证</text>
+<text x="514" y="803" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#0369A1">输入同源 + 规则完全一致 =&gt; 两端无需通信即选中同一张卡</text>
+<line x1="250" y1="864" x2="720" y2="864" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="416.5" y="843" width="137" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="858" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">4a. ADD_ACK</text>
+<line x1="1190" y1="864" x2="720" y2="864" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="886.5" y="843" width="137" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="955" y="858" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">4b. ADD_ACK</text>
+<line x1="720" y1="906" x2="250" y2="906" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="268.0" y="885" width="434" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="900" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">5a. ESTABLISH -&gt; 单卡 ConnectRank -&gt; ACK</text>
+<line x1="720" y1="906" x2="1190" y2="906" stroke="#0284C7" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="683.0" y="885" width="544" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
+<text x="955" y="900" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">5b. ESTABLISH -&gt; 按 routes_ 切卡 ConnectRank -&gt; ACK</text>
+<line x1="720" y1="952" x2="250" y2="952" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="229.5" y="931" width="511" height="22" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-opacity="0.25" stroke-width="1"/>
+<text x="485" y="946" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0D9488">6. PROMOTE_TO_ACTIVE（双向 CONNECTED 齐备，Join 返回）</text>
+<rect x="24" y="998" width="1392" height="28" rx="8" fill="#F1F5F9"/>
+<text x="38" y="1017" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">切入代码锚点：urma_card_selector.cpp (L49 / L101 / L119 / L162) -&gt; SmemBmEntry::OnAddToWhitelist (L882) -&gt; Compose::SelectPeerCard (L417) -&gt; MultiDevice::PrepareRanks (L426)</text>
+</svg>

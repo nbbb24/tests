@@ -15,64 +15,9 @@
 
 ### 1.2 整体架构 Before vs After
 
-```mermaid
-flowchart TB
-    subgraph BEFORE["重构前（207e0749）：融合一套，独立部署另起一套平行世界"]
-        direction TB
-        B_ENT["MemEntityDefault（充斥大量独立部署特判胶水）"]
+![1.2 整体架构 Before vs After 对比图](./pr1949-walkthrough-diagrams/01-arch-compare.svg)
 
-        subgraph B_CONV["世界 A：融合部署路径"]
-            B_CTM["ComposeTransportManager"] --> B_DURMA1["DeviceUrmaTransportManager"]
-            B_CDOP["HostComposeDataOp -> DataOpDeviceURMA"] --> B_DURMA1
-        end
-
-        subgraph B_SA["世界 B：独立部署 URMA 专用路径（8 个专用传输文件 + 1 个专用内存文件）"]
-            B_P_SRV["UrmaProviderControlServer（私有 TCP 监听服务 + 会话表）"]
-            B_P_DEV["UrmaProviderDevice x N"]
-            B_P_CLI["providerPeerClient_（Provider 互访额外挂一套 Proxy 客户端）"]
-            B_X_MGR["UrmaProxyTransportManager（Proxy 专用包装 + ControlLoop）"]
-            B_MEM_P["hybm_conn_based_provider.cpp（独立共享池实现）"]
-
-            B_P_SRV --> B_P_DEV --> B_DURMA2["DeviceUrmaTransportManager"]
-            B_P_SRV -. "G2G 主动读写截胡" .-> B_P_CLI --> B_DURMA2
-            B_X_MGR -. "私有 TCP 4帧握手 / DRAIN" .-> B_P_SRV
-            B_X_MGR --> B_DURMA3["DeviceUrmaTransportManager"]
-        end
-
-        B_ENT --> B_CTM
-        B_ENT --> B_CDOP
-        B_ENT -- "Provider 绕过常规路径" --> B_P_SRV
-        B_ENT -- "Proxy 走专用管理器" --> B_X_MGR
-        B_ENT --- B_MEM_P
-    end
-
-    subgraph AFTER["重构后（aab316f5）：一条统一主干 + MultiDevice 组合适配"]
-        direction TB
-        A_STORE["SMEM TcpConfigStore（单轨 TCP：成员 + 全量导出 + REMOVE_ACK 排空屏障）"]
-        A_ENT["MemEntityDefault（瘦身：只保留轻量编排与入口约束）"]
-        A_SEG["HybmConnBasedSegment + HostShmPool（共享池能力统一复用）"]
-
-        A_CTM["ComposeTransportManager（控制面统一入口 + 对称选卡缓存）"]
-        A_CDOP["HostComposeDataOp -> DataOpDeviceURMA（数据面统一调度）"]
-
-        A_SINGLE["DeviceUrmaTransportManager（融合 / 独立 Proxy 直接复用）"]
-        A_MULTI["MultiDeviceTransportManager（独立 Provider：实现标准 TransportManager 接口）"]
-        A_CARD0["Card 0: DeviceUrmaTransportManager（入站 + Provider 间主动读写）"]
-        A_CARDN["Card 1..N-1: DeviceUrmaTransportManager（passive_=true 仅承接入站）"]
-
-        A_STORE <--> A_ENT
-        A_ENT --> A_SEG
-        A_ENT --> A_CTM
-        A_ENT --> A_CDOP
-        A_CDOP -. "初始化直接持有底层 Transport" .-> A_SINGLE
-        A_CDOP -. "初始化直接持有底层 Transport" .-> A_MULTI
-
-        A_CTM -- "单卡（融合 / Proxy）" --> A_SINGLE
-        A_CTM -- "多卡（Provider）" --> A_MULTI
-        A_MULTI -- "for devId in 0..N-1 + DeviceContext 切卡" --> A_CARD0
-        A_MULTI -- "for devId in 0..N-1 + DeviceContext 切卡" --> A_CARDN
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/01-arch-compare.svg)
 
 ### 1.3 代码账本：删了什么、建了什么？（串讲开场最有说服力的数字）
 
@@ -108,26 +53,9 @@ flowchart TB
 
 **核心变化**：旧版 Provider 绕过标准切片注册与 DataOp 初始化，在 `Reserve` 阶段把整池塞给私有控制服务；新版完全回归融合流程：`OpenDevice` 循环建单卡 → `AllocLocalMemory` 走标准 `Compose → MultiDevice` 逐卡映射/注册，并支持精确回滚。
 
-```mermaid
-flowchart LR
-    subgraph OLD1["旧版 Provider 初始化与注册（绕过主干）"]
-        O1_1["Entity::InitTransManager"] --> O1_2["InitProviderService"]
-        O1_2 --> O1_3["UrmaProviderControlServer::Init（建 N 个 UrmaProviderDevice + 监听 Socket）"]
-        O1_3 --> O1_4["跳过 HostComposeDataOp 初始化"]
-        O1_4 --> O1_5["ReserveMemorySpace 阶段硬调 providerServer_->RegisterMemory"]
-        O1_5 --> O1_6["AllocLocalMemory 跳过常规设备 MR 注册"]
-        O1_6 --> O1_7["Export 只写控制 URL 到 nic（无卡列表、无池 Key）"]
-    end
+![流程 1：初始化、建池与多卡内存注册对比图](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
-    subgraph NEW1["新版 Provider 初始化与注册（回归融合主干）"]
-        N1_1["Entity::InitTransManager（allVisibleDevices=true, standalone=true）"] --> N1_2["Compose::OpenTransport 创建 MultiDeviceTransportManager"]
-        N1_2 --> N1_3["OpenDevice 循环 0..N-1：每卡建标准 DeviceUrma（0 卡全功能，非 0 卡 passive_=true）"]
-        N1_3 --> N1_4["正常初始化 HostComposeDataOp + DataOpDeviceURMA"]
-        N1_4 --> N1_5["Reserve 映射共享池 -> AllocLocalMemory 走标准 Compose::RegisterMemoryRegion"]
-        N1_5 --> N1_6["MultiDevice 逐卡 DeviceContext 切卡 -> HalHostRegister -> 单卡注册 MR（Binding 追踪，失败逆序回滚）"]
-        N1_6 --> N1_7["Export 导出全量卡列表（baseInfo）+ 各卡聚合 MR Key（externalInfo）"]
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
 - **容易忽略的亮点**：
   - **Proxy 初始化**：旧版走 `UrmaProxyTransportManager`；新版直接创建标准 `DeviceUrmaTransportManager`，仅在 `Compose` 缓存 `singlePhyId_`。
@@ -140,50 +68,9 @@ flowchart LR
 
 **核心变化**：从 **“双轨 TCP（ConfigStore + 私有 4 帧握手长连接）”** 彻底收敛为 **“单轨 TCP（纯复用 SMEM ConfigStore）”**。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant X as Proxy (X2)
-    participant S as SMEM TcpConfigStore
-    participant P as Provider (P1)
+![流程 2：TCP 控制面交换与建链对比图](./pr1949-walkthrough-diagrams/03-tcp-exchange.svg)
 
-    rect rgb(255, 243, 230)
-        Note over X,P: 重构前（双轨 TCP）：Store 只给控制 URL，建链全靠私有 TCP 4 帧握手 + 长连接
-        P->>S: JOIN（nic = 私有控制 URL，无卡端点、无 MR Key）
-        S->>X: ADD（下发 P1 控制 URL + pool GVA）
-        S->>X: ESTABLISH（触发连接）
-        X->>P: [私有 TCP] Connect + HELLO（rank / phyId / endpoint）
-        Note over P: 控制服务单方面挑兼容卡、查该卡 MR Key、单卡 Prepare
-        P->>X: [私有 TCP] OFFER（选中卡端点 + MR Key + 范围 + port）
-        Note over X: 校正 GVA、单卡 Prepare、等本地通道
-        X->>P: [私有 TCP] READY
-        P->>X: [私有 TCP] ACK（保留私有 TCP 长连接用于后续 DRAIN）
-        X->>S: ESTABLISH_ACK
-    end
-
-    rect rgb(232, 245, 233)
-        Note over X,P: 重构后（单轨 TCP）：彻底消灭私有控制服务，全量导出 + 两端对称无协商选卡
-        P->>S: JOIN（baseInfo = 全量卡端点列表，externalInfo = 全量各卡 MR Key）
-        X->>S: JOIN（baseInfo = X2 单卡端点 + phyId，externalInfo = 空）
-        par Store 双向分发 ADD
-            S->>X: ADD(P1)（先 Entity 后 Slice 两阶段导入）
-            Note over X: 1) ProjectPeerCard 对称选卡，记住 index/count<br/>2) SelectPeerMemoryKey 按 index 裁剪出对应卡 Key<br/>3) 单卡 Prepare（通道 + 视图）
-        and
-            S->>P: ADD(X2)（仅 Entity，无 Slice）
-            Note over P: 1) SelectMatchedCards 用同一规则算出同一张本地卡<br/>2) MultiDevice 切到该卡 Prepare，写入 routes_[X2]
-        end
-        X->>S: ADD_ACK
-        P->>S: ADD_ACK
-        par Store 双向触发 ESTABLISH
-            S->>X: ESTABLISH(P1) -> 单卡 ConnectRank 等通道就绪
-        and
-            S->>P: ESTABLISH(X2) -> MultiDevice 按 routes_[X2] 切卡 ConnectRank
-        end
-        X->>S: ESTABLISH_ACK
-        P->>S: ESTABLISH_ACK
-        S->>X: PROMOTE_TO_ACTIVE（双向齐备，Join 唤醒）
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/03-tcp-exchange.svg)
 
 **为什么不用 TCP 问一轮，两端还能选到完全同一张卡？**（`urma_card_selector` 对称规则）：
 - **Proxy ↔ Provider**：双方基于同一份可见卡顺序，先用 `CanConnectPeer` 过滤出连通候选 → 优先匹配同 `phyId` → 否则统一按 **`proxyRank % candidates.size()`** 取模。双方输入一致、顺序一致，必然命中同一张卡。
@@ -197,25 +84,9 @@ sequenceDiagram
 
 **核心变化**：旧版 Provider 读写在 `Entity` 入口就被 `GetUrmaProvider()` 截胡，绕到控制服务和外挂的 `providerPeerClient_`；新版 Provider 与 Proxy 全部汇入统一的 `HostComposeDataOp → DataOpDeviceURMA`，由多卡管理器按路由表透明转发给单卡。
 
-```mermaid
-flowchart LR
-    subgraph OLD3["旧版数据面（分叉截胡 + RTTI 耦合）"]
-        O3_1["Entity::CopyData / BatchCopyData"] --> O3_2{"GetUrmaProvider()?"}
-        O3_2 -- "是（Provider 主动 G2G）" --> O3_3["UrmaProviderControlServer::DataCopy / BatchDataCopy"]
-        O3_3 --> O3_4["外挂 providerPeerClient_（UrmaProxyTransportManager）"]
-        O3_4 --> O3_5["单卡 DeviceUrma::WriteRemote / ReadRemote"]
-        O3_2 -- "否（Proxy / 融合）" --> O3_6["HostComposeDataOp -> DataOpDeviceURMA（dynamic_cast 识别 Proxy）"]
-        O3_6 --> O3_7["UrmaProxyTransportManager / DeviceUrma"]
-    end
+![流程 3：数据面读写与批量分发对比图](./pr1949-walkthrough-diagrams/04-data-path.svg)
 
-    subgraph NEW3["新版数据面（统一 DataOp 调度 + 多态路由）"]
-        N3_1["Entity::CopyData / BatchCopyData（仅做 Provider 入口 G2G 约束校验）"] --> N3_2["HostComposeDataOp（融合 / Proxy / Provider 统一选算子）"]
-        N3_2 --> N3_3["DataOpDeviceURMA（去 RTTI，改用 SupportsHbmSwap / RetainsRegistration 多态接口）"]
-        N3_3 -- "Proxy / 融合" --> N3_4["DeviceUrmaTransportManager（直达单卡，无代理转发层）"]
-        N3_3 -- "Provider" --> N3_5["MultiDeviceTransportManager::Dispatch / TransferRemoteBatchAsync"]
-        N3_5 --> N3_6["查 routes_[peer]（强校验 route.provider==true）-> DeviceContext 切至 0 卡 -> 单卡执行"]
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/04-data-path.svg)
 
 - **两个精妙的细节**：
   1. **路由权限隔离**：`MultiDevice` 的 `Route` 同时记录 `{card, provider}`。控制面 `ConnectRank` 允许承接 Proxy 路由，但数据面主动 IO 的 `Dispatch` 强制要求 `route.provider == true`，防止 Provider 误把零池 Proxy 当远端池写入。
@@ -228,30 +99,9 @@ flowchart LR
 
 **核心变化**：删掉私有 TCP 长连接后，原来靠私有连接发 `DRAIN → QUIESCED` 来防止“Provider 提前释放池导致远端 RMA 踩踏”的机制没了。新版把退组排空升级为 **“Store 分布式移除屏障 + 对端单卡排空 + 本端三道引用兜底”**。
 
-```mermaid
-flowchart TB
-    subgraph OLD4["旧版退组排空（Store 与私有会话割裂）"]
-        O4_1["Provider 调 Leave"] --> O4_2["Store Checkout 删成员、发 REMOVE 后立即回复成功"]
-        O4_2 --> O4_3["私有 UrmaProviderControlServer 另行向存活会话发 DRAIN"]
-        O4_3 --> O4_4["Proxy 标记 draining，等在途结束回 QUIESCED"]
-        O4_4 --> O4_5["服务收齐或超时后关闭（控制面与成员面两张皮）"]
-    end
+![流程 4：退组排空与资源安全销毁对比图](./pr1949-walkthrough-diagrams/05-leave-drain.svg)
 
-    subgraph NEW4["新版退组排空（Store 分布式屏障 + 本地纵深防线）"]
-        N4_1["Provider 调 Leave / Uninitialize（NeedsRemovalAck=true，PackLeave 附带 drain）"] --> N4_2["Store Checkout：将 P1 置 IDLE，收集任一方向非 IDLE 的关联 peer 写入 pendingLeaves_[P1]"]
-        N4_2 --> N4_3["Store 分发 REMOVE(P1) 并记录每个 peer 对应的实际 requestId"]
-        N4_3 --> N4_4["对端 OnRemoveFromWhitelist -> 单卡 BeginRankDrain（拒绝新提交）-> 等 pendingCounts_ 归零 -> 拆通道与视图"]
-        N4_4 --> N4_5["对端回 REMOVE_ACK(target, sender, requestId, status)"]
-        N4_5 --> N4_6{"Store OnControlAck：精确匹配四要素且全部收齐？"}
-        N4_6 -- "全部收齐" --> N4_7["ReplyAfterRemoval 回复 Provider LEAVE 成功"]
-        N4_6 -- "超时未齐" --> N4_8["回复 TIMEOUT，但保留 pendingLeaves_ 阻止同 rank 重入；迟到 ACK 清空集合后允许重试 Checkout 收尾"]
-        N4_7 --> N4_9["本端安全释放防线检查"]
-        N4_8 --> N4_10["防线 1：SMEM removalPending_=true -> 保留 Entry，拒绝销毁池与底层 Runtime"]
-        N4_9 --> N4_11{"防线 2 & 3：本机 MR 未解除（RetainsRegistration）或独立 Transport 关闭失败？"}
-        N4_11 -- "是" --> N4_12["保留底层池 / RetainUnreleasedTransport 防止析构踩踏"]
-        N4_11 -- "否" --> N4_13["安全解除 HAL 映射、释放共享池、销毁 Entity"]
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/05-leave-drain.svg)
 
 - **这一节最能体现工程深度**：
   - **两套视角同时锁死安全边界**：远端用 Store `REMOVE_ACK` 证明“没人再访问我”，本端用 `pendingCounts_`、`RetainsRegistration` 和 `RetainUnreleasedTransport` 证明“我自己也没再持有设备引用”。
@@ -264,21 +114,9 @@ flowchart TB
 
 **核心变化**：把被拆出去的 861 行独立文件 `hybm_conn_based_provider.cpp` 收编，抽离公共 `HostShmPool` 消除两类 Segment 的重复实现。
 
-```mermaid
-flowchart LR
-    subgraph OLD5["旧版内存段（重复造轮子 + 文件割裂）"]
-        O5_1["hybm_conn_based_provider.cpp（861 行独立维护 Provider memfd/文件/mmap）"]
-        O5_2["HybmHostShmSegment（再写一套 memfd/hugetlbfs/mmap）"]
-    end
+![流程 5：内存段与共享池复用对比图](./pr1949-walkthrough-diagrams/06-shm-unify.svg)
 
-    subgraph NEW5["新版内存段（统一收敛 + 工具复用）"]
-        N5_1["HybmConnBasedSegment（收敛 Provider/Proxy 角色、预打开、文件 dev/inode 校验）"]
-        N5_2["HybmHostShmSegment"]
-        N5_3["HostShmPool（hybm_host_shm_util.{h,cpp}：统一 Directory / OpenPeer / MapFile / TryMapMemfd）"]
-        N5_1 --> N5_3
-        N5_2 --> N5_3
-    end
-```
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/06-shm-unify.svg)
 
 ---
 
@@ -289,14 +127,9 @@ flowchart LR
 
 ### 串讲路线总览
 
-```mermaid
-flowchart LR
-    S0["第 0 站（3 min）<br/>git diff --stat<br/>看 9 删 4 增"] --> S1["第 1 站（6 min）<br/>架构合流口 + 多卡循环<br/>InitTransManager -> MultiDevice"]
-    S1 --> S2["第 2 站（8 min）<br/>无协商对称选卡<br/>urma_card_selector（纯算法！）"]
-    S2 --> S3["第 3 站（6 min）<br/>数据面如何无感复用<br/>CopyData -> DataOp -> Dispatch"]
-    S3 --> S4["第 4 站（4 min）<br/>共享池收敛<br/>HostShmPool + ConnSegment"]
-    S4 --> S5["第 5 站（8 min）<br/>退组排空闭环<br/>Leave(drain) -> Store -> Drain -> Retain"]
-```
+![回归代码：6 站式 IDE 串讲路线图](./pr1949-walkthrough-diagrams/07-walkthrough-route.svg)
+
+[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/07-walkthrough-route.svg)
 
 ---
 

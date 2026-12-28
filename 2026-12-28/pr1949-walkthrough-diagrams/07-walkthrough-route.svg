@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 480" width="1440" height="480">
+<defs>
+<marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+            </marker>
+<marker id="arr-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#EA580C"/>
+            </marker>
+<marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#DC2626"/>
+            </marker>
+<marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0D9488"/>
+            </marker>
+<marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0284C7"/>
+            </marker>
+<filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+                <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+            </filter>
+</defs>
+<rect x="0" y="0" width="1440" height="480" rx="18" fill="#FFFFFF"/>
+<rect x="1" y="1" width="1438" height="478" rx="17" fill="none" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="1" y="1" width="1438" height="88" rx="17" fill="#0F172A"/>
+<rect x="1" y="68" width="1438" height="21" fill="#0F172A"/>
+<rect x="1" y="88" width="1438" height="4" fill="#14B8A6"/>
+<rect x="32" y="18" width="301" height="24" rx="12" fill="#134E4A"/>
+<text x="45" y="34" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#5EEAD4">CODE WALKTHROUGH PLAYBOOK</text>
+<text x="32" y="68" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#F8FAFC">回归代码：6 站式 IDE 现场串讲路线（约 35 分钟）</text>
+<text x="1408" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">不从 smem_bm_init 枯燥顺序读，而是从架构合流分叉口空降，逐站对照删增代码</text>
+<rect x="36" y="122" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="36" y="122" width="6" height="126" rx="3" fill="#475569"/>
+<text x="52" y="148" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 0 站 · 亮出删代码战果</text>
+<text x="52" y="169" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">git diff --name-status</text>
+<text x="52" y="188" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">9 删 4 增建立全局直觉</text>
+<rect x="377" y="130" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="413.5" y="145" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#475569">3 min</text>
+<line x1="460" y1="185" x2="502" y2="185" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="504" y="122" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="504" y="122" width="6" height="126" rx="3" fill="#0D9488"/>
+<text x="520" y="148" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 1 站 · 架构合流分叉口</text>
+<text x="520" y="169" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">InitTransManager</text>
+<text x="520" y="188" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">OpenTransport -&gt; MultiDevice</text>
+<rect x="845" y="130" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="881.5" y="145" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0D9488">6 min</text>
+<line x1="928" y1="185" x2="970" y2="185" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="972" y="122" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="972" y="122" width="6" height="126" rx="3" fill="#0284C7"/>
+<text x="988" y="148" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 2 站 · 无协商对称选卡</text>
+<text x="988" y="169" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">urma_card_selector.cpp</text>
+<text x="988" y="188" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">200 行纯算法最适合现场读</text>
+<rect x="1313" y="130" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="1349.5" y="145" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0284C7">8 min</text>
+<rect x="36" y="282" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="36" y="282" width="6" height="126" rx="3" fill="#0D9488"/>
+<text x="52" y="308" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 3 站 · 数据面无感复用</text>
+<text x="52" y="329" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">CopyData -&gt; DataOp</text>
+<text x="52" y="348" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">MultiDevice::Dispatch 隔离</text>
+<rect x="377" y="290" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="413.5" y="305" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0D9488">6 min</text>
+<line x1="460" y1="345" x2="502" y2="345" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="504" y="282" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="504" y="282" width="6" height="126" rx="3" fill="#0284C7"/>
+<text x="520" y="308" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 4 站 · 共享池收敛</text>
+<text x="520" y="329" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">HostShmPool 工具抽离</text>
+<text x="520" y="348" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">ConnSegment 统一收编</text>
+<rect x="845" y="290" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="881.5" y="305" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0284C7">4 min</text>
+<line x1="928" y1="345" x2="970" y2="345" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="972" y="282" width="424" height="126" rx="10" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="972" y="282" width="6" height="126" rx="3" fill="#DC2626"/>
+<text x="988" y="308" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0F172A">第 5 站 · 退组排空闭环</text>
+<text x="988" y="329" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">Leave(drain) -&gt; Store</text>
+<text x="988" y="348" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13.5" fill="#475569">BeginRankDrain + 三道防线</text>
+<rect x="1313" y="290" width="73" height="21" rx="10" fill="#F1F5F9"/>
+<text x="1349.5" y="305" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#DC2626">8 min</text>
+<path d="M 1184 248 L 1184 266 L 248 266 L 248 280" fill="none" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="24" y="438" width="1392" height="28" rx="8" fill="#F1F5F9"/>
+<text x="38" y="457" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">串讲节奏建议：前 15 分钟用图 01~06 拉通 Before vs After 架构全景 -&gt; 后 35 分钟按第 0~5 站切进 IDE 眼见为实 -&gt; 留 10 分钟 Q&amp;A</text>
+</svg>
