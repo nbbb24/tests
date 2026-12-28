@@ -1,0 +1,1349 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PR #1949 · 独立部署 Device URMA 的完整生命周期</title><style>*{box-sizing:border-box}html{--ink:#15324b;--tone:#036d65;--line:#cddcdf;--paper:#fff;scroll-padding:20px}body{margin:0;background:#e9f0f2;color:#213952;font:17px/1.79 "PingFang SC","Noto Sans CJK SC",Arial,sans-serif}a{color:var(--tone);text-decoration:none}a:hover{text-decoration:underline}nav{background:#102a40;color:white;position:fixed;inset:0 auto 0 0;width:300px;z-index:10;padding:24px 16px;display:flex;flex-direction:column}.logo{color:#fff;font:bold 19px Arial;margin:0 6px 20px}input{width:100%;padding:12px;border:1px solid #476376;background:#203e56;border-radius:5px;color:white;font:14px inherit}input::placeholder{color:#c1d3d9}#status{color:#bccecf;font-size:12px;margin:9px 6px}.links{overflow-y:auto;scrollbar-width:thin}nav h4{color:#6ed7c3;letter-spacing:2px;font-size:13px;margin:14px 7px 4px}nav .links a{display:flex;color:#ebf5f6;font-size:13px;line-height:1.52;padding:7px 6px;gap:8px;border-radius:4px}nav a.active,nav .links a:hover{background:#284b60;text-decoration:none}nav b{color:#82aabd;font:13px/1.55 monospace}[hidden],#bar{display:none!important}
+main{margin-left:300px;padding:2vw}section{background:white;max-width:940px;margin:0 auto 24px;padding:4% 5%;border-radius:9px;box-shadow:0 4px 10px #19354b09;overflow-wrap:anywhere}header,footer{display:flex;align-items:center;justify-content:space-between;font-size:13px}header{color:var(--tone);border-top:3px solid var(--tone);border-bottom:1px solid var(--line);padding:11px 0;letter-spacing:.7px}header strong{font:700 13px Arial;color:var(--ink);letter-spacing:1.4px}header strong span{color:#299b89}header strong:last-child{letter-spacing:0}footer{border-top:1px solid var(--line);margin-top:12px;padding:10px 0 0;color:#506577}h2{font-size:1.82em;line-height:1.28;letter-spacing:-.025em;color:var(--ink);margin:1em 0 .68em}h3{font-size:1.19em;margin:1.12em 0 .35em;line-height:1.42;color:var(--tone)}p{margin:.76em 0}ul,ol{padding-left:1.42em;margin:.6em 0}li{margin:.38em 0}li::marker{color:var(--tone);font-weight:650}strong{color:#102e46}blockquote{margin:1em 0 0;padding:.7em 1em;background:#edf7f4;border-left:4px solid #128273;color:#104d4c;font-size:.96em}blockquote p{margin:0}table{border-collapse:collapse;width:100%;font-size:.91em;line-height:1.57;margin:.86em 0}th,td{padding:.56em .68em;text-align:left;vertical-align:top;border-bottom:1px solid #d6e2e6}th{background:#1a3c54;color:white;border:0}td:first-child{color:#133d54;font-weight:550}tr:nth-child(even) td{background:#f3f7f9}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace;font-size:.885em;letter-spacing:-.18px}code{color:#075f67;background:#edf4f5;padding:.05em .24em;border-radius:3px;overflow-wrap:anywhere}pre{white-space:pre-wrap;background:#162f47;padding:1em;line-height:1.62;border-radius:5px}pre code{background:none;padding:0;color:#eef6fb;font-size:.98em}.body a{border-bottom:1px solid #80b0a6}.refs{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;padding-top:1.35em;font-size:12px}.refs a{color:#0b625e;background:#edf6f5;padding:2px 6px;border-radius:3px}.refs a.old{background:#fbf1e5;color:#835017}.refs strong{padding-right:4px}
+.flow{display:flex;align-items:center;font-size:.82em;line-height:1.32;gap:.32em;margin:.86em 0;padding:.78em;background:#eff6f7;border:1px solid #d4e6e5;border-radius:5px}.flow b{color:#075953;padding-right:.6em}.flow span{background:white;border:1px solid #d1e0e5;font-weight:550;border-radius:4px;padding:.64em .18em;text-align:center;flex:1}.flow i{font-style:normal;color:#0b8379}.seq{display:block;background:#f4f8f9;width:100%;padding:8px;border-radius:5px;margin:.7em 0;text-anchor:middle;font-weight:500}.nodes{display:flex;gap:16px;align-items:center;justify-content:center;text-align:center;margin:1.1em 0}.nodes>div{background:#f3f7fa;border:1px solid #dbe7e9;padding:12px;flex:1;border-radius:6px}.nodes b,.nodes em,.nodes strong,.nodes small{display:block}.nodes b{padding:7px;background:#e0eeef;border-radius:4px;color:#075956}.nodes b:last-child{background:#e2eaf3;color:#214a75}.nodes em,.nodes small{font-size:13px;font-style:normal;padding:4px 0}.nodes small{padding:0 0 6px;font-weight:bold}.nodes aside{font-size:.85em;color:#365c69}.nodes strong{color:#16837a;font:32px Arial}.windows{display:flex;font-size:.88em;gap:4px;margin:1.25em 0}.windows>div{flex:1}.windows>div>div{background:repeating-linear-gradient(-45deg,#e1ebf0 0 3px,#eef3f6 3px 6px);height:32px;margin:6px 0}.windows i{display:block;height:100%;background:#13877b}.windows>div:nth-child(2) i{background:#32669b}
+.front{background:#102c42;color:white}.front header,.front header strong{color:#d5e4f0}.front header{border-top-color:#63dec5;border-bottom-color:#477184}.front h1{font-size:2.9em;line-height:1.3;font-weight:650;letter-spacing:-.02em;margin:.44em 0}.badge{letter-spacing:2.8px;color:#7fe3ce;font-size:.9em;margin-top:5.4em}.lede{color:#d1e1ed;font-size:1.16em}.map{margin:3.8em 0}.map>div{display:flex;align-items:center;border-top:1px solid #426379;padding:1.12em 0;gap:25px}.map>div:last-child{border-bottom:1px solid #426379}.map b{color:#7fe3ce;font:25px Menlo}.map>div>div{font-size:.92em;color:#b7d3dd}.map strong{color:#fff;font-size:1.23em}.map em{margin-left:auto;font-style:normal;font-size:.92em}.meta{font-size:.86em;color:#aec9d7}.open{color:#84e3cd}.contents .toc{column-count:2;column-gap:28px}.tocgroup{break-inside:avoid;margin:0 0 1.15em}.toc a{display:flex;align-items:start;font-size:.86em;gap:10px;line-height:1.46;color:#213952;padding:.28em 0}.toc small{color:var(--tone);font:13px/1.6 Menlo}.toc h4{font-size:1em;border-bottom:1px solid var(--line);padding-bottom:5px;line-height:1.45;color:var(--tone);margin:0 0 .3em}
+@media screen and (max-width:1080px){nav{display:none;top:48px}body.show nav{display:flex}main{margin:46px 0 0;padding:12px}#bar{display:flex!important;position:fixed;top:0;left:0;right:0;justify-content:space-between;align-items:center;padding:0 15px;background:#102c42;color:white;height:48px;z-index:12}#bar button,#bar a{color:white;background:none;border:none;font-size:15px}html{scroll-padding:58px}}
+@media screen and (max-width:680px){main{padding:5px}body{font-size:15px}section{padding:18px 14px;margin-bottom:9px}header,header strong{font-size:10px;letter-spacing:0}.front h1{font-size:2em}.map em{display:none}.flow{flex-wrap:wrap;font-size:11px}.flow b{width:100%}.flow span{flex:auto;max-width:45%}.toc{column-count:1!important}.seq{min-width:535px}.body{overflow-x:auto}.nodes{gap:4px}.nodes>div{padding:6px}.nodes b{font-size:12px}.nodes aside{font-size:11px}table{font-size:12.5px}td,th{padding:.42em}h2{font-size:1.55em}}
+@page{size:A4;margin:0}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff;font-size:15.6px;line-height:1.68}nav,#bar{display:none}main{margin:0;padding:0}section{width:210mm;height:296.8mm;max-width:none;border-radius:0;box-shadow:none;margin:0;padding:12.5mm 14mm 10mm;break-after:page;position:relative;display:flex;flex-direction:column}section:last-child{break-after:auto}.bottom{margin-top:auto}h2{margin:.89em 0 .59em;font-size:1.83em}.body>p:first-child,.body>h3:first-child{margin-top:0}.refs{font-size:11.4px}footer,header,header strong{font-size:11.7px}footer span{display:none}.front{padding:14mm 17mm}.front h1{font-size:46px}.map{margin:3.9em 0}.contents p{font-size:14px;margin:0 0 1.7em}.toc a{font-size:13.6px}.tocgroup{margin-bottom:1.3em}section.tight{font-size:14.6px;line-height:1.56}section.tight td,section.tight th{padding:.45em .55em}section.tight h3{margin:.84em 0 .37em}section.tight .seq{max-height:412px}section.dense{font-size:13.8px;line-height:1.54}.flow span{font-size:.97em}body .body p a{color:#075f67}}
+@media (min-width:681px), print{.flow span{flex:auto;white-space:nowrap;padding:.64em .28em}.flow{font-size:.8em}#s03 td:first-child{width:27%}#s42 td:first-child{width:36%}#s42 td code{font-size:.84em}}
+@media print{.flow{font-size:.78em}#s03 td:first-child{font-size:.94em}}
+</style><body><nav><a class="logo" href="#start">MemFabric　/　1949</a><input id="search" placeholder="检索章节与正文　/" aria-label="检索章节与正文"><div id="status">43 节　·　点击标题跳转</div><div class="links"><h4>导读</h4><a href="#s01"><b>01</b>从一次远端写看懂这次重构</a><a href="#s02"><b>02</b>用四个 rank 贯穿整堂课</a><a href="#s03"><b>03</b>认清两套 Compose 和六份状态</a><h4>旧版</h4><a href="#s04"><b>04</b>创建时已有两条控制路径</a><a href="#s05"><b>05</b>入组后还要完成私有握手</a><a href="#s06"><b>06</b>Provider 主动拷贝与会话退出</a><h4>创建与注册</h4><a href="#s07"><b>07</b>SMEM 如何把请求变成一份配置</a><a href="#s08"><b>08</b>Entity 何时选择单卡和多卡</a><a href="#s09"><b>09</b>可见卡 0、物理号和端点 ID</a><a href="#s10"><b>10</b>从地址窗口到真实共享池</a><a href="#s11"><b>11</b>同机共享池如何建立与重用</a><a href="#s12"><b>12</b>一段 DRAM 怎样注册到多张卡</a><a href="#s13"><b>13</b>两份导出材料如何装入 JOIN</a><h4>入组与建链</h4><a href="#s14"><b>14</b>从 Join 到 ACTIVE 要过哪些关</a><a href="#s15"><b>15</b>Store 维护两套状态机</a><a href="#s16"><b>16</b>ADD 上半场，导入 Entity</a><a href="#s17"><b>17</b>ADD 下半场，导入切片和 Key</a><a href="#s18"><b>18</b>端点列表和池 Key 怎样一一对应</a><a href="#s19"><b>19</b>选卡先看可连性，再看编号</a><a href="#s20"><b>20</b>从 Compose 到单卡 Prepare</a><a href="#s21"><b>21</b>ESTABLISH 与真正的就绪条件</a><a href="#s22"><b>22</b>怎样判断一条链路仍可用</a><h4>拷贝与完成</h4><a href="#s23"><b>23</b>从 smem_bm_copy 追到 Entity</a><a href="#s24"><b>24</b>地址归属、可访问范围和 rank</a><a href="#s25"><b>25</b>数据面的 Compose 怎样选择算子</a><a href="#s26"><b>26</b>例一，X2 向 P1 远端写 4 KiB</a><a href="#s27"><b>27</b>例二，P0 主动写入或读回 P1</a><a href="#s28"><b>28</b>例三，批量请求怎样拆分与同步</a><a href="#s29"><b>29</b>例四，X2 访问同机 P0 的池</a><a href="#s30"><b>30</b>未注册内存、Swap 与在途计数</a><h4>退组与销毁</h4><a href="#s31"><b>31</b>谁要等 REMOVE 的确认</a><a href="#s32"><b>32</b>P1 正常退组的完整时序</a><a href="#s33"><b>33</b>如何判断一条 ACK 真的有效</a><a href="#s34"><b>34</b>对端收到 REMOVE 后怎样清理</a><a href="#s35"><b>35</b>超时、重连和迟到的回执</a><a href="#s36"><b>36</b>Leave、Destroy 与 Uninit 的边界</a><a href="#s37"><b>37</b>MR 没有解除时为什么仍要保留池</a><h4>对照与实战</h4><a href="#s38"><b>38</b>融合部署借给了独立部署哪些能力</a><a href="#s39"><b>39</b>动态成员、扩容和异常恢复</a><a href="#s40"><b>40</b>用已有的 A5 记录验证流程判断</a><a href="#s41"><b>41</b>按首个失败阶段定位问题</a><a href="#s42"><b>42</b>课堂实验与单测阅读清单</a><a href="#s43"><b>43</b>用六个问题复述整条调用链</a></div></nav><div id="bar"><button id="toggle">☰　目录</button><a href="#start">PR #1949</a><button onclick="window.print()">打印</button></div><main><section id="start" class="front"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　源码讲义</span><strong>2026.12.28</strong></header><div class="badge">BM　 /　 STANDALONE　 /　 DEVICE URMA</div><h1>独立部署 Device URMA<br>的完整生命周期</h1><p class="lede">从内存建池、入组建链，到数据拷贝和退组排空</p><div class="map"><div><b>01</b><div><strong>准备资源</strong><br>SMEM　→　Entity　→　Segment</div><em>谁拥有池，谁注册内存</em></div><div><b>02</b><div><strong>建立连接</strong><br>Store　→　Compose　→　Transport</div><em>双向 ADD、选卡与 Key</em></div><div><b>03</b><div><strong>读写数据</strong><br>Entity　→　DataOp　→　HCOMM</div><em>地址归属、分组与完成</em></div><div><b>04</b><div><strong>退出群组</strong><br>Leave　→　REMOVE　→　ACK</div><em>对端排空与本地销毁</em></div></div><p class="meta">基线　207e0749　　　PR　aab316f5　　　43 节　/　7 章</p><a class="open" href="#contents">阅读目录　→</a></section><section id="contents" class="contents"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　阅读路线</span><strong>目录</strong></header><h2>目录</h2><p>找旧实现看第 4–6 节，跟一次拷贝从第 23 节开始，追退组回执从第 31 节开始。<br>点击节末的源码索引可查看对应提交。带「旧」的索引指向基线，数字为起始行。</p><div class="toc"><div class="tocgroup"><h4>导读</h4><a href="#s01"><small>01</small>从一次远端写看懂这次重构</a><a href="#s02"><small>02</small>用四个 rank 贯穿整堂课</a><a href="#s03"><small>03</small>认清两套 Compose 和六份状态</a></div><div class="tocgroup"><h4>旧版</h4><a href="#s04"><small>04</small>创建时已有两条控制路径</a><a href="#s05"><small>05</small>入组后还要完成私有握手</a><a href="#s06"><small>06</small>Provider 主动拷贝与会话退出</a></div><div class="tocgroup"><h4>创建与注册</h4><a href="#s07"><small>07</small>SMEM 如何把请求变成一份配置</a><a href="#s08"><small>08</small>Entity 何时选择单卡和多卡</a><a href="#s09"><small>09</small>可见卡 0、物理号和端点 ID</a><a href="#s10"><small>10</small>从地址窗口到真实共享池</a><a href="#s11"><small>11</small>同机共享池如何建立与重用</a><a href="#s12"><small>12</small>一段 DRAM 怎样注册到多张卡</a><a href="#s13"><small>13</small>两份导出材料如何装入 JOIN</a></div><div class="tocgroup"><h4>入组与建链</h4><a href="#s14"><small>14</small>从 Join 到 ACTIVE 要过哪些关</a><a href="#s15"><small>15</small>Store 维护两套状态机</a><a href="#s16"><small>16</small>ADD 上半场，导入 Entity</a><a href="#s17"><small>17</small>ADD 下半场，导入切片和 Key</a><a href="#s18"><small>18</small>端点列表和池 Key 怎样一一对应</a><a href="#s19"><small>19</small>选卡先看可连性，再看编号</a><a href="#s20"><small>20</small>从 Compose 到单卡 Prepare</a><a href="#s21"><small>21</small>ESTABLISH 与真正的就绪条件</a><a href="#s22"><small>22</small>怎样判断一条链路仍可用</a></div><div class="tocgroup"><h4>拷贝与完成</h4><a href="#s23"><small>23</small>从 smem_bm_copy 追到 Entity</a><a href="#s24"><small>24</small>地址归属、可访问范围和 rank</a><a href="#s25"><small>25</small>数据面的 Compose 怎样选择算子</a><a href="#s26"><small>26</small>例一，X2 向 P1 远端写 4 KiB</a><a href="#s27"><small>27</small>例二，P0 主动写入或读回 P1</a><a href="#s28"><small>28</small>例三，批量请求怎样拆分与同步</a><a href="#s29"><small>29</small>例四，X2 访问同机 P0 的池</a><a href="#s30"><small>30</small>未注册内存、Swap 与在途计数</a></div><div class="tocgroup"><h4>退组与销毁</h4><a href="#s31"><small>31</small>谁要等 REMOVE 的确认</a><a href="#s32"><small>32</small>P1 正常退组的完整时序</a><a href="#s33"><small>33</small>如何判断一条 ACK 真的有效</a><a href="#s34"><small>34</small>对端收到 REMOVE 后怎样清理</a><a href="#s35"><small>35</small>超时、重连和迟到的回执</a><a href="#s36"><small>36</small>Leave、Destroy 与 Uninit 的边界</a><a href="#s37"><small>37</small>MR 没有解除时为什么仍要保留池</a></div><div class="tocgroup"><h4>对照与实战</h4><a href="#s38"><small>38</small>融合部署借给了独立部署哪些能力</a><a href="#s39"><small>39</small>动态成员、扩容和异常恢复</a><a href="#s40"><small>40</small>用已有的 A5 记录验证流程判断</a><a href="#s41"><small>41</small>按首个失败阶段定位问题</a><a href="#s42"><small>42</small>课堂实验与单测阅读清单</a><a href="#s43"><small>43</small>用六个问题复述整条调用链</a></div></div></section><section id="s01"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　导读</span><strong>§ 01</strong></header><h2>从一次远端写看懂这次重构</h2><div class="body"><p>如果一个 Proxy 要向远端 Provider 的池内写入 4 KiB，谁告诉它该连哪张卡？谁给它这张卡的内存 Key？Provider 退出时，谁确认这笔写已经结束？这三个问题串起了 PR 的主要改动。</p>
+<h3>先看三条路径</h3>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>旧版 · 207e0749</th>
+<th>PR 版 · aab316f5</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>谁交换资源</td>
+<td>Store 组织入组，随后 URMA 私有连接再交换选中卡和 Key</td>
+<td>Store 的 ADD 携带 Entity 与 Slice，两端在导入时确定设备和 Key</td>
+</tr>
+<tr>
+<td>谁发起拷贝</td>
+<td>Proxy 经 DataOp 和专用代理，Provider 经控制服务和额外客户端</td>
+<td>两端都经 HostComposeDataOp，Provider 由多卡管理器分发</td>
+</tr>
+<tr>
+<td>谁确认退出</td>
+<td>Store 回复成员退出，私有会话另做 DRAIN / QUIESCED</td>
+<td>指定 Provider 请求 drain，Store 收齐匹配的 REMOVE 成功 ACK 再回复</td>
+</tr>
+</tbody></table>
+<h3>45 分钟串讲路线</h3>
+<p>用 5 分钟讲清四个 rank 与两套 Compose，7 分钟对照旧握手，13 分钟拆解新入组和多卡选路，10 分钟演算单笔与批量写，最后 10 分钟让听众判断迟到 ACK 能否安全释放池。第 40 节提供真实故障案例。</p>
+<h3>版本和边界</h3>
+<p>取自 <a href="https://gitcode.com/Ascend/memfabric_hybrid/pull/1949/diffs">GitCode PR #1949</a> 的 Git 对象。源分支是 <code>refac</code>，目标为 <code>master</code>。共同基线至 PR 头共 <strong>63 个文件，增加 4,369 行，删除 4,194 行</strong>。核对时目标头为 <code>82715849</code>，GitCode 试合并为 <code>d42e339d</code>。两组差异的稳定补丁 ID 一致。试合并引用不代表已经合入。</p>
+<blockquote>
+<p>主线限定为 BM、独立部署、Device URMA。文中“旧版”指共同基线，“新版”指本次 PR 快照。示例地址、编号和事件顺序用于推演，未做真机性能或兼容性测试。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L2085–2125" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L2085">旧·Entity 2085</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1942–1994" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1942">Entity 1942</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L410–475" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L410">群组 410</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s02">下一节　→</a></span><b>01　/　43</b></footer></div></section><section id="s02"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　导读</span><strong>§ 02</strong></header><h2>用四个 rank 贯穿整堂课</h2><div class="body"><p>下面假设两个节点，协议层配置与拓扑允许目标链路。P 表示出池的 Provider，X 表示使用池的 Proxy。字母后面的数字就是 rank，所有示例沿用这套编号。</p>
+<div class="nodes"><div><small>节点 A</small><b>P0　提供池</b><em>同机映射</em><b>X2　使用池</b></div><aside>Provider 间 G2G<strong>⟷</strong>跨节点访问<br>X2 → P1　X3 → P0</aside><div><small>节点 B</small><b>P1　提供池</b><em>同机映射</em><b>X3　使用池</b></div></div>
+
+<table>
+<thead>
+<tr>
+<th>进程</th>
+<th>本地贡献</th>
+<th>设备可见顺序示例</th>
+<th>本课任务</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A 上 P0</td>
+<td>2 GiB DRAM</td>
+<td>物理卡 [5, 2]</td>
+<td>接受本机映射，向 P1 发 G2G</td>
+</tr>
+<tr>
+<td>B 上 P1</td>
+<td>3 GiB DRAM</td>
+<td>物理卡 [7, 2]</td>
+<td>被远端写入，最后主动退组</td>
+</tr>
+<tr>
+<td>A 上 X2</td>
+<td>0</td>
+<td>使用物理卡 2</td>
+<td>读 P0 的本地池，写 P1 的远端池</td>
+</tr>
+<tr>
+<td>B 上 X3</td>
+<td>0</td>
+<td>使用物理卡 7</td>
+<td>本地使用 P1，远程访问 P0</td>
+</tr>
+</tbody></table>
+<h3>自测第一题</h3>
+<p>假设四个 rank 都已加入，且除角色剪枝外没有其他限制。四个点最多组成 6 对无向关系，去掉 X2 与 X3，剩下 <strong>5 对关系、10 条有向建链状态</strong>。P1 退出时，P0、X2、X3 都可能要处理它的 REMOVE。</p>
+<blockquote>
+<p>“P1 在 B 节点”只描述内存归属。X3 可以把同机的 P1 池映射进自己的地址空间，拷贝分组有时把这个地址算作 X3 本地。P1 的 rank 身份仍然是 1。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L400–426" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L400">BM 400</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L493–531" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L493">群组 493</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1145–1210" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1145">Segment 1145</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s03">下一节　→</a></span><b>02　/　43</b></footer></div></section><section id="s03"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　导读</span><strong>§ 03</strong></header><h2>认清两套 Compose 和六份状态</h2><div class="body"><p>从上往下读创建流程，再从下往上看一次拷贝怎样完成。最容易混淆的是两个 Compose。一个安排通信资源，一个为每笔数据操作挑执行器。</p>
+<div class="flow"><b>资源准备</b><span>SMEM</span><i>→</i><span>Entity</span><i>→</i><span>ComposeTransport</span><i>→</i><span>单卡或多卡</span></div>
+<div class="flow"><b>数据提交</b><span>Entity</span><i>→</i><span>HostComposeDataOp</span><i>→</i><span>Device URMA 算子</span><i>→</i><span>已选传输实例</span></div>
+
+<table>
+<thead>
+<tr>
+<th>看哪一层</th>
+<th>主要状态</th>
+<th>它能回答什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>SMEM / Store</td>
+<td><code>joined_</code>、<code>states_</code>、<code>links_</code></td>
+<td>哪些 rank 应当通信？谁已被提升为 ACTIVE？</td>
+</tr>
+<tr>
+<td>MemEntityDefault</td>
+<td><code>importedRanks_</code>、<code>imported<wbr>Memories_</code></td>
+<td>有哪些对端描述和 Key？何时准备传输、何时清理？</td>
+</tr>
+<tr>
+<td>HybmConnBasedSegment</td>
+<td><code>imported<wbr>Providers_</code>、<code>localShmBase_</code></td>
+<td>这段 GVA 属于谁，是否已有同机映射？</td>
+</tr>
+<tr>
+<td>ComposeTransportManager</td>
+<td><code>transports_</code>、<code>selectedCards_</code>、<code>connected<wbr>Protocols_</code></td>
+<td>有哪些协议实例？Proxy 对某个 Provider 选了哪张卡？</td>
+</tr>
+<tr>
+<td>多卡 / 单卡 Transport</td>
+<td><code>routes_</code>、<code>remoteRanks_</code>、<code>pendingCounts_</code></td>
+<td>在哪张卡上，使用哪个通道和内存视图？还有多少提交待确认？</td>
+</tr>
+<tr>
+<td>HostComposeDataOp</td>
+<td><code>rankProtocols_</code>、具体 DataOp</td>
+<td>这次优先用 SHM、URMA，还是其他可用算子？</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>初始化时 HostComposeDataOp 从传输 Compose 取出具体的子管理器，交给 DataOpDeviceURMA。热路径因此可以直接调用单卡或多卡管理器。不要把两套 Compose 画成每笔 IO 必经的两层串联转发。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1995–2029" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1995">Entity 1995</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L414–452" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L414">传输 Compose 414</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L36–103" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L36">算子 Compose 36</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L512–564" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L512">多卡 512</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s04">下一节　→</a></span><b>03　/　43</b></footer></div></section><section id="s04"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　旧版</span><strong>§ 04</strong></header><h2>创建时已有两条控制路径</h2><div class="body"><p>旧版的 SMEM 负责群组成员与建链编排。独立 URMA 又维护专用的 Provider 监听端和 Proxy 客户端，处理按卡协商。先分开看二者各自准备的对象。</p>
+<h3>Provider 进程 P1</h3>
+<ol>
+<li><code>SmemBmEntry::Initialize</code> 设置 Store 回调并创建 Entity。旧 <code>Init<wbr>Trans<wbr>Manager</code> 判断独立部署角色，Provider 直接进入 <code>Init<wbr>Provider<wbr>Service</code>。</li>
+<li><code>UrmaProviderControlServer::Init</code> 枚举可见卡。每张卡一个 <code>Urma<wbr>Provider<wbr>Device</code>，里面已有 <code>Device<wbr>Urma<wbr>Transport<wbr>Manager</code>。服务侧按被动模式打开，另建监听 socket 并生成 control URL。</li>
+<li><code>Reserve<wbr>Memory<wbr>Space</code> 先由 Segment 映射共享池。Entity 将整池 HVA、大小、GVA 和 rank 交给 <code>providerServer_-&gt;RegisterMemory</code>，逐卡注册。<code>Start</code> 启动接收循环。</li>
+<li><code>Alloc<wbr>Local<wbr>Memory</code> 给池建立切片。旧 Device 传输路径跳过这次常规 DRAM 注册。导出 Entity 时把控制 URL 写入 <code>nic</code>。有 <code>provider<wbr>Server_</code> 的路径跳过普通 DataOp 初始化。</li>
+</ol>
+<h3>这套对象如何保留设备上下文</h3>
+<p>旧服务的每个设备包装对象保存自己的上下文，切卡时要恢复对应环境。重构后，多卡管理器用 Card 保存这些数据，按操作切换上下文。旧 UrmaProviderDevice 和 UrmaProviderContext 随之移除。原头文件仍保留 RDMA 上下文。</p>
+<h3>Proxy 进程 X2</h3>
+<p><code>Init<wbr>Trans<wbr>Manager</code> 创建传输 Compose 并标记 <code>isProxy</code>。旧 <code>OpenTransport</code> 选出 <code>Urma<wbr>Proxy<wbr>Transport<wbr>Manager</code>，其内部再持有单卡设备。Proxy 仍创建 HostComposeDataOp，有资格走本机 SHM 或远端 URMA。</p>
+<blockquote>
+<p>此时 Store 可以告诉 X2 去哪里找到 P1。P1 的具体卡和可用远端内存 Key 要等下一阶段的私有协商才能确定。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L2050–2134" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L2050">旧·Entity 2050</a><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L203–224" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L203">旧·Entity 203</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L37–108" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L37">旧·控制服务 37</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L148–172" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L148">旧·传输 Compose 148</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp · L82–99" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L82">旧·Proxy 82</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L27–82" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L27">多卡 27</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s05">下一节　→</a></span><b>04　/　43</b></footer></div></section><section id="s05"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　旧版</span><strong>§ 05</strong></header><h2>入组后还要完成私有握手</h2><div class="body"><p>先有 JOIN、ADD，再有 ESTABLISH。旧 Proxy 在导入切片后调用 <code>Prepare<wbr>Device<wbr>Provider<wbr>Links</code>，跳过本机 Provider，按已导入的远端池组装 <code>provider<wbr>Control<wbr>Url</code> 和 <code>provider<wbr>Gva<wbr>Base</code>。专用 Proxy 的 <code>Prepare</code> 解析地址并缓存 Provider 信息。</p>
+<p><svg class="seq" role="img" aria-label="X2 · Proxy | P1 · 控制服务 | P1 · 单卡" viewBox="0 0 690 277"><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M80 33V272"/><rect x="4" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="80" y="23" font-size="14" fill="white">X2 · Proxy</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M345 33V272"/><rect x="269" y="2" width="152" height="31" rx="6" fill="#076c65"/><text x="345" y="23" font-size="14" fill="white">P1 · 控制服务</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M610 33V272"/><rect x="534" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="610" y="23" font-size="14" fill="white">P1 · 单卡</text><path d="M80 65 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 65 l-8 -4 v8 Z" fill="#0a7772"/><text x="212.5" y="58" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">ConnectToHost 后发送 HELLO</text><path d="M345 103 H610" stroke="#0a7772"  stroke-width="1.6"/><path d="M610 103 l-8 -4 v8 Z" fill="#0a7772"/><text x="477.5" y="96" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">筛选兼容卡，查询池 Key，Prepare</text><path d="M345 141 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 141 l8 -4 v8 Z" fill="#305a99"/><text x="234" y="134" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">OFFER · 卡端点 / 池范围 / Key / port</text><path d="M80 179 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 179 l-8 -4 v8 Z" fill="#0a7772"/><text x="212.5" y="172" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">X2 导入并等待通道，发送 READY</text><path d="M610 217 H345" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M345 217 l8 -4 v8 Z" fill="#305a99"/><text x="477.5" y="210" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">P1 在本端等待对应 rank 的通道就绪</text><path d="M345 255 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 255 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="248" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">检查 READY 后返回 ACK</text></svg></p>
+<h3>各帧分别解决什么</h3>
+<ul>
+<li><strong>HELLO</strong> 带发起方 rank、物理设备号、协议和端点。P1 在兼容候选里优先找同物理号，找不到则按发起 rank 对候选数取模。</li>
+<li><strong>OFFER</strong> 给出这一张卡的私有数据、GVA 基址、池长和 Key。X2 校验 rank、协议与范围，把 Key 地址更新为本端所用的 Provider GVA，调用单卡 <code>Prepare</code>。</li>
+<li><strong>READY / ACK</strong> 汇合两边各自的就绪结果。图中两侧的通道等待可以并行。握手成功后保留控制连接，用于后续会话管理。</li>
+</ul>
+<blockquote>
+<p>私有 ACK 只完成这条会话。Store 的 ESTABLISH_ACK 和最终的 PROMOTE 仍有各自的状态条件。大块业务数据经 HCOMM 传输。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L813–839" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L813">旧·Entity 813</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp · L200–306" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L200">旧·Proxy 200</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L213–296" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L213">旧·控制服务 213</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_protocol.h · L16–30" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_protocol.h#L16">旧·帧定义 16</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s06">下一节　→</a></span><b>05　/　43</b></footer></div></section><section id="s06"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　旧版</span><strong>§ 06</strong></header><h2>Provider 主动拷贝与会话退出</h2><div class="body"><p>P0 既要对外提供池，也可能主动向 P1 写。旧版为这两个方向分别维护服务对象和出站客户端，因而同一个 Provider 有两套连接管理入口。</p>
+<div class="flow"><b>被访问</b><span>对端 Proxy</span><i>→</i><span>控制服务会话</span><i>→</i><span>UrmaProviderDevice</span><i>→</i><span>单卡 Transport</span></div>
+<div class="flow"><b>主动发起</b><span>P0 的 Entity</span><i>→</i><span>控制服务 DataCopy</span><i>→</i><span>额外 PeerClient</span><i>→</i><span>单卡 Transport</span></div>
+
+<h3>P0 写 P1 时，谁负责地址换算</h3>
+<p><code>Connect<wbr>Provider<wbr>Peers</code> 仅为符合条件的对端 Provider 组织选项，按需在可见设备 0 上再开一个 <code>Urma<wbr>Proxy<wbr>Transport<wbr>Manager</code>。这是 <code>provider<wbr>Peer<wbr>Client_</code>，也会连接对方的私有服务。</p>
+<p>旧 Entity 的 <code>CopyData</code> 命中 <code>GetUrmaProvider()</code> 就提前转给服务。服务检查方向和范围，经 <code>Register<wbr>Peer<wbr>Pool</code> 确保出站客户端可用本地池，然后按 <code>本地 HVA = 池 HVA +（本地 GVA − 池 GVA）</code> 换算，调用客户端的 WriteRemote 或 ReadRemote。批量路径在服务里校验、分片、按 peer 分组和同步。</p>
+<h3>旧版也有排空机制</h3>
+<p>Store 的 Checkout 安排 REMOVE 后即可回复。私有会话另行处理退出。服务把会话置为 closing，对已暴露且尚未静默的存活会话发 <code>DRAIN</code>，等 <code>QUIESCED</code> 或会话结束。Proxy 标记 draining，检查在途计数，排空后尝试发 <code>QUIESCED</code>，再清理单卡资源。超时可保留资源。</p>
+<blockquote>
+<p>新版删掉了该 URMA 私有会话层。后文要追问的是谁接替了旧会话提供的退出确认，以及哪些数据面保护继续保留。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L976–1022" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L976">旧·Entity 976</a><a class="old" title="旧版 src/hybm/csrc/entity/hybm_entity_default.cpp · L1431–1454" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/entity/hybm_entity_default.cpp#L1431">旧·Entity 1431</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L479–560" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L479">旧·控制服务 479</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L335–378" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L335">旧·控制服务 335</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp · L329–386" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L329">旧·Proxy 329</a><a class="old" title="旧版 src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L401–433" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L401">旧·群组 401</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s07">下一节　→</a></span><b>06　/　43</b></footer></div></section><section id="s07"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 07</strong></header><h2>SMEM 如何把请求变成一份配置</h2><div class="body"><p>以 <code>smem_bm_init</code> 后调用 <code>smem_bm_create2</code> 的 BM 用法为例。创建阶段得到可参加入组的本地对象，向远端发起拷贝还需要完成 Join。</p>
+<div class="flow"><b>创建</b><span>create2</span><i>→</i><span>填充 hybm_options</span><i>→</i><span>Entry.Initialize</span><i>→</i><span>Entity 与池就绪</span></div>
+
+<h3>三处“角色”分别给谁用</h3>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>判断依据</th>
+<th>实际用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>SMEM 创建层</td>
+<td>独立模式下 <code>localDRAMSize &gt; 0</code> 推导 Provider，否则为 Proxy。显式角色标志须一致</td>
+<td>写入 <code>clusterRole</code>，Proxy 本地 DRAM 和 HBM 都应为零</td>
+</tr>
+<tr>
+<td>Entry / Store</td>
+<td><code>DeriveRankRole</code> 按本地 DRAM 与 HBM 是否都为零推导 <code>rankRole_</code></td>
+<td>JOIN 消息携带，服务端据此剪掉 Proxy 对，判断 drain 请求</td>
+</tr>
+<tr>
+<td>Entity / Segment</td>
+<td>初始化按 <code>Resolve<wbr>Host<wbr>Combo<wbr>Role</code> 读取配置，Segment 在校验和预留时解析角色</td>
+<td>决定打开几张卡、是否出池、哪些映射属于本机</td>
+</tr>
+</tbody></table>
+<p><code>maxDramSize</code> 变成每个 rank 的 <code>maxDRAMSize</code>。<code>localDRAMSize</code> 变成 <code>hostVASpace</code>，表示这一端实际贡献的容量。X2 的前者可以非零，后者为零。</p>
+<h3>入口限制是理解后续分支的前提</h3>
+<p>BM 为独立 Device URMA 补 <code>HOST_SHM</code>。这条组合路径要求只配一种相应传输方式，池只使用 DRAM。<code>smem_bm_create2</code> 解析节点身份，并把 rank、worldSize、设备号、协议及部署模式交给 HyBM。用户在本地仍可使用设备缓冲区做数据源或目的。</p>
+<blockquote>
+<p>Store 的 <code>providerRanks_</code> 另从 externalInfo 识别 Provider 切片。仅凭一个 rank 在 Store 中被标为有内存贡献，无法反推客户端一定会请求 drain。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L400–426" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L400">BM 400</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L471–550" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L471">BM 471</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.h · L130–134" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.h#L130">Entry.h 130</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1534–1544" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1534">群组 1534</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s08">下一节　→</a></span><b>07　/　43</b></footer></div></section><section id="s08"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 08</strong></header><h2>Entity 何时选择单卡和多卡</h2><div class="body"><p><code>MemEntityDefault::Initialize</code> 先校验并保存配置，依次初始化 TagManager、扩展库、Segment、Transport 和 DataOp。随后 Entry 才调 <code>hybm_reserve_mem_space</code>。这个顺序决定了哪些角色信息已经可用。</p>
+<div class="flow"><b>初始化</b><span>InitSegment</span><i>→</i><span>InitTransManager</span><i>→</i><span>InitDataOperator</span><i>→</i><span>Reserve</span></div>
+
+<table>
+<thead>
+<tr>
+<th>分支</th>
+<th>传给 Transport 的关键信息</th>
+<th>创建出来的对象</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>独立 URMA Provider</td>
+<td><code>standalone=true</code>，<code>allVisibleDevices=true</code></td>
+<td>Compose → MultiDevice → 每张可见卡一个 DeviceUrma</td>
+</tr>
+<tr>
+<td>独立 URMA Proxy</td>
+<td><code>standalone=true</code>，<code>allVisibleDevices=false</code></td>
+<td>Compose → 单个 DeviceUrma，记录 <code>singlePhyId_</code></td>
+</tr>
+<tr>
+<td>融合 Device URMA</td>
+<td>不打开独立、多卡标志</td>
+<td>需要传输时走 Compose → DeviceUrma</td>
+</tr>
+<tr>
+<td>独立 Device RDMA</td>
+<td>Provider 走服务分支，Proxy 设置 <code>isProxy</code></td>
+<td>保留 RdmaProviderControlServer 与 RDMA 代理</td>
+</tr>
+<tr>
+<td>独立 Host RDMA</td>
+<td>Provider 仍进入 <code>Init<wbr>Provider<wbr>Service</code></td>
+<td>使用 HostRdmaProviderService，不能套用 URMA 多卡规则</td>
+</tr>
+</tbody></table>
+<h3>两处容易沿用旧结论的地方</h3>
+<ul>
+<li>普通单 rank 有跳过传输的优化，独立部署不受这条提前返回限制。即使当前没有其他对端，也需要准备未来可被访问的池。</li>
+<li>新版 URMA Provider 不再设置 <code>provider<wbr>Server_</code>，因此能进入普通 HostComposeDataOp 初始化。<code>local<wbr>Shm<wbr>Urma<wbr>Enabled_</code> 按配置角色、独立模式、Device URMA 和 <code>ASCEND_950</code> 一起判断，仅适用于 Proxy。</li>
+</ul>
+<blockquote>
+<p>看到 <code>provider<wbr>Server_</code> 仍在文件中很正常。查看赋值分支比搜索变量名更可靠。PR 删除的是 URMA 的专用服务实现。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L98–125" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L98">Entity 98</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1922–2029" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1922">Entity 1922</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L146–210" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L146">传输 Compose 146</a><a class="new" title="PR test/ut/testcase/hybm/hybm_entity_default_test.cpp · L1947–2000" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1947">Entity UT 1947</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s09">下一节　→</a></span><b>08　/　43</b></footer></div></section><section id="s09"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 09</strong></header><h2>可见卡 0、物理号和端点 ID</h2><div class="body"><p>P1 的可见设备顺序为 [7, 2]。在该进程内，用户设备号 0 对应物理 7，用户设备号 1 对应物理 2。这里假设驱动给出了这样的可见顺序，选卡还要满足端点兼容性。</p>
+<table>
+<thead>
+<tr>
+<th>标识</th>
+<th>来自哪里</th>
+<th>在哪里使用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>rankId</td>
+<td>群组中的进程编号</td>
+<td>Store 消息、路由键、Provider 间建链角色</td>
+</tr>
+<tr>
+<td>deviceId / userId</td>
+<td>当前进程可见的设备序号</td>
+<td><code>SetDevice</code>、拓扑初始化、判断是否为可见 0 卡</td>
+</tr>
+<tr>
+<td>logicId</td>
+<td>由用户设备号查询得到</td>
+<td>HAL 注册和反注册 Host 内存时指定设备</td>
+</tr>
+<tr>
+<td>phyId</td>
+<td>当前卡对应的物理编号</td>
+<td>对端筛选、优先同物理号、诊断日志</td>
+</tr>
+<tr>
+<td>localId / remoteId</td>
+<td>URMA 端点描述中的拓扑标识</td>
+<td>检查一对端点能否唯一匹配</td>
+</tr>
+</tbody></table>
+<h3>打开设备时发生了什么</h3>
+<p><code>MultiDeviceTransportManager::OpenDevice</code> 查询可见 NPU 数，按用户设备号顺序执行 <code>OpenCard</code>。每张卡保存物理号、逻辑号、ACL context 与单卡管理器。打开失败会尝试关闭此前成功的卡。常用 NIC 信息来自首卡。</p>
+<p>独立单卡打开时切换设备并刷新 HCOMM 当前设备。Provider 的非零可见卡设置 <code>passive_=true</code>，仍能提供端点和内存，跳过主动提交需要的一些初始化。可见 0 卡既能接入 Proxy，也能主动发起 Provider 间传输。切卡时 <code>DeviceContext</code> 同步切换 ACL 并刷新 HCOMM，作用域结束时尝试恢复原上下文。</p>
+<blockquote>
+<p>被动卡、socket 的 server 角色、Provider 进程是三个不同概念。即使 P0 在连接上是 server，也可以用可见 0 卡发起写。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L26–127" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L26">多卡 26</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L482–507" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L482">单卡 482</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L838–894" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L838">单卡 838</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2038–2057" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2038">单卡 2038</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s10">下一节　→</a></span><b>09　/　43</b></footer></div></section><section id="s10"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 10</strong></header><h2>从地址窗口到真实共享池</h2><div class="body"><p>假设每个 rank 的 DRAM 窗口 W 为 4 GiB，起点为 B。Segment 预留总跨度 4W。下面按教学示例标出各自实际贡献的容量。X2 和 X3 有 rank 窗口，但没有贡献池。</p>
+<div class="windows"><div><b>P0 · 2 GiB</b><div><i style="width:50%"></i></div><small>B</small></div><div><b>P1 · 3 GiB</b><div><i style="width:75%"></i></div><small>B + W</small></div><div><b>X2 · 未出池</b><div><i style="width:0%"></i></div><small>B + 2W</small></div><div><b>X3 · 未出池</b><div><i style="width:0%"></i></div><small>B + 3W</small></div></div>
+
+<h3>从地址可以算出什么</h3>
+<ul>
+<li>对落在整个预留区内的地址 A，窗口编号为 <code>floor((A − B) / W)</code>，rank r 的窗口基址为 <code>B + r × W</code>。</li>
+<li><code>B + W + 4 KiB</code> 位于 P1 的池内。<code>B + W + 3.5 GiB</code> 也在 rank 1 窗口，但已经超出 3 GiB 实际池。只求出 rank 无法证明整笔传输有效。</li>
+<li>普通地址模式预留时用 <code>PROT_NONE</code> 保留窗口，本地基址取本 rank 窗口起点。56 位 GVA 模式用 VA 管理器给出的本地地址，不能假设 GVA、HVA 和 DVA 数值相同。</li>
+</ul>
+<h3>两个不同的时刻</h3>
+<p><code>Reserve<wbr>Memory<wbr>Space</code> 中，Provider 用 <code>MapProviderShm</code> 在本地基址映射实际池。稍后的 <code>Alloc<wbr>Local<wbr>Memory</code> 才登记 GVA 到 Host VA 的关系、推进 <code>allocatedSize_</code> 并创建 MemSlice。当前 Provider 只支持一个在册池切片，按 2 MiB 对齐，不能超过实际容量。Proxy 自己分配会被拒绝，SMEM 在零贡献时提前跳过。</p>
+<blockquote>
+<p><code>Release<wbr>Slice<wbr>Memory</code> 清除 VA 登记、导出缓存和切片记录，保留已分配计数。单独释放切片不能据此推断同一段可重新从偏移 0 分配。新一轮 Reserve 才初始化这些计数。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L131–190" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L131">Segment 131</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L214–256" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L214">Segment 214</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L746–784" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L746">Segment 746</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.h · L206–209" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.h#L206">Segment.h 206</a><a class="new" title="PR src/hybm/csrc/common/hybm_define.h · L31–38" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_define.h#L31">常量 31</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s11">下一节　→</a></span><b>10　/　43</b></footer></div></section><section id="s11"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 11</strong></header><h2>同机共享池如何建立与重用</h2><div class="body"><p>原 <code>hybm_conn_based_provider.cpp</code> 被删除，Provider 的角色、导入、映射与地址分类集中在 <code>Hybm<wbr>Conn<wbr>Based<wbr>Segment</code>。通用的文件和映射操作收进 <code>HostShmPool</code>，供连接式内存段和 Host SHM 段复用。</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>Provider 创建</th>
+<th>Proxy 打开</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>默认 memfd</td>
+<td><code>MF_HOST_SHM_USE_MEMFD</code> 默认 1，<code>TryMapMemfd</code> 默认使用大页。创建、调整长度、固定共享映射</td>
+<td>用描述里的 PID 与 FD 组出 <code>/proc/&lt;pid&gt;/fd/&lt;fd&gt;</code>，打开后读取文件元数据</td>
+</tr>
+<tr>
+<td>命名文件</td>
+<td>关闭 memfd 后，根据大页文件系统可用性选目录。文件名含节点身份哈希，创建时独占加锁</td>
+<td>先试偏好目录，再试另一目录。未就绪可做最多 50 轮查找，轮间等待 2 秒</td>
+</tr>
+</tbody></table>
+<h3>X2 收到同机 P0 的池描述</h3>
+<ol>
+<li><code>Pre<wbr>Open<wbr>Local<wbr>Provider<wbr>Shm</code> 在段写锁外预打开，减少文件等待对地址分类的影响。记录大小、设备号和 inode。相同路径重新创建的文件可能已换了底层对象。</li>
+<li><code>Import<wbr>Host<wbr>Provider</code> 识别重复描述，检查大小以及 Proxy 关心的 GVA、切片编号与节点身份。复用同一映射前还要核对文件身份，否则先拆旧映射。</li>
+<li><code>Map<wbr>Local<wbr>Provider<wbr>Shm<wbr>Internal</code> 检查偏移和长度，把池映到 Proxy 本地基址，登记导入 GVA → HVA，按条件调用 <code>Register<wbr>Local<wbr>Shm<wbr>For<wbr>Urma</code>，最后接管 FD。</li>
+</ol>
+<blockquote>
+<p>memfd 分支失败会返回错误。命名文件分支的目录选择与重试是另一条流程。看到大页 memfd 分配失败时，不应等待它自动切到普通文件。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/mm/hybm_conn_based_provider.cpp · L793–861" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/mm/hybm_conn_based_provider.cpp#L793">旧·原池实现 793</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1365–1390" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1365">Segment 1365</a><a class="new" title="PR src/hybm/csrc/common/hybm_host_shm_util.cpp · L178–265" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.cpp#L178">共享池 178</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L893–923" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L893">Segment 893</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1071–1143" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1071">Segment 1071</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1145–1230" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1145">Segment 1145</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s12">下一节　→</a></span><b>11　/　43</b></footer></div></section><section id="s12"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 12</strong></header><h2>一段 DRAM 怎样注册到多张卡</h2><div class="body"><p>旧 Provider 在 Reserve 阶段交给控制服务逐卡注册。新版独立 URMA 经正常切片分配路径，以 <code>MemSlice.vAddress_</code> 为注册起点，把同一段 DRAM 交给传输 Compose。独立 Device RDMA 仍有跳过常规注册的条件。</p>
+<div class="flow"><b>注册</b><span>Entity 分配切片</span><i>→</i><span>Compose 按协议</span><i>→</i><span>MultiDevice 按卡</span><i>→</i><span>DeviceUrma 注册</span></div>
+
+<h3>用 P1 的两张卡演算</h3>
+<table>
+<thead>
+<tr>
+<th>记录</th>
+<th>可见 0 · 物理 7</th>
+<th>可见 1 · 物理 2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Host 侧</td>
+<td>同一 HVA 及 3 GiB 池长</td>
+<td>同一 HVA 及 3 GiB 池长</td>
+</tr>
+<tr>
+<td>设备侧</td>
+<td>切入 context 0，按 logicId 映射出 DVA₀</td>
+<td>切入 context 1，按 logicId 映射出 DVA₁</td>
+</tr>
+<tr>
+<td>Binding</td>
+<td>记录是否拥有 HAL 映射、是否持有 MR</td>
+<td>独立记录本卡的 mapped 和 registered</td>
+</tr>
+<tr>
+<td>导出</td>
+<td>查询本卡的 Key K₀</td>
+<td>查询本卡的 Key K₁</td>
+</tr>
+</tbody></table>
+<p>这里的 MR 指 Memory Region。多卡层用 <code>registrations_[mr.addr]</code> 持有原区域和各卡 Binding，拒绝重复起址。DRAM 未提供显式 DVA 时通常逐卡 <code>Hal<wbr>Host<wbr>Register</code>，单卡且已有合适 VA 转换时可复用。调用 <code>RegisterMemoryRegion(mr, deviceVa)</code> 将映射结果传入单卡。</p>
+<h3>第二张卡失败怎么办</h3>
+<p>反向遍历本次已尝试的卡，包括失败卡。只对持有的 MR 做反注册，只对自有 HAL 映射做解除。全部释放成功才删除表项。释放不完整会保留记录，使 <code>Retains<wbr>Registration</code> 能阻止过早释放底层池。Compose 层还负责跨协议的逆序回滚。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L266–318" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L266">Entity 266</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L295–321" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L295">传输 Compose 295</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L197–330" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L197">多卡 197</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1522–1582" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1522">单卡 1522</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2023–2072" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2023">多卡 UT 2023</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s13">下一节　→</a></span><b>12　/　43</b></footer></div></section><section id="s13"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　创建与注册</span><strong>§ 13</strong></header><h2>两份导出材料如何装入 JOIN</h2><div class="body"><p>Entry 创建时先导出本地切片，再导出 Entity。接收方则先读 Entity，再读切片。发送与接收的处理顺序不同，原因是接收方必须先决定端点，才能从一组 Key 中取出对应的那份。</p>
+<table>
+<thead>
+<tr>
+<th>消息位置</th>
+<th>生产者和内容</th>
+<th>消费者</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>RankFullInfo.baseInfo</code></td>
+<td><code>Export<wbr>Entity<wbr>Exchange<wbr>Info</code> 写 rank、物理号、NIC、分层协议、拓扑及传输私有数据</td>
+<td><code>Import<wbr>Peer<wbr>Entities</code> 恢复对端身份和端点，准备通道</td>
+</tr>
+<tr>
+<td><code>externalInfo[i]</code> 前半</td>
+<td>Segment 写 <code>HostExportInfo</code>，包括 GVA、长度、rank、切片号、段类型、节点身份与共享池信息</td>
+<td><code>Import<wbr>For<wbr>Segment</code> 识别池，按需映射同机共享内存</td>
+</tr>
+<tr>
+<td><code>externalInfo[i]</code> 后半</td>
+<td><code>Resolve<wbr>Slice<wbr>Transport<wbr>Key</code> 查询 MR，必要时用 GVA 更新 Key，随后追加传输描述</td>
+<td><code>Import<wbr>For<wbr>Transport<wbr>Precheck</code> 取 Key，按选卡结果保留所需部分</td>
+</tr>
+</tbody></table>
+<h3>两个经常被混用的字段</h3>
+<p><code>TransportPrivateData.key.keys</code> 这里承载端点描述，<code>SliceExportTransportKey.key.keys</code> 承载内存注册导出数据。它们都表现为若干个 64 位字，解释方式完全不同。设备 Key 中还可能含设备标记区的描述，用于传输完成相关操作。</p>
+<h3>旧版与新版差异</h3>
+<p>旧 URMA 服务通过 <code>nic</code> 传递控制地址，服务基类默认 <code>Export<wbr>Memory<wbr>Key</code> 不填池 Key，真正的 Key 在 OFFER 才给出。新版由 Compose 导出传输私有数据，独立 Device URMA 对非空池查询 Key 失败会使导出失败。零贡献 X2 仍有 baseInfo，可被 P1 准备成通信对端。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L141–219" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L141">Entry 141</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L509–556" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L509">Entity 509</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L578–662" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L578">Entity 578</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L278–301" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L278">Segment 278</a><a class="old" title="旧版 src/hybm/csrc/transport/common/provider_service.h · L23–33" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/common/provider_service.h#L23">旧·服务接口 23</a><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L237–260" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L237">旧·控制服务 237</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s14">下一节　→</a></span><b>13　/　43</b></footer></div></section><section id="s14"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 14</strong></header><h2>从 Join 到 ACTIVE 要过哪些关</h2><div class="body"><p>假设 P1 已经 ACTIVE，新的 X2 请求加入。图中省去其他 rank 和重试，两个方向的 ADD、ESTABLISH 可以交错。读图时先只沿 X2 的箭头走一遍，再看 P1 为什么也必须参与。</p>
+<p><svg class="seq" role="img" aria-label="X2 · 新成员 | Store · GM | P1 · 已在组" viewBox="0 0 690 467"><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M80 33V462"/><rect x="4" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="80" y="23" font-size="14" fill="white">X2 · 新成员</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M345 33V462"/><rect x="269" y="2" width="152" height="31" rx="6" fill="#076c65"/><text x="345" y="23" font-size="14" fill="white">Store · GM</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M610 33V462"/><rect x="534" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="610" y="23" font-size="14" fill="white">P1 · 已在组</text><path d="M80 65 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 65 l-8 -4 v8 Z" fill="#0a7772"/><text x="284.40000000000003" y="58" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">JOIN · role / baseInfo / externalInfo</text><path d="M345 103 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 103 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="96" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">CheckIn 成功，回复 JOIN 请求</text><path d="M345 141 H610" stroke="#0a7772"  stroke-width="1.6"/><path d="M610 141 l-8 -4 v8 Z" fill="#0a7772"/><text x="477.5" y="134" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">ADD · 交给 P1 的 X2 端点</text><path d="M345 179 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 179 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="172" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">ADD · 交给 X2 的 P1 端点和池</text><path d="M610 217 H345" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M345 217 l8 -4 v8 Z" fill="#305a99"/><text x="477.5" y="210" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">ADD_ACK · P1 已处理导入</text><path d="M80 255 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 255 l-8 -4 v8 Z" fill="#0a7772"/><text x="212.5" y="248" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">ADD_ACK · X2 已处理导入</text><path d="M345 293 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 293 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="286" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">ESTABLISH · 映射并确认通道</text><path d="M345 331 H610" stroke="#0a7772"  stroke-width="1.6"/><path d="M610 331 l-8 -4 v8 Z" fill="#0a7772"/><text x="477.5" y="324" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">ESTABLISH · 对端也执行</text><path d="M80 369 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 369 l-8 -4 v8 Z" fill="#0a7772"/><text x="212.5" y="362" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">ESTABLISH_ACK · X2 → P1</text><path d="M610 407 H345" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M345 407 l8 -4 v8 Z" fill="#305a99"/><text x="477.5" y="400" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">ESTABLISH_ACK · P1 → X2</text><path d="M345 445 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 445 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="438" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">PROMOTE_TO_ACTIVE · 唤醒 Join</text></svg></p>
+<h3>为什么 JOIN 回复成功还会超时</h3>
+<p><code>SmemBmEntry::Join</code> 先创建 promise，再发送包含本地描述的 <code>RankFullInfo</code>。<code>TcpConfigStore::Join</code> 返回后，Entry 还要等 future。服务端 CheckIn 会安排双向 ADD，发送线程与 JOIN 回复没有图示以外的严格先后保证。只有客户端收到 PROMOTE，回调才写 <code>joined_=true</code> 并兑现 promise。</p>
+<blockquote>
+<p>默认 <code>MF_GROUP_JOIN_MAX_TIMEOUT</code> 为 900 秒。收到拒绝与收到 JOIN 成功后等不到 PROMOTE 是两种不同失败。后者会额外发 Leave 清理，本 PR 为指定 Provider 加上了退出确认。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L284–336" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L284">Entry 284</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L843–880" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L843">Entry 843</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp · L198–224" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L198">Store 客户 198</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp · L1946–1990" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1946">Store 服务 1946</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L237–305" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L237">群组 237</a><a class="new" title="PR src/smem/csrc/common/smem_types.h · L62–66" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/common/smem_types.h#L62">常量 62</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s15">下一节　→</a></span><b>14　/　43</b></footer></div></section><section id="s15"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 15</strong></header><h2>Store 维护两套状态机</h2><div class="body"><p>rank 状态描述一个成员的生命周期，link 状态描述某个方向的命令执行进度。<code>LinkIndex(src,dst) = src × maxRanks + dst</code>。X2 导入 P1 与 P1 导入 X2 各有一个格子。</p>
+<div class="flow"><b>成员状态</b><span>IDLE</span><i>→</i><span>CHECKED_IN</span><i>→</i><span>ACTIVE</span><i>→</i><span>退出后 IDLE</span></div>
+<div class="flow"><b>单向链路</b><span>EXCHANGING</span><i>→</i><span>EXCHANGED</span><i>→</i><span>CONNECTING</span><i>→</i><span>CONNECTED</span></div>
+
+<table>
+<thead>
+<tr>
+<th>事件</th>
+<th>服务端动作</th>
+<th>还缺什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CheckIn 接纳</td>
+<td>保存 base、external、role，置 CHECKED_IN，登记 alive</td>
+<td>对每个应连接的现存 peer 发双向 ADD</td>
+</tr>
+<tr>
+<td>ADD 成功 ACK</td>
+<td><code>EXCHANGING → EXCHANGED</code></td>
+<td>转换驱动安排 ESTABLISH</td>
+</tr>
+<tr>
+<td>ESTABLISH 发送成功</td>
+<td><code>EXCHANGED → CONNECTING</code></td>
+<td>等执行端完成映射和通道确认</td>
+</tr>
+<tr>
+<td>ESTABLISH 成功 ACK</td>
+<td><code>CONNECTING → CONNECTED</code></td>
+<td>还要检查对向格及其他应连 peers</td>
+</tr>
+<tr>
+<td>Promote</td>
+<td>成员进入 ACTIVE，锁外通知客户端</td>
+<td>客户端回调设置 joined 并唤醒等待者</td>
+</tr>
+</tbody></table>
+<h3>哪些对端要计入</h3>
+<p><code>ShouldLink</code> 排除自己、越界和 Proxy 对。协议元数据不全、层掩码为零或拓扑无效时保持兼容，继续尝试。信息齐全时，按同节点、同超节点或跨超节点过滤可用层，再求交集。可识别的同节点重复 Provider 还会在准入时被拒绝。</p>
+<p><code>Promote<wbr>Checked<wbr>In<wbr>Ranks</code> 先看相关出向格是否稳定，再由 <code>Has<wbr>Enough<wbr>Connected<wbr>Links</code> 要求每个已在组且应连的 peer <strong>双向 CONNECTED</strong>。没有应连 peer 也可通过。因此第一个成员能先加入，后续成员再动态建立关系。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L175–235" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L175">群组 175</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L493–531" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L493">群组 493</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L755–811" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L755">群组 755</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1090–1126" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1090">群组 1090</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1311–1341" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1311">群组 1311</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s16">下一节　→</a></span><b>15　/　43</b></footer></div></section><section id="s16"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 16</strong></header><h2>ADD 上半场，导入 Entity</h2><div class="body"><p>客户端收到命令后，由异步 dispatcher 调用 Entry 回调。<code>On<wbr>Add<wbr>To<wbr>Whitelist</code> 先批量导入实体，再批量导入切片，成功才更新 <code>addedPeers_</code> 和 <code>removedPeers_</code>。下面只看第一步。</p>
+<div class="flow"><b>实体导入</b><span>ImportPeerEntities</span><i>→</i><span>hybm_import</span><i>→</i><span>导入层协议</span><i>→</i><span>准备端点</span></div>
+
+<h3>把 X2 和 P1 同时放进调试器</h3>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>X2 收到 P1</th>
+<th>P1 收到 X2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>读 baseInfo</td>
+<td>读到多卡列表和协议层</td>
+<td>读到单卡私有数据，即使 X2 没出池</td>
+</tr>
+<tr>
+<td><code>SelectPeerCard</code></td>
+<td>根据 X2 的物理号及可连性投影出一张卡</td>
+<td>多卡 Compose 没有单卡选择标志，此处不裁剪</td>
+</tr>
+<tr>
+<td>写入 <code>importedRanks_</code></td>
+<td>保存选中卡的私有数据</td>
+<td>保存 X2 端点</td>
+</tr>
+<tr>
+<td><code>Import<wbr>For<wbr>Layer<wbr>Protocols</code></td>
+<td>检查层数，配置 TagManager</td>
+<td>同样配置，供后续按协议过滤</td>
+</tr>
+<tr>
+<td><code>ImportForTransport(false)</code></td>
+<td>组织不带池 Key 的 peer 选项</td>
+<td>多卡管理器选本地承接 X2 的卡，建立路由</td>
+</tr>
+</tbody></table>
+<h3>首次 Prepare 与后续 Update</h3>
+<p><code>transport<wbr>Prepared_</code> 是 Entity 级状态。第一次成功调用 <code>Prepare</code> 后置真，后续改用 <code>Update<wbr>Rank<wbr>Options</code>。它与“当前导入的是 Entity 还是 Slice”是两个独立维度。新 rank 动态到来时，首次看到这个 rank 也可能进入 Update，再由单卡层回到 Prepare。</p>
+<blockquote>
+<p><code>Can<wbr>Prepare<wbr>Transport<wbr>Peer</code> 仍要求 NIC 字段非空。Compose 会组装带设备前缀的 NIC 字符串。旧 Device Proxy 的物理号相等限制在新版只留给 Device RDMA，URMA 用端点兼容性来选卡。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L882–936" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L882">Entry 882</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L933–998" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L933">Entity 933</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1742–1793" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1742">Entity 1742</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L246–269" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L246">传输 Compose 246</a><a class="new" title="PR test/ut/testcase/hybm/hybm_entity_default_test.cpp · L1734–1789" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1734">Entity UT 1734</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s17">下一节　→</a></span><b>16　/　43</b></footer></div></section><section id="s17"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 17</strong></header><h2>ADD 下半场，导入切片和 Key</h2><div class="body"><p><code>Import<wbr>Peer<wbr>Slices</code> 展平所有 peer 的 externalInfo。总切片数为 0 就成功返回。P1 收到仅含 X2 的 ADD 时会走这条分支，之前准备的 X2 端点继续存在。</p>
+<div class="flow"><b>切片导入</b><span>ImportForSegment</span><i>→</i><span>判断条目类型</span><i>→</i><span>读取并裁剪 Key</span><i>→</i><span>更新传输选项</span></div>
+
+<h3>为什么必须先过 Segment</h3>
+<p>Segment 先辨认切片类型、池归属及同机映射，回填 <code>Import<wbr>Entry<wbr>Kind</code>。Entity 之后才知道该读哪些传输字段。独立 Provider 导入其他 Provider 的池时会检查 rank、大小和池起始 GVA。Proxy 会做重复描述与同机映射检查，两端的校验路径并不完全相同。</p>
+<table>
+<thead>
+<tr>
+<th>导入条目</th>
+<th>预检及后续处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>IgnoredProxy</code></td>
+<td>跳过传输 Key。不能把“没有池”解释为“没有端点”</td>
+</tr>
+<tr>
+<td><code>PeerSlice</code></td>
+<td>按通用对端切片处理，读取非空 Key</td>
+</tr>
+<tr>
+<td><code>ProviderPool</code></td>
+<td>Device URMA 和 Host RDMA 会读池 Key。Device RDMA 的控制 URL 和池基址另行组合</td>
+</tr>
+</tbody></table>
+<h3>怎样把 Key 交给已经准备的通道</h3>
+<p>X2 取出先前保存的选卡索引，在 Compose 的 <code>Select<wbr>Peer<wbr>Memory<wbr>Key</code> 中保留同一张卡的 Key。Entity 将结果插入按 rank 索引的 <code>imported<wbr>Memories_</code>。随后 <code>ImportForTransport(true)</code> 遍历可准备的 rank，有 Key 才附加。已准备的无池 peer 不会被丢掉。</p>
+<blockquote>
+<p>导入成功后才能回复 ADD_ACK。批量中任一实体或切片导入失败会使本次回调报错。此时排查应先找第一个导入错误，最终的 Join 超时只说明 ACTIVE 条件没有达成。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L937–975" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L937">Entry 937</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L812–855" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L812">Entity 812</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L350–393" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L350">Segment 350</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1688–1793" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1688">Entity 1688</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L434–451" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L434">传输 Compose 434</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s18">下一节　→</a></span><b>17　/　43</b></footer></div></section><section id="s18"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 18</strong></header><h2>端点列表和池 Key 怎样一一对应</h2><div class="body"><p>把两份真实的二进制结构简写成一串 64 位字。方括号中的数字表示字数，长度字段本身也占一个字。下面用 Eᵢ 表示第 i 张卡的端点负载，Kᵢ 表示同一张卡的池 Key。</p>
+<h3>端点列表放在 Entity 描述里</h3>
+<pre><code class="language-text">MAGIC  |  2  |  (7 &lt;&lt; 32) + n₀  | E₀… |  (2 &lt;&lt; 32) + n₁  | E₁…
+卡列表标记  卡数       物理号 + 字数                物理号 + 字数
+</code></pre>
+<p><code>EncodeCards</code> 按可见顺序生成。<code>DecodeCards</code> 要求完整魔数、非零数量、每段不越界、物理号不重复、最终卡数相符。单卡 Provider 也带卡列表标记。普通 Proxy 不使用这个列表格式。</p>
+<h3>内存数据放在 Slice 描述里</h3>
+<pre><code class="language-text">Compose 外层      [设备字数, 0] | 设备负载
+两卡设备负载       len(K₀) | K₀… | len(K₁) | K₁…
+单卡设备负载       K₀…
+选中 index=1 后   [len(K₁), 0] | K₁…
+</code></pre>
+<p>单卡 URMA Key 内有自己的导出标记、地址字段、HCOMM 内存及标记区描述。多卡聚合时逐卡写长度，单卡保留原始布局。读多卡描述时用剩余字节数界定读取上限，裁剪时继续校验每卡长度和尾随数据。</p>
+<blockquote>
+<p>在 P1 的 [7, 2] 列表上，若 X2 选中物理 2，保存的是 <code>index=1, count=2</code>。下次读池 Key 必须取 K₁。用物理号 2 直接做数组下标就会越界。P1 端没有 Proxy 式预裁剪，向其他 Provider 的选择放在多卡层完成。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/transport/common/urma_card_selector.cpp · L19–45" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L19">选卡 19</a><a class="new" title="PR src/hybm/csrc/transport/common/urma_card_selector.cpp · L67–156" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L67">选卡 67</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L341–393" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L341">多卡 341</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1749–1783" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1749">单卡 1749</a><a class="new" title="PR src/hybm/csrc/transport/common/hybm_transport_common.h · L178–207" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/hybm_transport_common.h#L178">Key 178</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2373–2420" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2373">多卡 UT 2373</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s19">下一节　→</a></span><b>18　/　43</b></footer></div></section><section id="s19"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 19</strong></header><h2>选卡先看可连性，再看编号</h2><div class="body"><p>规则分两类。只要发起者是 Proxy，双方都用该 Proxy 的信息作选择。Provider 互连则固定看双方的首卡。这保证设备端点、内存 Key 和后续主动发送的设备一致。</p>
+<h3>Proxy 与 Provider 如何选到同一张卡</h3>
+<ol>
+<li>X2 在 <code>Project<wbr>Peer<wbr>Card</code> 中遍历 P1 发布的卡。P1 在 <code>Select<wbr>Matched<wbr>Cards</code> 中遍历自己的本地卡。两侧都调用各自单卡管理器的 <code>CanConnectPeer</code>。</li>
+<li>单卡先检查已打开、可解析、协议一致。本端描述中满足 <code>remoteId == peer.localId</code> 或通配 <code>remoteId == -1</code> 的数量必须恰好是 1。物理号相同也要先过这关。</li>
+<li>有兼容的同物理号卡就选它。否则按可见顺序保留兼容候选，用 <strong>Proxy rank % 候选数</strong> 取下标。若为空，返回 <code>BM_NOT_CONNECTED</code>。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>推演条件</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>X2 物理 2，P1 为 [7, 2]，两卡均兼容</td>
+<td>同号优先，选 index 1</td>
+</tr>
+<tr>
+<td>同上，只有物理 7 兼容</td>
+<td>同号卡已被筛掉，选 index 0</td>
+</tr>
+<tr>
+<td>X3 物理 7，P0 为 [5, 2]，两卡均兼容</td>
+<td>无同号，3 % 2 = 1，选物理 2</td>
+</tr>
+<tr>
+<td>P0 与 P1 互连</td>
+<td>物理 5 对物理 7，首卡不通就失败，不转试第二卡</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>这里的“均兼容”是演算假设。实机拓扑可能没有同卡自环。先列出实际通过 CanConnectPeer 的候选，再谈取模。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/transport/common/urma_card_selector.cpp · L48–68" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L48">选卡 48</a><a class="new" title="PR src/hybm/csrc/transport/common/urma_card_selector.cpp · L117–197" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L117">选卡 117</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L814–828" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L814">单卡 814</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2276–2372" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2276">多卡 UT 2276</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s20">下一节　→</a></span><b>19　/　43</b></footer></div></section><section id="s20"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 20</strong></header><h2>从 Compose 到单卡 Prepare</h2><div class="body"><p><code>Import<wbr>For<wbr>Transport</code> 调用 Compose。它按 TagManager 给出的协议筛掉无关 peer，从 NIC 拆出对应部分，从外层 Key 提取设备负载，并保留对端私有数据。单卡 Proxy 有选卡记录时会把这个 peer 标为 Provider。</p>
+<h3>多卡 Provider 侧的 PrepareRanks</h3>
+<p><code>Select<wbr>Matched<wbr>Cards</code> 为每个非自身 rank 产生卡索引与裁剪后的选项，临时记录 <code>Route{card, provider}</code>。按卡分组、切换上下文、逐卡调用 Prepare 或 Update。成功后写入 <code>routes_</code>，若旧路由换卡则尝试清理原卡的旧状态。</p>
+<p>第二张卡准备失败时，<code>Rollback<wbr>Prepared<wbr>Cards<wbr>Locked</code> 尝试删除本次新建或迁移到新卡的关联，避免直接用未完成的新路由替换旧表。这并不承诺把单卡内部所有副作用都做事务回滚。</p>
+<h3>单卡侧的两轮处理</h3>
+<table>
+<thead>
+<tr>
+<th>执行点</th>
+<th>做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Prepare<wbr>Peer<wbr>Channels<wbr>Locked</code></td>
+<td>解析对端描述，找到对应本地端点，为需要的 peer 创建 channel 及线程资源</td>
+</tr>
+<tr>
+<td><code>Import<wbr>Remote<wbr>Mem<wbr>Keys<wbr>Locked</code></td>
+<td>没有 Key 可直接返回。有 Key 时按端点匹配导出描述，导入内存视图和必要的标记区，写入对端状态</td>
+</tr>
+<tr>
+<td><code>Update<wbr>Rank<wbr>Options</code></td>
+<td>已存在且通道和线程可用时直接补导 Key。缺少 rank 或资源时释放当前锁，再回到 Prepare</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>旧版把“取到某张卡的 Key”与私有 OFFER 绑定。新版可以先创建通道资源，再补内存视图。因此日志中的 <code>Prepare success</code> 与 <code>imports: 0</code> 可以同时成立。要结合对端角色和所处阶段判断。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L451–514" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L451">传输 Compose 451</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L404–476" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L404">多卡 404</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1953–2035" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1953">单卡 1953</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2251–2308" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2251">单卡 2251</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s21">下一节　→</a></span><b>20　/　43</b></footer></div></section><section id="s21"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 21</strong></header><h2>ESTABLISH 与真正的就绪条件</h2><div class="body"><p>客户端 <code>On<wbr>Establish<wbr>Connection</code> 先通过 <code>Select<wbr>Establish<wbr>Targets</code> 排除已 REMOVE 或同 rank 重加后 baseInfo 不匹配的旧实例。全部取消时跳过映射并回复未就绪。部分取消时只处理有效目标，同时避免把整批旧目标确认成成功。</p>
+<div class="flow"><b>建链</b><span>过滤目标</span><i>→</i><span>MmapWithTrace</span><i>→</i><span>transport_connect</span><i>→</i><span>缓存协议</span></div>
+
+<h3>Mmap 和 Connect 分别完成什么</h3>
+<p>同机 SHM 的真实映射可能已经在导入切片时完成。<code>HybmConnBasedSegment::Mmap</code> 为尚未记录的远端池登记导入 GVA，跳过本机映射和已登记项。此操作不会把其他机器的 DRAM 变成普通 CPU 指针。</p>
+<p><code>Connect<wbr>Transport<wbr>Ranks</code> 对 Proxy 跳过未导入的 Provider，并在未开启本机 SHM URMA 时跳过同机 Provider。A5 对应的 <code>ASCEND_950</code> 分支可继续连接本机 Provider。Compose 按协议尝试连接并缓存成功项，至少一个协议成功才整体成功。</p>
+<table>
+<thead>
+<tr>
+<th>链路</th>
+<th>HCOMM 角色在 Prepare 时就已确定</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Proxy 与 Provider</td>
+<td>Proxy 为 client，Provider 为 server，不看两者 rank 大小</td>
+</tr>
+<tr>
+<td>Provider 与 Provider</td>
+<td>双方可见 0 卡直连，rank 较大端为 client，另一端为 server</td>
+</tr>
+<tr>
+<td>融合 URMA</td>
+<td>按 rank 大小分配角色，端口取对端 listenPort。独立路径用传入的 channelPort，常规 Prepare 默认传 0</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>单卡 <code>ConnectRank(r)</code> 会收集该实例中所有已准备 peer 的非零通道，统一等待。另一个 peer 不就绪也可能使本次调用失败。多卡层先按 r 选卡，轮询范围在该卡的实例内。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L1000–1059" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1000">Entry 1000</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L408–428" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L408">Segment 408</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L888–931" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L888">Entity 888</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L544–580" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L544">传输 Compose 544</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2038–2058" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2038">单卡 2038</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2100–2122" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2100">单卡 2100</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s22">下一节　→</a></span><b>21　/　43</b></footer></div></section><section id="s22"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　入组与建链</span><strong>§ 22</strong></header><h2>怎样判断一条链路仍可用</h2><div class="body"><p>连接成功后的缓存、设备实时通道状态、上层数据可达性是三种观测。它们回答不同问题。排查某个 rank “已经进组但不能写”时，先明确手上是哪一种证据。</p>
+<table>
+<thead>
+<tr>
+<th>观察点</th>
+<th>信息来源</th>
+<th>能说明什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Compose 的 <code>Get<wbr>Connected<wbr>Protocols</code></td>
+<td><code>ConnectRank</code> 保存的成功协议</td>
+<td>上次建立过哪些传输</td>
+</tr>
+<tr>
+<td><code>Get<wbr>Connected<wbr>Mask</code></td>
+<td>把上述向量按位或</td>
+<td>用一个掩码传递候选集合</td>
+</tr>
+<tr>
+<td>Compose 的 <code>Get<wbr>Live<wbr>Protocols</code></td>
+<td>逐个查询候选子管理器，再与候选掩码求交</td>
+<td>目前哪些候选仍能报告可用</td>
+</tr>
+<tr>
+<td>DeviceUrma 的 <code>Get<wbr>Connected<wbr>Protocols</code></td>
+<td>检查打开状态、清理失败、rank 故障、对端记录和首通道 HCOMM 状态</td>
+<td>该单卡实例当前能否报告 URMA</td>
+</tr>
+<tr>
+<td><code>Can<wbr>Reach<wbr>Data<wbr>Operators</code></td>
+<td>根据角色、映射、配置掩码和传输状态判断</td>
+<td>针对这个 rank 应暴露什么数据访问方式</td>
+</tr>
+</tbody></table>
+<h3>一次查询如何回到 Store</h3>
+<p><code>On<wbr>Query<wbr>Link<wbr>State</code> 通过 <code>Hybm<wbr>Query<wbr>Data<wbr>Link<wbr>States</code> 请求 Entity 状态。Provider 查看已导入并可准备的对端，包括零池 Proxy。Proxy 遍历导入的 Provider，对远端按连接掩码查询实时协议，对同机根据 <code>LOCAL_PROVIDER_SHM</code> 报 HOST_SHM。若重连清理要求 reset，Entry 把所报状态改为 IDLE。</p>
+<blockquote>
+<p>X2 在 A5 上可能已经为 P0 做过 URMA 建链，同时把 P0 报成 HOST_SHM 可达。一个结论来自通信资源，另一个来自本机地址能否访问。实际用了哪个拷贝算子，还要看下面的数据路径。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L1060–1102" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1060">Entry 1060</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L2062–2140" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L2062">Entity 2062</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L582–599" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L582">传输 Compose 582</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L796–813" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L796">单卡 796</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L616–652" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L616">群组 616</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s23">下一节　→</a></span><b>22　/　43</b></footer></div></section><section id="s23"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 23</strong></header><h2>从 smem_bm_copy 追到 Entity</h2><div class="body"><p>先确定调用者、内存类型和数据方向，再讨论走哪条链。X2 写远端 P1 的 Host 池与 P0 写 P1 的池，目标相同，起点和允许的接口语义不同。</p>
+<div class="flow"><b>单笔</b><span>smem_bm_copy</span><i>→</i><span>Entry.DataCopy</span><i>→</i><span>hybm_data_copy</span><i>→</i><span>Entity.CopyData</span></div>
+<div class="flow"><b>批量</b><span>smem_bm_copy_batch</span><i>→</i><span>DataCopyBatch</span><i>→</i><span>hybm_data_batch_copy</span><i>→</i><span>BatchCopyData</span></div>
+
+<h3>第一道检查在 SMEM</h3>
+<p>检查输入、初始化和 <code>joined_</code>。未指定使用外部流时会把 stream 清空，指定时消费对应标志，再把剩余 flags 传下去。<code>Trans<wbr>To<wbr>Hybm<wbr>Direction</code> 根据地址和调用方给的类型解析方向。独立 URMA Provider 在这里仅接受有效参数为 <strong>同步、全局 Host 到全局 Host、空 stream、剩余 flags 为 0</strong> 的请求。批量逐项检查。</p>
+<h3>第二道检查在 HyBM 入口</h3>
+<p>单笔用 VA 管理器给源和目的分类。AUTO 通过方向查找表推导。显式方向会与地址掩码核对。AUTO 批量在 <code>Batch<wbr>Copy<wbr>By<wbr>Auto<wbr>Group</code> 里逐条推导方向，按方向建立子数组，再分别调用 Entity。后续“索引”均相对于本次传入的批次或方向子批次。</p>
+<table>
+<thead>
+<tr>
+<th>例子</th>
+<th>方向</th>
+<th>主要下游路径</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>X2 本地设备 → P1 的池</td>
+<td>LD → GH</td>
+<td>远端 Device URMA 写</td>
+</tr>
+<tr>
+<td>P0 的池 → X2 本地设备</td>
+<td>GH → LD</td>
+<td>X2 上的本机 SHM，满足条件可试本地 URMA</td>
+</tr>
+<tr>
+<td>P0 主动把自己的池复制给 P1</td>
+<td>GH → GH</td>
+<td>多卡 Provider 的可见 0 卡</td>
+</tr>
+<tr>
+<td>X2 想直接搬两份都不在本机的池</td>
+<td>两端都为远端</td>
+<td>Device URMA 不能代两个远端做第三方拷贝</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>LD / LH 表示本地 Device / Host，GD / GH 表示全局 Device / Host。这里的 G2G 专指两个全局 Host 池之间的拷贝。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L918–957" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L918">BM 918</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L500–589" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L500">Entry 500</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L655–695" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L655">Entry 655</a><a class="new" title="PR src/hybm/csrc/hybm_data_op_entry.cpp · L106–147" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/hybm_data_op_entry.cpp#L106">拷贝入口 106</a><a class="new" title="PR src/hybm/csrc/hybm_data_op_entry.cpp · L159–200" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/hybm_data_op_entry.cpp#L159">拷贝入口 159</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s24">下一节　→</a></span><b>23　/　43</b></footer></div></section><section id="s24"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 24</strong></header><h2>地址归属、可访问范围和 rank</h2><div class="body"><p>假设在 X2 进程中，P0 共享映射已成功，P1 的远端 Key 已导入。现在给出一个地址，要依次问“窗口属于谁”“本地可访问吗”“整段长度是否落在有效区域”。</p>
+<table>
+<thead>
+<tr>
+<th>X2 看到的地址</th>
+<th><code>AddressScope</code></th>
+<th>数据分组的结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>整个 DRAM 窗口之外的普通 Host 缓冲</td>
+<td><code>LOCAL_HOST</code></td>
+<td>未命中其他窗口时按 X2 本地</td>
+</tr>
+<tr>
+<td>B + 64 KiB</td>
+<td><code>LOCAL_PROVIDER_SHM</code></td>
+<td>逻辑池为 P0，Proxy 在本地可访问，按 X2 分组</td>
+</tr>
+<tr>
+<td>B + 3 GiB</td>
+<td><code>UNKNOWN</code></td>
+<td>落在 P0 的 4 GiB 窗口，却超过本机 2 GiB 映射</td>
+</tr>
+<tr>
+<td>B + W + 4 KiB</td>
+<td><code>REMOTE_PROVIDER</code></td>
+<td>远端 P1，还要查注册范围</td>
+</tr>
+<tr>
+<td>B + W + 3.5 GiB</td>
+<td><code>REMOTE_PROVIDER</code></td>
+<td>能算出 rank 1，但超过实际池，整段 MR 检查不能通过</td>
+</tr>
+</tbody></table>
+<h3>单笔与批量有何差异</h3>
+<p>单笔 <code>Locate<wbr>Addr<wbr>And<wbr>Rank</code> 先从 HBM 或 DRAM 窗口解析 rank。Proxy 已映射的本机 Provider 地址改为自身 rank。<code>Is<wbr>Local<wbr>Copy<wbr>Address</code> 排除只命中 HBM 的情况，只有两端可本地访问且策略允许时才优先 SHM。未知地址不会因此被当成本机 SHM。</p>
+<p>普通池化批量先用 <code>Classify<wbr>Gva<wbr>Batch</code> 扫描两端。任何 <code>UNKNOWN</code> 在这一轮构建分组时直接返回 <code>BM_GVA_NOT_FOUND</code>，避免下发该批。<code>Build<wbr>Copy<wbr>Group<wbr>Maps</code> 随后把每项索引加入 local 或 remote 的 rank 对。Provider 的 URMA 批量另有更严格的整段检查。</p>
+<blockquote>
+<p>分类用于选路径。窗口归属、已映射长度、有效切片范围和传输层 MR 覆盖范围不能互换。单笔调用还可能更早被 HyBM 入口的方向检查拒绝。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1234–1288" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1234">Segment 1234</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1177–1197" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1177">Entity 1177</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1794–1818" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1794">Entity 1794</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1300–1348" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1300">Entity 1300</a><a class="new" title="PR src/hybm/csrc/entity/hybm_copy_group_classifier.cpp · L25–85" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_copy_group_classifier.cpp#L25">分组 25</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s25">下一节　→</a></span><b>24　/　43</b></footer></div></section><section id="s25"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 25</strong></header><h2>数据面的 Compose 怎样选择算子</h2><div class="body"><p><code>Host<wbr>Compose<wbr>Data<wbr>Op</code> 在初始化时取得各协议的 Transport，并创建相应 DataOp。它对数据操作进行选择。<code>Compose<wbr>Transport<wbr>Manager</code> 在资源准备、连接和协议查询时承担另一份职责。</p>
+<h3>单笔选择顺序</h3>
+<ol>
+<li>若 rank 对有本端，先看 <code>rankProtocols_[peer]</code>。<code>Cache<wbr>Rank<wbr>Protocols</code> 结合协议层顺序与实际连接结果填缓存。SDMA 和 HOST_SHM 属本地协议，不要求网络管理器为它们报告连接。</li>
+<li>缓存没有产生候选时，<code>Resolve<wbr>Peer<wbr>Protocols</code> 重新求可用协议，再结合当前存在的算子构建候选列表。不能只凭配置位推断最终选中项。</li>
+<li><code>HostShmPolicy::PREFER</code> 把已有 SHM 候选移到队首。<code>EXCLUDE</code> 移除该候选。前者不会凭空创建一个算子。</li>
+<li>单笔循环给每个候选传一份参数副本。遇到成功或 <code>BM_GVA_NOT_FOUND</code> 就停止。其他错误可继续尝试剩余候选，列表为空时报错。</li>
+</ol>
+<h3>批量选择顺序</h3>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>所有组都支持 SDMA 且满足该分支</td>
+<td>统一调用 SDMA 批量实现</td>
+</tr>
+<tr>
+<td>所有组首选 Device URMA</td>
+<td>整个 groupMap 交给 URMA，多 rank 仍能合批</td>
+</tr>
+<tr>
+<td>混合情况</td>
+<td>逐组查看首选项，把 URMA 组汇总，其余组交给 <code>Batch<wbr>Data<wbr>Copy<wbr>By<wbr>Group</code></td>
+</tr>
+<tr>
+<td>逐组路径</td>
+<td>按索引构造子数组，符合本机 SHM 条件时先尝试本地 URMA，否则调用该组候选</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>PR 中 <code>hybm_compose_data_op.cpp</code> 没有代码差异。它对这次重构仍然关键，因为 Provider 现在进入这套既有调度，且 URMA 算子拿到的是新的多卡管理器。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L36–103" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L36">算子 Compose 36</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L204–284" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L204">算子 Compose 204</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L286–341" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L286">算子 Compose 286</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L414–535" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L414">算子 Compose 414</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L901–920" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L901">Entity 901</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s26">下一节　→</a></span><b>25　/　43</b></footer></div></section><section id="s26"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 26</strong></header><h2>例一，X2 向 P1 远端写 4 KiB</h2><div class="body"><p>假设 X2 有已注册的本地设备缓冲 L。目标地址为 P1 的池基址 R 加 4 KiB，长度 4 KiB。假设选卡后对应 P1 的物理卡 2，X2 已导入其 Key。</p>
+<p><svg class="seq" role="img" aria-label="X2 · Entity | X2 · DataOp | X2 · 单卡 URMA" viewBox="0 0 690 315"><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M80 33V310"/><rect x="4" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="80" y="23" font-size="14" fill="white">X2 · Entity</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M345 33V310"/><rect x="269" y="2" width="152" height="31" rx="6" fill="#076c65"/><text x="345" y="23" font-size="14" fill="white">X2 · DataOp</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M610 33V310"/><rect x="534" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="610" y="23" font-size="14" fill="white">X2 · 单卡 URMA</text><path d="M80 65 H345" stroke="#0a7772"  stroke-width="1.6"/><path d="M345 65 l-8 -4 v8 Z" fill="#0a7772"/><text x="212.5" y="58" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">rank 对 (2, 1)，SHM 排除</text><path d="M345 103 H610" stroke="#0a7772"  stroke-width="1.6"/><path d="M610 103 l-8 -4 v8 Z" fill="#0a7772"/><text x="477.5" y="96" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">SafePut 命中注册，WriteRemote</text><path d="M610 124 h-17 v17 H610" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M610 141 l-8 -4 v8 Z" fill="#8e5019"/><text x="457" y="134" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">查找远端 MR，校正本地地址</text><path d="M610 162 h-17 v17 H610" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M610 179 l-8 -4 v8 Z" fill="#8e5019"/><text x="457" y="172" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">RemoteIo 构造写描述并下发</text><path d="M610 200 h-17 v17 H610" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M610 217 l-8 -4 v8 Z" fill="#8e5019"/><text x="457" y="210" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">Synchronize 等待对应 rank</text><path d="M610 255 H345" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M345 255 l8 -4 v8 Z" fill="#305a99"/><text x="477.5" y="248" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">返回本次写入结果</text><path d="M345 293 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 293 l8 -4 v8 Z" fill="#305a99"/><text x="212.5" y="286" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">向上返回，SMEM 转换部分错误码</text></svg></p>
+<h3>地址算一遍</h3>
+<p><code>DataOpDeviceURMA::DataCopy</code> 处理本地地址转换，远端仍按 GVA 寻址。<code>CopyLD2GH</code> 对远端走 <code>SafePut</code>。<code>CopyURMA</code> 发现源 rank 是自己，调用 <code>WriteRemote(1, L, R+4096, 4096)</code>。底层检查整个远端区间和本地注册。若导入视图的基址为 V，则设备实际看到的远端地址为 <code>V + ((R + 4096) − R) = V + 4096</code>。</p>
+<p>反向读取时，目标 rank 为自己，调用 <code>ReadRemote(1, L, R+4096, 4096)</code>。此处两个 API 都先传本地地址。用户的源与目的顺序随读写变化，底层的本地与远端参数顺序保持不变。</p>
+<blockquote>
+<p>旧 Proxy 还要经过 <code>Urma<wbr>Proxy<wbr>Transport<wbr>Manager</code> 转交设备。新版数据算子已持有单卡管理器。Store、ADD 及选卡不会为每个 4 KiB 请求重跑。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp · L459–497" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_proxy_transport_manager.cpp#L459">旧·Proxy 459</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L334–382" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L334">URMA 算子 334</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L811–848" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L811">URMA 算子 811</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1475–1521" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1475">单卡 1475</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2376–2451" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2376">单卡 2376</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s27">下一节　→</a></span><b>26　/　43</b></footer></div></section><section id="s27"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 27</strong></header><h2>例二，P0 主动写入或读回 P1</h2><div class="body"><p>旧版在服务对象中提前处理。新版在 Entity 保留专门的范围检查，后续地址转换、执行器选择、提交和同步都复用普通拷贝路径。该差异最适合用两条调用栈对照。</p>
+<div class="flow"><b>旧</b><span>Entity</span><i>→</i><span>Provider 服务</span><i>→</i><span>PeerClient</span><i>→</i><span>单卡 URMA</span></div>
+<div class="flow"><b>新</b><span>Entity</span><i>→</i><span>HostComposeDataOp</span><i>→</i><span>Device URMA 算子</span><i>→</i><span>MultiDevice</span></div>
+
+<h3>写入与读回在单笔路径各走一次</h3>
+<ul>
+<li><strong>写入</strong>。源区间完整落在 P0 本池，目标地址解析为其他 rank。算子将本地全局 Host 地址转换为可用本地地址，远端保留 GVA，调用 <code>WriteRemote</code>。</li>
+<li><strong>读回</strong>。源不在本池，目的区间必须完整落在 P0 本池，源应解析为另一 rank。<code>CopyGH2GH → CopyURMA</code> 根据本地是目的端，调用 <code>ReadRemote</code>。</li>
+<li><strong>拒绝</strong>。非同步 G2G、两端都在自身池、两端都不在自身池，或应为远端的地址无法解析为其他 rank 时，无法通过这一专用检查。</li>
+</ul>
+<h3>多卡管理器如何防止发错设备</h3>
+<p><code>Dispatch</code> 查 <code>routes_[peer]</code>。没有路由或目标不是 Provider 时，返回 <code>BM_NOT_CONNECTED</code>。成功则取出对应 Card，切换上下文并调用单卡管理器。P0 ↔ P1 的路由固定可见 0 卡。<code>ConnectRank</code> 允许承接 Proxy 路由，而主动读写的 Dispatch 额外要求 <code>provider=true</code>。</p>
+<blockquote>
+<p>单笔 Entity 只在此处完整验证本池区间，并解析对端窗口。远端全长是否在已导入 MR 内由后续传输层验证。下一页的 Provider 批量会更早检查远端切片。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="old" title="旧版 src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp · L479–515" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/207e07494fe56e4f14f14d0da431177d4f608d11/src/hybm/csrc/transport/protocol/device/urma/urma_provider_control_server.cpp#L479">旧·控制服务 479</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1226–1288" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1226">Entity 1226</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L362–397" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L362">URMA 算子 362</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L512–589" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L512">多卡 512</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1475–1520" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1475">单卡 1475</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s28">下一节　→</a></span><b>27　/　43</b></footer></div></section><section id="s28"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 28</strong></header><h2>例三，批量请求怎样拆分与同步</h2><div class="body"><p>普通 Proxy 与 Provider 的批量入口共用 <code>BatchCopyData</code>，分组规则不同。这里假设所有条目的方向已明确，索引均相对于当前批次。</p>
+<h3>X2 的三项批量</h3>
+<table>
+<thead>
+<tr>
+<th>索引</th>
+<th>目的地，源均为本地设备缓冲</th>
+<th>分组键</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>同节点 P0 池内 + 4 KiB</td>
+<td>local，(2, 2) → [0]</td>
+</tr>
+<tr>
+<td>1、2</td>
+<td>远端 P1 池内两个偏移</td>
+<td>remote，(2, 1) → [1, 2]</td>
+</tr>
+</tbody></table>
+<p>Entity 先处理非空 local 组，再处理 remote 组。若加入一项落在未知窗口的地址，常规分组会先失败。如果分组已成功而后续远端提交失败，前面完成的本地操作不会自动撤销。</p>
+<h3>P0 的批量 G2G</h3>
+<p><code>Build<wbr>Urma<wbr>Provider<wbr>Batch</code> 限制为同步 G2G，<strong>每条都要求源在本池、目标在其他已导入 Provider 的有效切片内</strong>，然后填 <code>groupMap[{本端, peer}]</code>。单笔允许读回，不能据此推断批量也接受反向读。旧服务批量也有限制。</p>
+<p><code>Batch<wbr>Data<wbr>Copy<wbr>Multi<wbr>Rank</code> 按 <code>HCOMM_BATCH_TRANSFER_MAX_DESC_NUM = 8190</code> 切片。假设当前批有 8,192 项，原索引 8,190 和 8,191 落在第二片，片内索引为 0 和 1。每片先 <code>Transfer<wbr>Remote<wbr>Batch<wbr>Async</code>，随后按本片 <code>batchRanks</code> 调 <code>Synchronize<wbr>Ranks</code>。</p>
+<blockquote>
+<p>Provider 多卡路径检查每对 rank 和目标路由，然后统一交给首卡。如果底层返回需另行处理的本地项或未注册组，先同步已提交的 rank，再报错。通用 Proxy 的补处理逻辑不能直接套用到 Provider。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1369–1466" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1369">Entity 1369</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L709–792" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L709">URMA 算子 709</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L590–666" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L590">多卡 590</a><a class="new" title="PR src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h · L45–50" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/under_api/vendor/ascend/dl_hcomm_api.h#L45">HCOMM 45</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2195–2240" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2195">多卡 UT 2195</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s29">下一节　→</a></span><b>28　/　43</b></footer></div></section><section id="s29"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 29</strong></header><h2>例四，X2 访问同机 P0 的池</h2><div class="body"><p>本机存在三种同时成立的事实。X2 可以映射 P0 的共享池，可以为 P0 建立 URMA 链路，某一次拷贝仍可能由 Host SHM 算子完成。区分这三件事才能正确解读 A5 日志。</p>
+<h3>单笔</h3>
+<p>X2 把 P0 的已映射池当作本地可访问地址。Entity 将 rank 对归入本地并优先考虑 HOST_SHM。<code>HostDataOpHostShm::DataCopy</code> 经地址转换后按方向调用 Host 到 Host、Device 到 Host 或 Host 到 Device 的厂商拷贝接口。</p>
+<h3>批量，何时尝试本地 URMA</h3>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>判定点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>独立 Proxy、Device URMA、ASCEND_950</td>
+<td>初始化设置 <code>local<wbr>Shm<wbr>Urma<wbr>Enabled_</code>，导入时执行 HAL 映射注册</td>
+</tr>
+<tr>
+<td>进入按组调度且当前为优先的 HOST_SHM 候选</td>
+<td><code>Batch<wbr>Data<wbr>Copy<wbr>By<wbr>Group</code> 调 <code>Try<wbr>Local<wbr>Urma<wbr>Batch</code></td>
+</tr>
+<tr>
+<td>GH → LD 或 LD → GH，组内数量 64 到 65,536</td>
+<td>由本地引擎允许的方向和批量上下限决定</td>
+</tr>
+<tr>
+<td>已有本机池，逐条范围合法，大小可表示</td>
+<td>检查切片偏移和剩余长度，单项不超过 UINT32_MAX</td>
+</tr>
+<tr>
+<td>有可用流和 URMA 引擎</td>
+<td>缺省取线程 ACL stream，按需初始化 localCopy，转换 Host 地址并同步执行</td>
+</tr>
+</tbody></table>
+<p><code>Try<wbr>Local<wbr>Urma<wbr>Batch</code> 返回空 optional，表示本次未采用该引擎，继续走候选算子。返回带值的 optional 表示已经作出执行决定，哪怕值是错误，也会结束这次尝试。不能将所有失败都概括为自动降级。</p>
+<blockquote>
+<p>检查 64 MiB × 2 的本机测试时，数量只有 2，首先就不满足批量门槛。带宽高低无法证明本地 URMA 实际执行过。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L2001–2012" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L2001">Entity 2001</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1213–1230" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1213">Segment 1213</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp · L306–333" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L306">算子 Compose 306</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L945–996" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L945">Segment 945</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_host_shm.cpp · L60–106" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_host_shm.cpp#L60">SHM 算子 60</a><a class="new" title="PR src/hybm/csrc/common/hybm_local_copy_define.h · L30–36" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_local_copy_define.h#L30">本地拷贝 30</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s30">下一节　→</a></span><b>29　/　43</b></footer></div></section><section id="s30"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　拷贝与完成</span><strong>§ 30</strong></header><h2>未注册内存、Swap 与在途计数</h2><div class="body"><p>同步 API 的实现内部仍会异步提交。若要安全释放内存，必须能区分“确定没有提交”“可能已经提交”和“已经确认完成”。这也是理解退组的前提。</p>
+<h3>Swap 解决什么问题</h3>
+<p><code>SafePut / SafeGet</code> 检查本地缓冲是否已有传输注册。已注册可以直接 CopyURMA，未注册需要可用的中转分配器，按中转区大小分块搬运。<code>MF_HYBM_URMA_SWAP_SPACE_SIZE</code> 默认 0，单位按 MiB 换算。多卡 Provider 明确返回 <code>SupportsHbmSwap()=false</code>。不要假设任何未注册地址都有兜底。</p>
+<p><code>CopyWithSwap</code> 在单卡调用前后比较当前线程的 pending 数。如果失败后新增在途记录，就解除当前块的自动归还，避免可能仍在用的块过早复用。释放整个 swap 时若反注册失败且管理器仍持有登记，会先保留内存。</p>
+<h3>一次提交如何计账</h3>
+<table>
+<thead>
+<tr>
+<th>时间点</th>
+<th>独立 URMA 的动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>下发之前</td>
+<td>按管理器实例取当前线程的 CompletionContext。持 pending 锁检查 draining，逐 rank 增加计数、登记 pending 和 notify 槽</td>
+</tr>
+<tr>
+<td>下发明确失败</td>
+<td>回滚本次新增记录和计数，归还本次占用的资源</td>
+</tr>
+<tr>
+<td>可能已经下发</td>
+<td>设置 <code>launch<wbr>Uncertain</code>，保留 pending 记录，不能假定任务消失</td>
+</tr>
+<tr>
+<td>同步确认成功</td>
+<td>等 notify 和流同步，释放 notify、扣减对应 rank 计数、移出已完成记录</td>
+</tr>
+<tr>
+<td>同步失败</td>
+<td>返回错误，不能把尚未确认的任务按成功路径扣账</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p><code>pendingCounts_</code> 统计按 rank 记下的在途提交，并非待传字节数。退组轮询计数本身不会替业务线程完成一次缺失的同步。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L53–86" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L53">URMA 算子 53</a><a class="new" title="PR src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp · L795–883" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L795">URMA 算子 795</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.h · L24–34" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.h#L24">多卡接口 24</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L459–475" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L459">单卡 459</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2820–2868" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2820">单卡 2820</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L3283–3316" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L3283">单卡 3283</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s31">下一节　→</a></span><b>30　/　43</b></footer></div></section><section id="s31"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 31</strong></header><h2>谁要等 REMOVE 的确认</h2><div class="body"><p>假设 P1 要主动退出，X2 有一笔写还在设备上执行。若 P1 只等 Store 删掉成员记录就释放注册池，X2 仍可能持有指向它的视图。旧版主要由私有会话协调，新版把确认接到现有 REMOVE 回执上。</p>
+<h3>请求在哪一层开启</h3>
+<p><code>SmemBmEntry::NeedsRemovalAck</code> 要求三个条件同时成立。<strong>独立部署、明确为 Provider、协议含 Device URMA</strong>。显式 Leave、Join 等 PROMOTE 超时后的清理，以及 Uninitialize 中需要离组时都要考虑这个条件。</p>
+<table>
+<thead>
+<tr>
+<th>调用方</th>
+<th>客户端行为</th>
+<th>正常服务端行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>独立 Device URMA Provider</td>
+<td><code>Leave(true)</code></td>
+<td>有需通知的 peer 时等待匹配的成功回执</td>
+</tr>
+<tr>
+<td>独立 Proxy</td>
+<td><code>Leave(false)</code></td>
+<td>安排 REMOVE，可直接回复</td>
+</tr>
+<tr>
+<td>融合成员或其他协议 Provider</td>
+<td>普通 Leave</td>
+<td>无本次新增的跨 peer 等待</td>
+</tr>
+<tr>
+<td>需确认的 Provider 发现 Store 已断开</td>
+<td>显式 Leave 返回 <code>SM_NOT_CONNECTED</code></td>
+<td>没有可供确认的正常请求</td>
+</tr>
+<tr>
+<td>其他角色发现 Store 已断开</td>
+<td>记录跳过 Store 请求，继续本地处理</td>
+<td>无 Store 往返</td>
+</tr>
+</tbody></table>
+<h3>报文与入口</h3>
+<p><code>PackLeave</code> 在 CONTROL_LEAVE 之后可选附加第二个 key <code>drain</code>，rank 放在 userDef。新解包器接受旧单 key 报文，对额外未知值或多余 key 报错。<code>TcpConfigStore::Leave</code> 分配非零 requestId 并阻塞等待响应。服务端还检查请求 ID 非零及保存的角色确属 Provider。</p>
+<blockquote>
+<p>服务端并不自行从报文推导 Device URMA。客户端决定是否请求，服务端根据已知角色决定是否挂起回复。报文能被解析也不足以证明跨版本部署能提供相同退出语义。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L350–401" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L350">Entry 350</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L489–499" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L489">Entry 489</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp · L420–446" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L420">报文 420</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp · L244–265" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store.cpp#L244">Store 客户 244</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp · L1992–2031" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1992">Store 服务 1992</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s32">下一节　→</a></span><b>31　/　43</b></footer></div></section><section id="s32"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 32</strong></header><h2>P1 正常退组的完整时序</h2><div class="body"><p>图中的“各 peer”代表 P0、X2、X3。Store 必须分别记住每一个 peer，应答可以乱序返回。这里只画出所有需要的确认都成功的情况。</p>
+<p><svg class="seq" role="img" aria-label="P1 · 退出端 | Store · GM | 各 peer | 单卡实例" viewBox="0 0 690 429"><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M80 33V424"/><rect x="4" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="80" y="23" font-size="14" fill="white">P1 · 退出端</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M256.66666666666663 33V424"/><rect x="180.66666666666663" y="2" width="152" height="31" rx="6" fill="#076c65"/><text x="256.66666666666663" y="23" font-size="14" fill="white">Store · GM</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M433.3333333333333 33V424"/><rect x="357.3333333333333" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="433.3333333333333" y="23" font-size="14" fill="white">各 peer</text><path stroke="#a7bcbe" stroke-dasharray="3 4" d="M610 33V424"/><rect x="534" y="2" width="152" height="31" rx="6" fill="#19354b"/><text x="610" y="23" font-size="14" fill="white">单卡实例</text><path d="M80 65 H256.66666666666663" stroke="#0a7772"  stroke-width="1.6"/><path d="M256.66666666666663 65 l-8 -4 v8 Z" fill="#0a7772"/><text x="168.33333333333331" y="58" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">LEAVE + drain</text><path d="M256.66666666666663 86 h17 v17 H256.66666666666663" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M256.66666666666663 103 l8 -4 v8 Z" fill="#8e5019"/><text x="409.66666666666663" y="96" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">记录待确认集合，安排 REMOVE</text><path d="M256.66666666666663 141 H433.3333333333333" stroke="#0a7772"  stroke-width="1.6"/><path d="M433.3333333333333 141 l-8 -4 v8 Z" fill="#0a7772"/><text x="345" y="134" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">REMOVE(P1) + 本次消息 requestId</text><path d="M433.3333333333333 179 H610" stroke="#0a7772"  stroke-width="1.6"/><path d="M610 179 l-8 -4 v8 Z" fill="#0a7772"/><text x="511.6" y="172" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#0a7772">RemoveRanks，停止对 P1 新提交</text><path d="M610 200 h-17 v17 H610" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M610 217 l-8 -4 v8 Z" fill="#8e5019"/><text x="457" y="210" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">等 pending 归零，拆通道和导入视图</text><path d="M610 255 H433.3333333333333" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M433.3333333333333 255 l8 -4 v8 Z" fill="#305a99"/><text x="521.6666666666666" y="248" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">清理成功，继续移除映射与元数据</text><path d="M433.3333333333333 293 H256.66666666666663" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M256.66666666666663 293 l8 -4 v8 Z" fill="#305a99"/><text x="345" y="286" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">REMOVE_ACK · 结果与原消息 ID</text><path d="M256.66666666666663 314 h17 v17 H256.66666666666663" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M256.66666666666663 331 l8 -4 v8 Z" fill="#8e5019"/><text x="409.66666666666663" y="324" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">所有匹配回执到齐，驱动处理</text><path d="M256.66666666666663 369 H80" stroke="#305a99" stroke-dasharray="5 3" stroke-width="1.6"/><path d="M80 369 l8 -4 v8 Z" fill="#305a99"/><text x="168.33333333333331" y="362" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#305a99">回复 LEAVE 成功</text><path d="M80 390 h17 v17 H80" stroke="#8e5019" fill="none" stroke-width="1.5"/><path d="M80 407 l8 -4 v8 Z" fill="#8e5019"/><text x="233" y="400" font-size="13.8" stroke="#f4f8f9" stroke-width="5" paint-order="stroke" fill="#8e5019">清除加入状态，清理本端导入</text></svg></p>
+<h3>服务端如何在成员已移除后继续等待</h3>
+<p><code>Checkout</code> 在清理成员前记住被移除方的 baseInfo。<code>ResetRankState</code> 将 P1 置 IDLE，并从 ACTIVE 或 CHECKED_IN 的其他成员中收集<strong>任一方向 link 不为 IDLE</strong> 的 peer。仍在交换或连接中的关系也可能需要确认。</p>
+<p>若存在待确认 peer，<code>pendingLeaves_[1]</code> 保存 peer 到请求 ID 的映射、截止时间和回复函数。<code>Reply<wbr>After<wbr>Removal</code> 在需要等待时挂入回调，驱动线程稍后在锁外回复。若没有待办项则直接回复。要求 drain 却没有发送器时 Checkout 报错。</p>
+<blockquote>
+<p>退组期间同时看到 <code>states_[1] == RANK_IDLE</code> 与 <code>pendingLeaves_.count(1) == 1</code> 是合理的。前者表示不再正常参加群组，后者表示原来的访问关系还在收尾。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L377–475" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L377">群组 377</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L907–938" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L907">群组 907</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L955–966" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L955">群组 955</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp · L1992–2031" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_tcp_config_store_server.cpp#L1992">Store 服务 1992</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s33">下一节　→</a></span><b>32　/　43</b></footer></div></section><section id="s33"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 33</strong></header><h2>如何判断一条 ACK 真的有效</h2><div class="body"><p>教学推演中令 P1 的 LEAVE 请求号为 17。Store 随后分别向 P0、X2、X3 发送 REMOVE，请求号假定为 41、42、43。创建待确认记录时先记零，<code>Send<wbr>Batch<wbr>Add<wbr>Remove</code> 组包时写入实际发往对应 peer 的请求号。</p>
+<pre><code class="language-text">pendingLeaves_[1].peers = { 0 → 41, 2 → 42, 3 → 43 }
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>到达事件</th>
+<th>剩余 peer</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>X2 对 P1 报成功，ID 17</td>
+<td>0、2、3</td>
+<td>LEAVE 的 ID 不能当 REMOVE 的 ID</td>
+</tr>
+<tr>
+<td>X2 对 P1 报失败，ID 42</td>
+<td>0、2、3</td>
+<td>失败结果无效</td>
+</tr>
+<tr>
+<td>X3 对 P1 报成功，ID 43</td>
+<td>0、2</td>
+<td>删除 sender 3</td>
+</tr>
+<tr>
+<td>X3 重复成功，ID 43</td>
+<td>0、2</td>
+<td>这一项已不在待确认集合</td>
+</tr>
+<tr>
+<td>P0 对 P1 报成功，ID 41</td>
+<td>2</td>
+<td>仍需等待 X2</td>
+</tr>
+<tr>
+<td>X2 对 P1 报成功，ID 42</td>
+<td>空</td>
+<td>通知驱动，具备回复成功的条件</td>
+</tr>
+</tbody></table>
+<h3>读 OnControlAck 时记住四个键</h3>
+<p>先筛选 <code>CONTROL_REMOVE_FROM_WHITELIST_ACK</code> 和成功结果，用 <strong>targetRankId</strong> 找离开的 P1，再用 <strong>senderRankId</strong> 找执行清理的 X2。最后核对 <strong>requestId 非零且相等</strong>。接收线程清集合，驱动线程决定何时回复。</p>
+<blockquote>
+<p>dispatcher 把一次回调的总体结果填给批内各个目标。即使只观察一条 rank 的退出，也要检查同一批 REMOVE 中有没有其他目标处理失败。发送消息成功本身不会删掉待确认项。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1179–1216" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1179">群组 1179</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1029–1088" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1029">群组 1029</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp · L253–280" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_command_async_dispatcher.cpp#L253">分发 253</a><a class="new" title="PR test/ut/testcase/smem/store/test_group_manager.cpp · L306–387" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/smem/store/test_group_manager.cpp#L306">群组 UT 306</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s34">下一节　→</a></span><b>33　/　43</b></footer></div></section><section id="s34"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 34</strong></header><h2>对端收到 REMOVE 后怎样清理</h2><div class="body"><p>把镜头移到 X2。它可能正在执行对 P1 的读写。下面的顺序决定什么时候可以安全地给 Store 回成功。</p>
+<h3>从 SMEM 到设备，再返回 SMEM</h3>
+<ol>
+<li><code>On<wbr>Remove<wbr>From<wbr>Whitelist</code> 先把 P1 放进 <code>removedPeers_</code>，删掉 <code>addedPeers_</code> 的旧记录，防止已经排队的 ESTABLISH 再把它连起来。经 <code>hybm_remove_imported</code> 进入 Entity。</li>
+<li><code>RemoveImported</code> 先让 Transport 删除 rank。Compose 先清连接协议缓存，调用子管理器。单卡路径的选卡记录等删除成功才清。多卡端按路由切卡，单卡成功后才删除仍匹配的路由。</li>
+<li>单卡 <code>BeginRankDrain</code> 在 pending 锁下标记 P1。新提交遇到该标记会报 <code>BM_NOT_CONNECTED</code>。已有任务通过正常同步扣减计数。<code>RemoveRanks</code> 定期检查，超时返回 <code>BM_TIMEOUT</code>。</li>
+<li>计数归零后，<code>Remove<wbr>Rank<wbr>Locked</code> 销毁通道和线程，再取消导入内存和标记区。独立路径发生关键清理失败会保留状态。成功才删除远端记录及对应的 draining 和 pending 项。</li>
+<li>Entity 继续清理 Segment 的导入，必要时拆本机 SHM，再触发 DataOp 清理，移除 TagManager、rank 与内存 Key 信息。dispatcher 根据回调结果发送 REMOVE_ACK。</li>
+</ol>
+<h3>如果 X2 在第 3 步超时</h3>
+<p>池化路径的 Transport 错误会向上传递，阻止后续 Segment 清理。独立传输的 Entry 回调将失败传回 dispatcher。Store 收到失败 ACK 后仍保留 X2 这一项。这样，P1 看不到错误的成功确认。</p>
+<blockquote>
+<p>P0 收到同一事件时会多经过 MultiDevice 的路由表。X3 则可能还要释放 P1 的同机 SHM 映射。三个对端执行的局部操作不必完全相同。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L977–999" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L977">Entry 977</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1105–1165" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1105">Entity 1105</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L517–543" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L517">传输 Compose 517</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L477–510" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L477">多卡 477</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2166–2248" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2166">单卡 2166</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L688–711" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L688">Segment 688</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s35">下一节　→</a></span><b>34　/　43</b></footer></div></section><section id="s35"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 35</strong></header><h2>超时、重连和迟到的回执</h2><div class="body"><p>“超时”可能来自不同等待点。下表基于本快照的默认值，T 表示 <code>MF_QP_READY_CHECK_TIMEOUT_BASE</code> 的秒数，默认 100。它们不是相加后的接口时延承诺。</p>
+<table>
+<thead>
+<tr>
+<th>等待点</th>
+<th>代码中的预算</th>
+<th>默认值或公式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Entry 等 PROMOTE</td>
+<td><code>MF_GROUP_JOIN_MAX_TIMEOUT</code></td>
+<td>900 秒</td>
+</tr>
+<tr>
+<td>单卡 ConnectRank</td>
+<td>T 加每个被轮询通道 100 ms</td>
+<td>100 秒 + 0.1 秒 × 通道数</td>
+</tr>
+<tr>
+<td>一次独立 RemoveRanks 的排空</td>
+<td>T 加 5,100 ms，每 10 ms 检查</td>
+<td>105.1 秒，同次调用共享截止时间</td>
+</tr>
+<tr>
+<td>Store 等待 REMOVE ACK</td>
+<td><code>SmemGetCallbackDrainTimeoutMs()</code></td>
+<td>T + 30 秒，默认 130 秒</td>
+</tr>
+<tr>
+<td>Entry 分离回调</td>
+<td>同一个预算计算函数</td>
+<td>自己单独等待，超时记录 ERROR</td>
+</tr>
+</tbody></table>
+<h3>迟到 ACK 可以补齐什么</h3>
+<p>以 X2 未及时回复为例。截止时间到且尚有 peer，转换驱动把本次回复记为失败，清空回复函数，却保留未完成集合。<code>Handle<wbr>Control<wbr>Leave</code> 向请求端回 TIMEOUT。此时同 rank 新 JOIN 被挡住，重连和链路报告也不能直接恢复它。</p>
+<p>X2 的迟到成功 ACK 若仍匹配，可以把集合清空，但原请求已经结束。只有后续要求等待的 Checkout 看到<strong>已过期、没有旧回复、peer 为空</strong>，才清掉这条记录并返回成功。未收齐时重复请求会失败，不能把重试当作自动重发全部 REMOVE。</p>
+<blockquote>
+<p>X2 自己离组或断链不会代替它给 P1 的成功 ACK。另一方面，<code>OnLinkBroken(1)</code> 会删除 P1 自己的待离组记录，走异常断链清理。不要将这个异常分支解释为所有设备都已确认安全。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L418–448" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L418">群组 418</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L907–938" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L907">群组 907</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L1128–1157" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1128">群组 1128</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L65–73" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L65">单卡 65</a><a class="new" title="PR src/smem/csrc/common/smem_async_callback_guard.h · L98–107" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/common/smem_async_callback_guard.h#L98">回调 98</a><a class="new" title="PR test/ut/testcase/smem/store/test_group_manager.cpp · L340–361" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/smem/store/test_group_manager.cpp#L340">群组 UT 340</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s36">下一节　→</a></span><b>35　/　43</b></footer></div></section><section id="s36"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 36</strong></header><h2>Leave、Destroy 与 Uninit 的边界</h2><div class="body"><p>P1 退出群组后，调用者还可能保留 BM 句柄。能否继续释放本地资源，涉及三个不同的接口和两层保留措施。</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>正常动作</th>
+<th>关键失败行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>smem_bm_leave</code></td>
+<td>请求退出，清 joined 和 peer 记录，调用 remove_all_imported</td>
+<td>需确认且 Store 不通或 Leave 失败时提前返回。本地导入清理失败则记 WARN，末尾仍返回成功</td>
+</tr>
+<tr>
+<td><code>smem_bm_destroy</code></td>
+<td><code>Uninitialize</code> 后移出 EntryManager</td>
+<td>若 Uninitialize 返回 false，保留 Entry，void 接口直接返回</td>
+</tr>
+<tr>
+<td><code>smem_bm_uninit</code></td>
+<td>先让 EntryManager 清理所有条目，再注销故障注入点、退出 HyBM runtime</td>
+<td>有 Entry 不允许销毁时提前返回，不继续拆底层运行时</td>
+</tr>
+</tbody></table>
+<h3>第一层，SMEM 保留未获确认的 Provider</h3>
+<p><code>Uninitialize</code> 在 <code>joined_ || removalPending_</code> 时尝试离组，按 <code>waitForRemoval &amp;&amp; ret != SM_OK</code> 更新 removalPending，然后分离回调。尚未确认时，返回 false，停在释放切片和 Entity 之前。Join 等 PROMOTE 超时且补偿 Leave 失败，也会设置该标记。</p>
+<p>显式 <code>Leave</code> 失败是另一条分支，它在清状态前直接返回，不能说它一定写了 removalPending。分离回调超时本身只记录错误，真正触发这里提前返回的是待确认标记。</p>
+<h3>第二层，HyBM 保留仍注册的底层池</h3>
+<p>确认成功后，Entry 依次尝试释放池切片、导出信息、外部登记，撤销预留并销毁 Entity。Entry 没有逐项消费这些返回码。HyBM 自身仍要检查未反注册的池和关闭失败的传输资源，下一页展开。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L176–195" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L176">BM 176</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm.cpp · L778–796" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm.cpp#L778">BM 778</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L225–282" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L225">Entry 225</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L319–335" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L319">Entry 319</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L370–401" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L370">Entry 370</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry_manager.cpp · L494–527" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry_manager.cpp#L494">Entry 管理 494</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s37">下一节　→</a></span><b>36　/　43</b></footer></div></section><section id="s37"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　退组与销毁</span><strong>§ 37</strong></header><h2>MR 没有解除时为什么仍要保留池</h2><div class="body"><p>远端都确认删除了 P1，只能说明这些执行端的 REMOVE 已成功。P1 本地仍可能持有设备注册、映射和传输对象。看销毁路径时必须同时检查它们的所有权。</p>
+<div class="flow"><b>释放依赖</b><span>对端移除确认</span><i>→</i><span>本端 IO 排空</span><i>→</i><span>解除 MR 和映射</span><i>→</i><span>释放共享池</span></div>
+
+<h3>反注册与解除映射</h3>
+<p><code>Free<wbr>Local<wbr>Memory</code> 先按切片地址请求 <code>Unregister<wbr>Memory<wbr>Region</code>。独立 Device URMA 或 Host RDMA 失败会提前返回。单卡独立路径发现仍有 pending 计数时拒绝反注册。多卡 Binding 按先 MR 后自有 HAL 映射的顺序释放，成功步骤不会在后续重试时重复执行。</p>
+<p><code>Un<wbr>Reserve<wbr>Memory<wbr>Space</code> 进一步检查 Provider 池基址。若 <code>Retains<wbr>Registration</code> 仍然为真，保留底层内存。这里检查的是“是否还持有资源”，不等于询问一段地址能否正常用于新传输。</p>
+<h3>关闭设备</h3>
+<ul>
+<li><strong>单卡 Proxy</strong>。独立且不是多卡子实例时，先快照远端 rank，逐个 RemoveRanks。某个失败仍继续处理其余 rank，若存在错误就不进入最终设备关闭。</li>
+<li><strong>多卡 Provider</strong>。先按路由移除 rank，再关闭每张卡，释放自己拥有的映射。任一卡清理不完整会返回失败。</li>
+<li><strong>Entity</strong>。独立 Transport 关闭失败时，<code>Release<wbr>Resources</code> 把传输对象、内存段、DataOp 和管理的分配交给 <code>Retain<wbr>Unreleased<wbr>Transport</code>，避免对象析构连带释放仍被设备引用的内存。</li>
+</ul>
+<blockquote>
+<p>保留资源是一条失败路径，不能当作正常释放成功，也没有在此处承诺后台自动回收。诊断要分别记录远端回执、本机在途计数、MR 和设备引用。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L230–264" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L230">Entity 230</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L406–433" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L406">Entity 406</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L1252–1301" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1252">单卡 1252</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L143–196" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L143">多卡 143</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L2171–2222" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L2171">Entity 2171</a><a class="new" title="PR test/ut/testcase/hybm/hybm_entity_default_test.cpp · L702–748" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L702">Entity UT 702</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s38">下一节　→</a></span><b>37　/　43</b></footer></div></section><section id="s38"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 38</strong></header><h2>融合部署借给了独立部署哪些能力</h2><div class="body"><p>读标题中的“复用”时，先画出一个普通的融合 URMA rank。假设存在多个 rank，协议已启用，各自有独立的本地内存和运行设备。</p>
+<h3>融合 Device URMA 的主路径</h3>
+<div class="flow"><b>建立</b><span>Entity</span><i>→</i><span>Compose</span><i>→</i><span>DeviceUrma</span><i>→</i><span>通道及内存视图</span></div>
+<div class="flow"><b>拷贝</b><span>地址与分组</span><i>→</i><span>HostComposeDataOp</span><i>→</i><span>DataOpDeviceURMA</span><i>→</i><span>单卡执行</span></div>
+
+<p>融合部署通过同一套实体和切片交换机制准备 peer，做 Mmap、Connect 与协议缓存。数据面根据 rank 对和可用层调度。旧独立 Provider 提前转向专用服务，PR 使它也能进入这两条路径。以下差异仍要保留。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>融合 URMA 的典型情况</th>
+<th>PR 的独立 URMA</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>出池与用池</td>
+<td>rank 可以拥有自己的内存</td>
+<td>Provider 贡献 DRAM，Proxy 零贡献</td>
+</tr>
+<tr>
+<td>端点</td>
+<td>普通单卡描述</td>
+<td>Provider 发布列表，Proxy 选择，Provider 互连取首卡</td>
+</tr>
+<tr>
+<td>地址和分组</td>
+<td>普通窗口解析和 rank 对</td>
+<td>加入同机 SHM、未知窗口处理和 Provider 批量范围限制</td>
+</tr>
+<tr>
+<td>设备移除</td>
+<td>单卡非独立分支可标记故障并中止流</td>
+<td>独立分支先标记 draining，等待已提交任务确认</td>
+</tr>
+<tr>
+<td>主动退出</td>
+<td>普通 Leave</td>
+<td>指定 Provider 请求 Store 等待 peer 移除</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>外部 BM 入口沿用原签名。内部 Leave 接口、Transport 虚函数及交换负载语义发生变化。旧实现期待 URMA 控制 URL 和私有协议，新实现消费卡列表与池 Key，不能把源级调用方式未变视作混部兼容证据。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1942–1994" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1942">Entity 1942</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1290–1348" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1290">Entity 1290</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L151–171" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L151">传输 Compose 151</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2199–2247" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2199">单卡 2199</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s39">下一节　→</a></span><b>38　/　43</b></footer></div></section><section id="s39"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 39</strong></header><h2>动态成员、扩容和异常恢复</h2><div class="body"><p>同一个“更新”在三个层面有不同含义。先确定变化的是成员、内存，还是控制连接，再去找对应的函数。</p>
+<h3>新成员晚到</h3>
+<p>P1 可以先独自达到 ACTIVE。之后 X2 加入，Store 给双方安排新的 ADD 和 ESTABLISH，P1 只需处理新关系。已初始化的 Entity 可能进入 <code>Update<wbr>Rank<wbr>Options</code>。单卡发现新 peer 尚无通道时会转入 Prepare。</p>
+<h3>已有成员增加内存</h3>
+<p>通用 BM 的 <code>smem_bm_extend_local_mem → ExtendLocalMem</code> 分配并导出切片，调用 <code>ExtendMemory</code>。服务器要求 rank 已 ACTIVE，再追加 externalInfo、更新 Provider 集合并通知其他存活 rank。接收端 <code>OnAddSlices</code> 导入新增切片并执行 Mmap。Entry 旧 <code>Update</code> 接口已是空操作。</p>
+<p>这条通用机制有前置条件。当前独立连接式 Provider 在已有池切片时拒绝第二次池分配，Proxy 也不允许本地出池。因此不能仅凭通用扩容接口推断独立 URMA Provider 能动态扩第二个池。</p>
+<h3>控制连接断开或旧消息迟到</h3>
+<ul>
+<li>断链清理、正常 Checkout、重连查询是不同入口。<code>Mark<wbr>Rank<wbr>Reconnected</code> 和 <code>Apply<wbr>Link<wbr>State<wbr>Report<wbr>Locked</code> 对仍处于 pending leave 的 rank 有保护。</li>
+<li>REMOVE 和 ESTABLISH 可能来自不同任务队列。<code>removedPeers_</code> 阻止已取消的目标重连，<code>addedPeers_</code> 的 baseInfo 比较帮助识别同号旧实例。</li>
+<li>链路重试达到阈值后可能降为 IDLE。对仍应互连的活跃 peer，IDLE 仍然不满足双向 CONNECTED 的数量要求。</li>
+</ul>
+<blockquote>
+<p>调试时记录 rank、操作名、请求号和本轮 baseInfo 是否相同。只看 rank，容易把上一次实例的旧回执或旧建链命令当成本次结果。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L338–348" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L338">Entry 338</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L403–453" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L403">Entry 403</a><a class="new" title="PR src/smem/csrc/smem_bm/smem_bm_entry.cpp · L1103–1154" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L1103">Entry 1103</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L307–367" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L307">群组 307</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L676–709" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L676">群组 676</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L214–235" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L214">Segment 214</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s40">下一节　→</a></span><b>39　/　43</b></footer></div></section><section id="s40"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 40</strong></header><h2>用已有的 A5 记录验证流程判断</h2><div class="body"><p>以下摘录自同目录的 <a href="https://github.com/nbbb24/tests/blob/34cce755ed732b9a3f8cf2a8085747720f9e4446/2026-12-28/a5-pr1949-benchmark.md">A5 拷贝验证报告</a>，被测提交同为 <code>aab316f5</code>。测试在一台 A5 上完成。双端使用不同设备视图、进程及模拟节点身份，不提供两台物理机器的网络验证结论。</p>
+<table>
+<thead>
+<tr>
+<th>该报告的观察</th>
+<th>对应的源码阶段</th>
+<th>能推出的结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>默认 4 GiB 池，<code>hugepage=1 errno=12</code>，大页为零</td>
+<td>Reserve → MapProviderShm → TryMapMemfd</td>
+<td>按 2 MiB 大页需要 2,048 页。先解决建池，尚未到选卡</td>
+</tr>
+<tr>
+<td>关闭 memfd，私有 tmpfs，双端各一张卡，<code>no compatible provider card</code></td>
+<td>ADD → SelectProviderCard → CanConnectPeer</td>
+<td>该拓扑没有所需自环。单端同卡也能复现，不能归因于传输块大小</td>
+</tr>
+<tr>
+<td>每端改为两张可用卡，模拟双端独立 38/38</td>
+<td>建链后进入批量拷贝</td>
+<td>该配置下的数据校验完成，不能外推所有设备都要求双卡</td>
+</tr>
+<tr>
+<td>DCMI 索引 3 返回 −8005</td>
+<td>本地引擎查询与初始化</td>
+<td>检查实际使用的本地引擎。数据正确不能证明 URMA 加速已启用</td>
+</tr>
+<tr>
+<td>Provider 进程返回 0，退出时仍有设备引用</td>
+<td>设备绑定、资源释放与 runtime 退出</td>
+<td>分别核对设备引用和内存注册，不能仅凭退出码断言释放成功</td>
+</tr>
+</tbody></table>
+<h3>如何在课堂上用这张表</h3>
+<p>依次遮住第二列，让听众判断现象最早在哪一步发生。若卡在建池，改 Join 超时无助于解决首错。若端点候选为空，应查看设备视图和拓扑。若只在退出看到 ERROR，应区分设备引用、未确认 REMOVE 和未释放 MR。</p>
+<blockquote>
+<p>原报告还给出同机独立 38/38、两组融合各 152/152 和本地读写 38/38。五组完成扫描共 418 点，包含配置调整后的独立部署。这里没有重新跑硬件测试。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L1365–1390" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1365">Segment 1365</a><a class="new" title="PR src/hybm/csrc/common/hybm_host_shm_util.cpp · L244–265" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.cpp#L244">共享池 244</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L814–828" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L814">单卡 814</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L945–996" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L945">Segment 945</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L861–885" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L861">单卡 861</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s41">下一节　→</a></span><b>40　/　43</b></footer></div></section><section id="s41"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 41</strong></header><h2>按首个失败阶段定位问题</h2><div class="body"><p>先按进程、rank 和对应请求的 requestId定位第一条异常，再去对端核对。表中英文片段可以用作日志检索关键词。</p>
+<table>
+<thead>
+<tr>
+<th>看到什么</th>
+<th>先查哪里</th>
+<th>下一步要找的证据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>provider map local shm failed</code></td>
+<td>Segment 创建</td>
+<td>memfd 或文件模式、映射大小、大页和首个 errno</td>
+</tr>
+<tr>
+<td><code>same node provider conflict</code></td>
+<td>Store 准入</td>
+<td>节点身份和已存活、恢复中的 Provider</td>
+</tr>
+<tr>
+<td><code>no compatible provider card</code></td>
+<td>ADD 选卡</td>
+<td>两边可见卡顺序、协议、localId 和 remoteId 是否唯一匹配</td>
+</tr>
+<tr>
+<td><code>URMA provider card not selected</code></td>
+<td>切片导入</td>
+<td>之前是否处理了对应 rank 的 Entity，是否拿到了列表标记</td>
+</tr>
+<tr>
+<td><code>device_urma Prepare success</code> 且 imports 为零</td>
+<td>单卡准备</td>
+<td>是首轮只建端点、零池 Proxy，还是缺少应有的第二轮 Key</td>
+</tr>
+<tr>
+<td><code>timeout waiting for PROMOTE</code></td>
+<td>群组状态</td>
+<td>两个方向各自最后一次成功 ACK，是否另一个已准备通道不就绪</td>
+</tr>
+<tr>
+<td><code>remote address is not prepared</code></td>
+<td>RemoteIo</td>
+<td>目标 rank、GVA 偏移、长度和远端 MR 哪一个不匹配</td>
+</tr>
+<tr>
+<td><code>submit to draining rank</code></td>
+<td>设备提交</td>
+<td>同一 peer 是否刚收到 REMOVE，新提交会被拒绝</td>
+</tr>
+<tr>
+<td><code>timeout waiting for REMOVE</code></td>
+<td>Store 待办</td>
+<td>每个 sender 对应的 REMOVE requestId、结果和设备排空日志</td>
+</tr>
+<tr>
+<td><code>provider pool still registered</code></td>
+<td>Entity 释放</td>
+<td>多卡哪项 Binding 仍持有 MR 或 HAL 映射</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>一次排查记录至少分三行写清楚，哪一端先失败，另一端收到什么结果，最终 API 返回什么。这样能避免把后到的超时误认为根因。</p>
+</blockquote>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L186–213" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L186">群组 186</a><a class="new" title="PR src/hybm/csrc/transport/common/urma_card_selector.cpp · L48–68" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L48">选卡 48</a><a class="new" title="PR src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp · L434–451" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L434">传输 Compose 434</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2376–2417" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2376">单卡 2376</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L914–938" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L914">群组 914</a><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L230–260" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L230">Entity 230</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s42">下一节　→</a></span><b>41　/　43</b></footer></div></section><section id="s42"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 42</strong></header><h2>课堂实验与单测阅读清单</h2><div class="body"><p>先读断言，预测结果，再回源码找对应判断。下表是所核对提交中的测试入口，列出的是测试意图。本次制作讲义未执行这些 UT。</p>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>可定位的用例名</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>无切片 peer 为什么仍能建链</td>
+<td><code>Entity<wbr>Import<wbr>Prepares<wbr>Both<wbr>Peers<wbr>And<wbr>Only<wbr>Provider<wbr>Adds<wbr>Keys</code></td>
+</tr>
+<tr>
+<td>选中的端点与池 Key 是否来自同一张卡</td>
+<td><code>Single<wbr>Device<wbr>Imports<wbr>Matching<wbr>Card<wbr>And<wbr>Keys</code></td>
+</tr>
+<tr>
+<td>同物理号不可用怎样选</td>
+<td><code>Proxy<wbr>And<wbr>Provider<wbr>Select<wbr>Same<wbr>Fallback<wbr>In<wbr>Visible<wbr>Order</code></td>
+</tr>
+<tr>
+<td>Provider 的首卡不可达会不会改走第二卡</td>
+<td><code>Unreachable<wbr>Provider<wbr>Device<wbr>Zero<wbr>Does<wbr>Not<wbr>Fall<wbr>Back<wbr>To<wbr>Another<wbr>Card</code></td>
+</tr>
+<tr>
+<td>第二张卡准备失败，原路由还在吗</td>
+<td><code>Failed<wbr>Second<wbr>Card<wbr>Prepare<wbr>Keeps<wbr>Previous<wbr>Routes<wbr>Until<wbr>Retry</code></td>
+</tr>
+<tr>
+<td>调 ConnectRank 时另一个 peer 失败会怎样</td>
+<td><code>Connect<wbr>Rank<wbr>Fails<wbr>When<wbr>Another<wbr>Prepared<wbr>Peer<wbr>Fails</code></td>
+</tr>
+<tr>
+<td>清理是否等待在途任务结束</td>
+<td><code>Standalone<wbr>Remove<wbr>Waits<wbr>For<wbr>Pending<wbr>Transfers</code></td>
+</tr>
+<tr>
+<td>少一个对端成功 ACK 能否离开</td>
+<td><code>Provider<wbr>Leave<wbr>Requires<wbr>Matching<wbr>Ack<wbr>From<wbr>Every<wbr>Peer</code></td>
+</tr>
+<tr>
+<td>未确认离组能否直接销毁池</td>
+<td><code>Unconfirmed<wbr>Urma<wbr>Leave<wbr>Keeps<wbr>Provider<wbr>Memory</code></td>
+</tr>
+</tbody></table>
+<h3>在具备仓库 UT 环境的独立工作树里复现</h3>
+<pre><code class="language-bash">git submodule update --recursive --init
+bash script/run_ut.sh --fast SingleDeviceImportsMatchingCardAndKeys
+bash script/run_ut.sh --fast ProviderLeaveRequiresMatchingAckFromEveryPeer
+</code></pre>
+<p>首次快速构建或配置指纹变化会清理当前工作树的 build 和 output。仓库提示在 aarch64 与 mockcpp 冲突时可给命令设置 <code>MF_UT_BUILD_TYPE=DEBUG</code>。单元测试能检查逻辑分支，真实设备和网络需要另做验证。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR test/ut/testcase/hybm/hybm_entity_default_test.cpp · L1734–1770" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/hybm_entity_default_test.cpp#L1734">Entity UT 1734</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2173–2194" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2173">多卡 UT 2173</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp · L2353–2413" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/compose/compose_transport_manager_test.cpp#L2353">多卡 UT 2353</a><a class="new" title="PR test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp · L4739–4753" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L4739">单卡 UT 4739</a><a class="new" title="PR test/ut/testcase/smem/store/test_group_manager.cpp · L364–387" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/smem/store/test_group_manager.cpp#L364">群组 UT 364</a><a class="new" title="PR test/ut/testcase/smem/smem_bm_entry_test.cpp · L190–217" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/test/ut/testcase/smem/smem_bm_entry_test.cpp#L190">Entry UT 190</a></div><footer><a href="#contents">↖　返回目录</a><span><a href="#s43">下一节　→</a></span><b>42　/　43</b></footer></div></section><section id="s43"><header><strong>MEMFABRIC <span>/</span> HYBRID</strong><span>PR #1949　·　对照与实战</span><strong>§ 43</strong></header><h2>用六个问题复述整条调用链</h2><div class="body"><h3>01　Provider 收到没有切片的 Proxy，为什么 ADD 能成功？</h3>
+<p>Proxy 有 Entity 描述。Provider 用它选择承接卡并准备通道，零切片使 ImportPeerSlices 直接完成。能接入 Proxy 与能向另一个 Provider 主动读写使用不同的路由条件。</p>
+<h3>02　能从 GVA 解析出 P1，为什么这笔写仍然失败？</h3>
+<p>窗口揭示 rank，内存注册才给出合法区间。查看目标起点和整段长度是否被 P1 导入的 MR 覆盖，再核对 X2 本地注册、匹配卡和设备视图。</p>
+<h3>03　为什么可见 0 卡发起的 G2G 可以由较小 rank 执行？</h3>
+<p>连接握手的 client/server 角色由 rank 大小决定。建立后的 Provider 首卡可双向使用。主动发起 IO 仍要求目标有 Provider 路由，本端卡不是 passive。</p>
+<h3>04　为什么本机读写不一定走 URMA？</h3>
+<p>Proxy 映射本机池后可优先使用 SHM。A5 批量还要过方向、数量、范围、流和引擎检查。协议配置、建链成功、执行引擎是三个判断。</p>
+<h3>05　为什么 P1 已经 IDLE 仍不能重入？</h3>
+<p>Checkout 先移除成员，再用 pendingLeaves 单独等所有相关 peer 成功确认。若超时，迟到 ACK 和后续满足条件的再次 Checkout 才能在正常重试路径上结束旧记录。</p>
+<h3>06　一句话概括 PR 的设计取舍？</h3>
+<p>独立 Device URMA 复用 Store 的成员协议和已有数据算子，把多卡选择、注册与分发交给传输层。代价是两端必须对同一张卡和 Key 达成一致，退出时还要协调跨进程确认与设备在途任务。</p>
+</div><div class="bottom"><div class="refs"><strong>源码</strong><a class="new" title="PR src/hybm/csrc/entity/hybm_entity_default.cpp · L1742–1793" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1742">Entity 1742</a><a class="new" title="PR src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp · L512–531" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L512">多卡 512</a><a class="new" title="PR src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp · L2038–2057" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2038">单卡 2038</a><a class="new" title="PR src/hybm/csrc/mm/hybm_conn_based_segment.cpp · L945–996" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L945">Segment 945</a><a class="new" title="PR src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp · L410–475" href="https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L410">群组 410</a></div><footer><a href="#contents">↖　返回目录</a><span>完</span><b>43　/　43</b></footer></div></section></main><script>const $=s=>document.querySelector(s),links=[...document.querySelectorAll('.links a')],q=$('#search')
+q.addEventListener('input',()=>{
+ let value=q.value.trim().toLowerCase(),n=0
+ for(let a of links){
+  const hit=$(a.hash).textContent.toLowerCase().includes(value)
+  a.hidden=!hit
+  if(hit)n++
+ }
+ for(let h of document.querySelectorAll('.links h4')){let next=h.nextElementSibling;h.hidden=true
+  while(next?.tagName==='A'){if(!next.hidden)h.hidden=false;next=next.nextElementSibling}
+ }
+ $('#status').textContent=n?'找到 '+n+' 节　·　点击标题跳转':'没有匹配章节'
+})
+$('#toggle').onclick=()=>document.body.classList.toggle('show')
+$('nav').addEventListener('click',e=>{if(e.target.closest('a'))document.body.classList.remove('show')})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){q.value='';q.dispatchEvent(new Event('input'));q.blur();document.body.classList.remove('show')}
+ if(e.key==='/'&&e.target!==q){e.preventDefault();document.body.classList.add('show');q.focus()}
+ if(e.key==='Enter'&&e.target===q)links.find(a=>!a.hidden)?.click()
+})
+const spy=new IntersectionObserver(es=>{for(let e of es)if(e.isIntersecting){for(let a of links)a.classList.toggle('active',a.hash==='#'+e.target.id)}},{rootMargin:'-8% 0px -75% 0px'})
+document.querySelectorAll('section').forEach(s=>spy.observe(s))
+</script></body></html>
