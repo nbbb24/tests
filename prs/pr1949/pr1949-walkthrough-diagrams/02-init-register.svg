@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1100" width="1440" height="1100">
 <defs>
 <marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
@@ -19,91 +19,162 @@
                 <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
             </filter>
 </defs>
-<rect x="0" y="0" width="1440" height="860" rx="18" fill="#FFFFFF"/>
-<rect x="1" y="1" width="1438" height="858" rx="17" fill="none" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="0" y="0" width="1440" height="1100" rx="18" fill="#FFFFFF"/>
+<rect x="1" y="1" width="1438" height="1098" rx="17" fill="none" stroke="#CBD5E1" stroke-width="1.5"/>
 <rect x="1" y="1" width="1438" height="88" rx="17" fill="#0F172A"/>
 <rect x="1" y="68" width="1438" height="21" fill="#0F172A"/>
 <rect x="1" y="88" width="1438" height="4" fill="#14B8A6"/>
-<rect x="32" y="18" width="334" height="24" rx="12" fill="#134E4A"/>
-<text x="45" y="34" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#5EEAD4">FLOW 01 · INIT &amp; MR REGISTER</text>
-<text x="32" y="68" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#F8FAFC">流程 1：初始化、建池与多卡内存注册（Before vs After）</text>
-<text x="1408" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">Provider 告别绕过切片注册与跳过 DataOp，完全回归融合主干</text>
-<rect x="24" y="112" width="682" height="686" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
-<rect x="40" y="126" width="96" height="26" rx="13" fill="#EA580C"/>
-<text x="88.0" y="144" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">BEFORE</text>
-<text x="148" y="144" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#9A3412">旧版 Provider：绕过常规主干</text>
-<rect x="48" y="166" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="72" cy="192" r="13" fill="#EA580C"/>
-<text x="72" y="197" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
-<text x="94" y="197" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">Entity::InitTransManager 拐入专用分支</text>
-<text x="64" y="222" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">判断独立 URMA Provider -&gt; 调用 InitProviderService()</text>
-<text x="64" y="242" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">彻底绕开 ComposeTransportManager</text>
-<line x1="365" y1="268" x2="365" y2="288" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
-<rect x="48" y="290" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="72" cy="316" r="13" fill="#EA580C"/>
-<text x="72" y="321" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
-<text x="94" y="321" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">拉起私有控制服务与多卡包装</text>
-<text x="64" y="346" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">UrmaProviderControlServer::Init 枚举可见卡</text>
-<text x="64" y="366" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">每卡建 UrmaProviderDevice + 另起 TCP 监听 Socket</text>
-<line x1="365" y1="392" x2="365" y2="412" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
-<rect x="48" y="414" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="72" cy="440" r="13" fill="#EA580C"/>
-<text x="72" y="445" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
-<text x="94" y="445" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">跳过常规 DataOp 初始化</text>
-<text x="64" y="470" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">因存在 providerServer_，不初始化 HostComposeDataOp</text>
-<text x="64" y="490" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">后续主动写只能另挂 providerPeerClient_ 补救</text>
-<line x1="365" y1="516" x2="365" y2="536" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
-<rect x="48" y="538" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="72" cy="564" r="13" fill="#EA580C"/>
-<text x="72" y="569" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">4</text>
-<text x="94" y="569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">Reserve 阶段硬注册整池（绕过切片路径）</text>
-<text x="64" y="594" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">ReserveMemorySpace 直接调用 providerServer_-&gt;RegisterMemory()</text>
-<text x="64" y="614" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">AllocLocalMemory 反而跳过常规设备 DRAM 注册</text>
-<line x1="365" y1="640" x2="365" y2="660" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
-<rect x="48" y="662" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="72" cy="688" r="13" fill="#EA580C"/>
-<text x="72" y="693" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">5</text>
-<text x="94" y="693" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#9A3412">Export 只公布控制 URL，不带卡和 Key</text>
-<text x="64" y="718" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">Entity nic 写入私有 controlUrl（IP:Port）</text>
-<text x="64" y="738" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">真正卡端点与池 MR Key 留到私有 OFFER 握手才给</text>
-<rect x="734" y="112" width="682" height="686" rx="14" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
-<rect x="750" y="126" width="92" height="26" rx="13" fill="#0D9488"/>
-<text x="796.0" y="144" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">AFTER</text>
-<text x="854" y="144" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#115E59">新版 Provider：完全回归融合主干</text>
-<rect x="758" y="166" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="782" cy="192" r="13" fill="#0D9488"/>
-<text x="782" y="197" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
-<text x="804" y="197" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">InitTransManager 统一走 Compose</text>
-<text x="774" y="222" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">仅标记 standalone=true + allVisibleDevices=true</text>
-<text x="774" y="242" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">与融合部署、Proxy 走同一入口 ComposeTransportManager</text>
-<line x1="1075" y1="268" x2="1075" y2="288" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
-<rect x="758" y="290" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="782" cy="316" r="13" fill="#0D9488"/>
-<text x="782" y="321" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
-<text x="804" y="321" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">MultiDevice 循环可见卡建标准单卡</text>
-<text x="774" y="346" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">OpenDevice 循环 devId=0..N-1，每卡建 DeviceUrmaTransportManager</text>
-<text x="774" y="366" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">0 卡全功能（入站+互访），非 0 卡 passive_=true 仅承接入站</text>
-<line x1="1075" y1="392" x2="1075" y2="412" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
-<rect x="758" y="414" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="782" cy="440" r="13" fill="#0D9488"/>
-<text x="782" y="445" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
-<text x="804" y="445" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">正常初始化 HostComposeDataOp</text>
-<text x="774" y="470" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">不再设置 providerServer_，Provider 自然启用 DataOpDeviceURMA</text>
-<text x="774" y="490" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">Proxy 则直接复用单卡 DeviceUrma，仅在 Compose 记 singlePhyId_</text>
-<line x1="1075" y1="516" x2="1075" y2="536" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
-<rect x="758" y="538" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="782" cy="564" r="13" fill="#0D9488"/>
-<text x="782" y="569" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">4</text>
-<text x="804" y="569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">AllocLocalMemory 走标准注册 + 精准回滚</text>
-<text x="774" y="594" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">Reserve 映射共享池 -&gt; Alloc 走 Compose -&gt; MultiDevice::RegisterMemoryRegion</text>
-<text x="774" y="614" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">逐卡 DeviceContext 切卡 + HalHostRegister + 注册 MR（Binding 逆序回滚）</text>
-<line x1="1075" y1="640" x2="1075" y2="660" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
-<rect x="758" y="662" width="634" height="102" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.8" filter="url(#shadow)"/>
-<circle cx="782" cy="688" r="13" fill="#0D9488"/>
-<text x="782" y="693" text-anchor="middle" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">5</text>
-<text x="804" y="693" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">Export 一次性全量导出卡列表与各卡 Key</text>
-<text x="774" y="718" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">baseInfo 写全量端点列表（URMA_CARD_LIST_MAGIC）</text>
-<text x="774" y="738" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">externalInfo 按同卡序聚合各卡 MR Key，供对端直接裁剪</text>
-<rect x="24" y="818" width="1392" height="28" rx="8" fill="#F1F5F9"/>
-<text x="38" y="837" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">切入代码锚点：MemEntityDefault::InitTransManager (L1942) -&gt; Compose::OpenTransport (L146) -&gt; MultiDevice::OpenDevice (L91) / RegisterMemoryRegion (L255)</text>
+<rect x="32" y="18" width="466" height="24" rx="12" fill="#134E4A"/>
+<text x="45" y="34" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#5EEAD4">FLOW 01 · INIT &amp; MR REGISTER (ALL ROLES)</text>
+<text x="32" y="68" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#F8FAFC">流程 1：初始化、建池与注册对比（融合 / 独立 Proxy / 独立 Provider）</text>
+<text x="1408" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" fill="#94A3B8">重构前三种角色各走各路；重构后全部收口到同一条主干，仅底层按单卡/多卡适配</text>
+<rect x="24" y="112" width="1392" height="464" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2"/>
+<rect x="40" y="126" width="144" height="26" rx="13" fill="#EA580C"/>
+<text x="112.0" y="144" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构前 BEFORE</text>
+<text x="196" y="144" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#9A3412">三套割裂的初始化与注册路径：融合走主干，Proxy 走专用代理，Provider 彻底绕开主干</text>
+<rect x="48" y="162" width="432" height="396" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+<text x="66" y="192" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#334155">① 普通融合部署（标准主干）</text>
+<rect x="64" y="204" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="204" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="230" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">Transport 初始化</text>
+<text x="80" y="251" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">InitTransManager -&gt; Compose</text>
+<text x="80" y="270" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">创建标准 DeviceUrmaTransportManager</text>
+<line x1="264.0" y1="278" x2="264.0" y2="289" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="64" y="291" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="291" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="317" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">DataOp 初始化</text>
+<text x="80" y="338" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">正常初始化 HostComposeDataOp</text>
+<text x="80" y="357" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">挂载 DataOpDeviceURMA</text>
+<line x1="264.0" y1="365" x2="264.0" y2="376" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="64" y="378" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="378" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="404" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">建池与内存注册</text>
+<text x="80" y="425" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">Reserve 预留全局地址窗口</text>
+<text x="80" y="444" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">AllocLocalMemory 走标准注册 MR</text>
+<line x1="264.0" y1="452" x2="264.0" y2="463" stroke="#64748B" stroke-width="2.2" marker-end="url(#arr-gray)"/>
+<rect x="64" y="465" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="465" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="491" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">导出材料（JOIN）</text>
+<text x="80" y="512" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">导出单卡端点描述（baseInfo）</text>
+<text x="80" y="531" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">导出单卡 MR Key（externalInfo）</text>
+<rect x="504" y="162" width="432" height="396" rx="14" fill="#FFFBEB" stroke="#FCD34D" stroke-width="2"/>
+<text x="522" y="192" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#92400E">② 独立部署 Proxy（专用代理分支）</text>
+<rect x="520" y="204" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="204" width="6" height="74" rx="3" fill="#EA580C"/>
+<text x="536" y="230" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#9A3412">Transport 初始化</text>
+<text x="536" y="251" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">Compose(isProxy=true) 进专用分支</text>
+<text x="536" y="270" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">建 UrmaProxyTransportManager + ControlLoop</text>
+<rect x="854" y="212" width="56" height="21" rx="10" fill="#FEE2E2"/>
+<text x="882.0" y="227" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">已删</text>
+<line x1="720.0" y1="278" x2="720.0" y2="289" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
+<rect x="520" y="291" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="291" width="6" height="74" rx="3" fill="#EA580C"/>
+<text x="536" y="317" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#9A3412">DataOp 初始化</text>
+<text x="536" y="338" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">初始化 HostComposeDataOp</text>
+<text x="536" y="357" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">但 DataOp 靠 dynamic_cast 强耦合 Proxy 类</text>
+<line x1="720.0" y1="365" x2="720.0" y2="376" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
+<rect x="520" y="378" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="378" width="6" height="74" rx="3" fill="#EA580C"/>
+<text x="536" y="404" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#9A3412">建池与内存注册</text>
+<text x="536" y="425" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">本地出池量为 0（不分配本地切片）</text>
+<text x="536" y="444" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">仅 Reserve 保留全局地址窗口</text>
+<line x1="720.0" y1="452" x2="720.0" y2="463" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-orange)"/>
+<rect x="520" y="465" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="465" width="6" height="74" rx="3" fill="#EA580C"/>
+<text x="536" y="491" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#9A3412">导出材料（JOIN）</text>
+<text x="536" y="512" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">导出单卡端点与物理卡号</text>
+<text x="536" y="531" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">真正选卡与 Key 等私有 TCP 握手再拿</text>
+<rect x="960" y="162" width="432" height="396" rx="14" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="978" y="192" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#991B1B">③ 独立部署 Provider（完全绕开主干）</text>
+<rect x="976" y="204" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="204" width="6" height="74" rx="3" fill="#DC2626"/>
+<text x="992" y="230" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#991B1B">Transport 初始化</text>
+<text x="992" y="251" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">拐进 InitProviderService（绕过 Compose）</text>
+<text x="992" y="270" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">建 UrmaProviderControlServer + 监听 Socket</text>
+<rect x="1310" y="212" width="56" height="21" rx="10" fill="#FEE2E2"/>
+<text x="1338.0" y="227" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">已删</text>
+<line x1="1176.0" y1="278" x2="1176.0" y2="289" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="976" y="291" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="291" width="6" height="74" rx="3" fill="#DC2626"/>
+<text x="992" y="317" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#991B1B">DataOp 初始化</text>
+<text x="992" y="338" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">存在 providerServer_ -&gt; 跳过 DataOp！</text>
+<text x="992" y="357" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">互访时只能额外再挂 providerPeerClient_</text>
+<rect x="1310" y="299" width="56" height="21" rx="10" fill="#FEE2E2"/>
+<text x="1338.0" y="314" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#B91C1C">已删</text>
+<line x1="1176.0" y1="365" x2="1176.0" y2="376" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="976" y="378" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="378" width="6" height="74" rx="3" fill="#DC2626"/>
+<text x="992" y="404" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#991B1B">建池与内存注册</text>
+<text x="992" y="425" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">Reserve 阶段硬调 server-&gt;RegisterMemory</text>
+<text x="992" y="444" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">AllocLocalMemory 反而跳过常规 MR 注册</text>
+<line x1="1176.0" y1="452" x2="1176.0" y2="463" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+<rect x="976" y="465" width="400" height="74" rx="10" fill="#FFFFFF" stroke="#F87171" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="465" width="6" height="74" rx="3" fill="#DC2626"/>
+<text x="992" y="491" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#991B1B">导出材料（JOIN）</text>
+<text x="992" y="512" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">nic 只写私有控制 URL（IP:Port）</text>
+<text x="992" y="531" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">不导卡列表、不导池 Key（留给 OFFER）</text>
+<rect x="24" y="598" width="1392" height="444" rx="14" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+<rect x="40" y="612" width="132" height="26" rx="13" fill="#0D9488"/>
+<text x="106.0" y="630" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">重构后 AFTER</text>
+<text x="184" y="630" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#115E59">全部收敛到同一条初始化与注册主干，只在 Compose::OpenTransport 做轻量单卡/多卡适配</text>
+<rect x="48" y="646" width="1344" height="58" rx="10" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="48" y="646" width="6" height="58" rx="3" fill="#0D9488"/>
+<text x="720.0" y="680.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15.5" font-weight="700" fill="#115E59">统一主干：InitTransManager  -&gt;  ComposeTransportManager  -&gt;  HostComposeDataOp + DataOpDeviceURMA  -&gt;  标准 Reserve / Alloc / Export</text>
+<line x1="264.0" y1="704" x2="264.0" y2="730" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<line x1="720.0" y1="704" x2="720.0" y2="730" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<line x1="1176.0" y1="704" x2="1176.0" y2="730" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+<rect x="48" y="732" width="432" height="294" rx="14" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="66" y="762" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#334155">① 普通融合部署（保持原样）</text>
+<rect x="64" y="774" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="774" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="800" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">Transport：单卡 DeviceUrma</text>
+<text x="80" y="821" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">standalone=false, allVisibleDevices=false</text>
+<text x="80" y="840" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">标准单卡实例，无独立模式开销</text>
+<rect x="64" y="858" width="400" height="74" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="858" width="6" height="74" rx="3" fill="#64748B"/>
+<text x="80" y="884" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">DataOp &amp; 注册：标准主干</text>
+<text x="80" y="905" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">HostComposeDataOp -&gt; DataOpDeviceURMA</text>
+<text x="80" y="924" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">Reserve + AllocLocalMemory 常规注册 MR</text>
+<rect x="64" y="942" width="400" height="68" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="64" y="942" width="6" height="68" rx="3" fill="#64748B"/>
+<text x="80" y="968" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#0F172A">Export：单卡端点 + 单卡 Key</text>
+<text x="80" y="989" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">与独立模式共用同一套 Store 交换格式</text>
+<rect x="504" y="732" width="432" height="294" rx="14" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+<text x="522" y="762" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#115E59">② 独立部署 Proxy（彻底去代理壳）</text>
+<rect x="520" y="774" width="400" height="74" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="774" width="6" height="74" rx="3" fill="#0D9488"/>
+<text x="536" y="800" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">Transport：直接复用标准 DeviceUrma</text>
+<text x="536" y="821" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">standalone=true, allVisibleDevices=false</text>
+<text x="536" y="840" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">删掉 UrmaProxy，仅在 Compose 记 singlePhyId_</text>
+<rect x="848" y="782" width="62" height="21" rx="10" fill="#CCFBF1"/>
+<text x="879.0" y="797" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0F766E">直接复用</text>
+<rect x="520" y="858" width="400" height="74" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="858" width="6" height="74" rx="3" fill="#0D9488"/>
+<text x="536" y="884" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">DataOp &amp; 建池：零出池无 RTTI 耦合</text>
+<text x="536" y="905" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">DataOpDeviceURMA 改用基类多态能力查询</text>
+<text x="536" y="924" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">仅 Reserve 全局窗口，不分配本地共享池切片</text>
+<rect x="520" y="942" width="400" height="68" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="520" y="942" width="6" height="68" rx="3" fill="#0D9488"/>
+<text x="536" y="968" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#115E59">Export：单卡端点 + phyDevId</text>
+<text x="536" y="989" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">无切片仍可发 baseInfo，供 Provider 对称选卡</text>
+<rect x="960" y="732" width="432" height="294" rx="14" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+<text x="978" y="762" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#075985">③ 独立部署 Provider（MultiDevice 组合）</text>
+<rect x="976" y="774" width="400" height="74" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="774" width="6" height="74" rx="3" fill="#0284C7"/>
+<text x="992" y="800" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#075985">Transport：MultiDevice 循环普通单卡</text>
+<text x="992" y="821" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">standalone=true, allVisibleDevices=true</text>
+<text x="992" y="840" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">0 卡双职责（入站+互访），非 0 卡 passive_=true</text>
+<rect x="1304" y="782" width="62" height="21" rx="10" fill="#E0F2FE"/>
+<text x="1335.0" y="797" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#0369A1">新增组合</text>
+<rect x="976" y="858" width="400" height="74" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="858" width="6" height="74" rx="3" fill="#0284C7"/>
+<text x="992" y="884" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#075985">DataOp &amp; 注册：回归标准切片注册</text>
+<text x="992" y="905" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">正常启用 HostComposeDataOp（无 providerServer_）</text>
+<text x="992" y="924" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">Alloc 逐卡切上下文 + 注册 MR（Binding 逆序回滚）</text>
+<rect x="976" y="942" width="400" height="68" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.8" filter="url(#shadow)"/>
+<rect x="976" y="942" width="6" height="68" rx="3" fill="#0284C7"/>
+<text x="992" y="968" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#075985">Export：全量卡列表 + 聚合各卡 Key</text>
+<text x="992" y="989" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#475569">baseInfo 带卡列表魔数，externalInfo 按卡序聚合 Key</text>
+<rect x="24" y="1058" width="1392" height="28" rx="8" fill="#F1F5F9"/>
+<text x="38" y="1077" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">切入代码锚点：MemEntityDefault::InitTransManager (L1942) -&gt; InitDataOperator (L1995) -&gt; Compose::OpenTransport (L146) -&gt; MultiDevice::OpenDevice (L91) / RegisterMemoryRegion (L255)</text>
 </svg>

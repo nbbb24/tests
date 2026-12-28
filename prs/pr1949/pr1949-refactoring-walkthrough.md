@@ -49,11 +49,11 @@
 
 ---
 
-### 流程 1：初始化、建池与多卡内存注册
+### 流程 1：初始化、建池与注册（融合 / 独立 Proxy / 独立 Provider 全对比）
 
-**核心变化**：旧版 Provider 绕过标准切片注册与 DataOp 初始化，在 `Reserve` 阶段把整池塞给私有控制服务；新版完全回归融合流程：`OpenDevice` 循环建单卡 → `AllocLocalMemory` 走标准 `Compose → MultiDevice` 逐卡映射/注册，并支持精确回滚。
+**核心变化**：重构前三种角色走三条割裂路径——融合走标准主干，Proxy 套一层 `UrmaProxyTransportManager`，Provider 直接绕开 `Compose` 与 `HostComposeDataOp`；重构后**全部汇入同一条主干**，仅在 `Compose::OpenTransport` 按 `standalone` / `allVisibleDevices` 轻量适配单卡或多卡。
 
-![流程 1：初始化、建池与多卡内存注册对比图](./pr1949-walkthrough-diagrams/02-init-register.svg)
+![流程 1：初始化、建池与注册对比（融合 / 独立 Proxy / 独立 Provider）](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
