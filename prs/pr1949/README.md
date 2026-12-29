@@ -89,6 +89,67 @@ flowchart TD
 
 ## 4. 退组示例 · Provider 2 何时可以释放池
 
+以 Provider 2 主动退组、只有 Proxy 1 与它相连为例。**两版 Store 都会下发 `REMOVE`，区别在于是否等到 `REMOVE_ACK` 才向 Provider 回复。**
+
+### 改造前 · Provider 通过专用会话等待 Proxy
+
+```mermaid
+sequenceDiagram
+    participant P as Provider 2
+    participant S as Store
+    participant X as Proxy 1
+    P->>S: LEAVE
+    S->>S: Checkout 置为 IDLE，REMOVE 入队
+    par Store 异步通知
+        S->>X: REMOVE 2
+        X-->>S: REMOVE_ACK
+    and Provider 等待专用会话
+        S-->>P: Leave 成功，不等 REMOVE_ACK
+        P->>P: hybm_remove_all_imported
+        P->>P: UrmaProviderControlServer::RemoveRanks
+        opt 会话仍需排空
+            P->>X: DRAIN
+            X->>X: 停止新 IO，排空在途 IO
+            X-->>P: QUIESCED
+        end
+        P->>P: ReleaseSession
+    end
+```
+
+Store 回复成功后，Provider 还要清理本地导入。两条路径可以并行，Proxy 收到 `REMOVE` 后也可能先排空 IO。旧服务等待的是会话进入 `QUIESCED` 或结束，图中画的是收到 `QUIESCED` 的成功路径。
+
+### 改造后 · Store 收齐移除确认再回复 Provider
+
+```mermaid
+sequenceDiagram
+    participant P as Provider 2
+    participant S as Store
+    participant X as Proxy 1
+    P->>S: LEAVE 带 drain
+    S->>S: Checkout 置为 IDLE
+    Note over S: pendingLeaves_[2] 登记 Proxy 1
+    S->>S: ReplyAfterRemoval 保存回复回调
+    S->>X: REMOVE 2
+    X->>X: OnRemoveFromWhitelist
+    X->>X: hybm_remove_imported
+    X->>X: DeviceUrma 的 RemoveRanks
+    Note over X: 停止新 IO，排空在途 IO<br/>清理通道和导入记录
+    alt 限时内收到匹配的成功确认
+        X-->>S: REMOVE_ACK 成功
+        S->>S: OnControlAck 移除 Proxy 1
+        S->>S: DrivePendingTransitions 确认名单已空
+        S-->>P: Leave 成功
+        P->>P: hybm_remove_all_imported
+    else 到期仍缺成功确认
+        S-->>P: Leave 超时
+        Note over P: 保留内存和资源，等待重试
+    end
+```
+
+`drain` 是 Provider 发给 Store 的退组标记。Store 负责等确认，Proxy 在本地排空 IO。只有独立部署的 Device URMA Provider 主动退组时要求等待，没有关联对端时直接回复成功。
+
+### 多个对端 · Proxy 1 和 Provider 0 都要确认
+
 ```mermaid
 sequenceDiagram
     participant P as Provider 2
