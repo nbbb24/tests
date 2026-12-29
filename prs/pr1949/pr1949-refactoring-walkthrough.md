@@ -1,118 +1,95 @@
-# PR #1949 架构重构串讲讲义：独立部署 Device URMA 回归融合主干
+# PR #1949 架构重构讲义：独立部署 Device URMA 回归融合主干
 
 > **基线**：`207e0749` → **PR**：`aab316f5`（分支 `refac`，对应 [GitCode PR #1949](https://gitcode.com/Ascend/memfabric_hybrid/pull/1949/diffs)）  
-> **定位**：面向技术分享与**代码串讲**的顶层架构讲义。先用 **Before vs After 流程图**拉通全局认知，再按 **6 站式切入路线**直接回到源码逐一印证。  
-> **重构边界**：本次架构收口聚焦 **BM 独立部署 + Device URMA**；`Device RDMA` / `Host RDMA` 暂保留原有 `ProviderService` 路径。
+> **重构范围**：聚焦 **BM 独立部署 + Device URMA**；`Device RDMA` / `Host RDMA` 暂保留原有独立服务路径。
 
 ---
 
-## 一、先看全景：这次重构到底干了一件什么大事？
+## 一、全局全景：这次重构解决了什么问题？
 
-### 1.1 一句话总结
+重构前，**融合部署**走一套主干，**独立部署（Provider / Proxy）**另起炉灶维护了一整套专用文件、私有 TCP 控制服务和四帧私有握手协议；  
+重构后，彻底删除独立 URMA 的平行世界（删除 9 个专用文件、净减千余行代码），**新建 `MultiDeviceTransportManager` 负责多卡编排（内部循环可见设备复用普通 `DeviceUrmaTransportManager`）**，把初始化、TCP 信息交换、选卡、数据面读写和退组排空**全部收敛回融合部署的统一主干**。
 
-重构前，**融合部署**是一套架构，**独立部署（Provider / Proxy）**另起炉灶写了一整套专用文件、专用 TCP 控制服务和私有握手协议；  
-重构后，彻底砍掉独立 URMA 的平行世界，**新建 `MultiDeviceTransportManager` 封装多卡（内部循环可见设备复用普通 `DeviceUrmaTransportManager`）**，把控制面 TCP 交换、选卡、内存注册、数据面读写和退组排空**全部收敛回融合部署的统一主干**。
+### 整体架构 Before vs After
 
-### 1.2 整体架构 Before vs After
-
-![1.2 整体架构 Before vs After 对比图](./pr1949-walkthrough-diagrams/01-arch-compare.svg)
+![整体架构 Before vs After 对比图](./pr1949-walkthrough-diagrams/01-arch-compare.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/01-arch-compare.svg)
 
-### 1.3 代码账本：删了什么、建了什么？（串讲开场最有说服力的数字）
+### 三条核心设计哲学
 
-`src/` 下总计 **净删 1,062 行**（`-3,594 / +2,532`），核心是**用 4 个干净的通用组合文件，换掉 9 个割裂的独立专用文件**：
-
-| 动作 | 文件 | 规模 | 架构意义 |
-|---|---|---|---|
-| **整块删除（9 个文件）** | `urma_provider_control_server.{h,cpp}` | -750 行 | 彻底消灭 Provider 私有 TCP 监听服务、会话状态机与拷贝截胡 |
-| | `urma_proxy_transport_manager.{h,cpp}` | -612 行 | Proxy 直接复用标准 `DeviceUrmaTransportManager` |
-| | `urma_provider_device.{h,cpp}` | -185 行 | 消灭 Provider 单卡包装层 |
-| | `urma_provider_protocol.{h,cpp}` | -181 行 | 消灭 `HELLO/OFFER/READY/ACK/DRAIN/QUIESCED` 私有帧协议 |
-| | `hybm_conn_based_provider.cpp` | -861 行 | 共享池逻辑收敛回 `HybmConnBasedSegment`，公共能力抽成 `HostShmPool` |
-| **核心新增（4 个文件）** | [multi_device_transport_manager.h](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.h) / [.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp) | +758 行 | 向上实现标准 `TransportManager`，向下循环可见设备组合标准 `DeviceUrmaTransportManager` |
-| | [urma_card_selector.h](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.h) / [.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp) | +234 行 | 端点列表编解码 + 两端确定性对称选卡 + 按下标裁剪 MR Key |
-| **关键抽离/升级** | [hybm_host_shm_util.h](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.h) / [.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.cpp) | +183 行 | 抽离 `HostShmPool`，供连接式段与 Host SHM 段共用 |
-| | [smem_group_manager_server.cpp](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp) 等 | +150 行 | 扩展 `LEAVE(drain)` 与 `pendingLeaves_`，用现有 `REMOVE_ACK` 实现分布式退组排空屏障 |
-
-### 1.4 提炼重构的 3 条设计哲学（串讲金句）
-
-1. **组合替代特化**：不再给 Provider/Proxy 各写一套 Transport，而是用 `MultiDeviceTransportManager` 包装 N 个标准 `DeviceUrmaTransportManager`，让上层 `Entity` 和 `DataOp` 几乎无感知。
-2. **对称计算替代网络协商**：不再让 Proxy 连 Provider 的私有 TCP 端口问“我连你哪张卡、Key 是啥”，而是 Provider 全量导出，两端跑同一套确定性算法（`urma_card_selector`）各自算出同一张卡。
-3. **复用控制面替代另起炉灶**：成员元数据交换、选卡素材分发、退组排空确认全部收口回 SMEM `TcpConfigStore`，彻底消灭第二套 TCP 长连接。
+1. **组合替代特化**：不再给 Provider / Proxy 各自维护专用 Transport，而是用 `MultiDeviceTransportManager` 包装 N 张标准 `DeviceUrmaTransportManager`，向上伪装成普通单卡接口。
+2. **对称计算替代网络协商**：不再让 Proxy 连 Provider 的私有 TCP 端口问“连哪张卡、Key 是啥”，而是 Provider 全量导出，两端跑同一套确定性选卡规则各自算出同一张卡。
+3. **复用控制面替代另起炉灶**：元数据交换、选卡素材分发和退组排空确认全部收口回 SMEM `TcpConfigStore`，彻底消灭第二套 TCP 长连接。
 
 ---
 
-## 二、五大核心流程对比（Before vs After 流程图）
+## 二、各层职责变化一览（从上到下）
 
-> 串讲建议：按“**建池初始化 → TCP 交换与建链 → 数据面拷贝 → 退组排空 → 共享池收敛**”五个流程一路讲完，**先不打开源码**，只在每个流程末尾记下“代码切入锚点”，讲完五张图再一次性切进 IDE。
+| 架构层级 | 重构前（双轨割裂） | 重构后（统一主干） |
+|---|---|---|
+| **SMEM / ConfigStore 层** | 只同步成员与私有控制 URL；`LEAVE` 删完表立刻返回，不管远端是否停手 | 升级为**单轨控制面**：全量分发卡列表与池 Key；`LEAVE` 支持 `drain` 屏障，收齐所有关联对端 `REMOVE_ACK` 再回复 |
+| **Entity 层** | 充斥独立 URMA 专用胶水；Provider 绕开常规初始化，拷贝入口提前截胡走控制服务 | 大幅瘦身，砍掉独立 URMA 专有路径与截胡逻辑；融合、Proxy、Provider 共用同一套编排主干 |
+| **Compose 层** | Proxy 走专用代理分支；Provider 直接绕过该层 | 统一控制面入口：按单卡/多卡分发底层 Transport；Proxy 侧负责对称选卡与按卡下标裁剪池 Key |
+| **Transport 层** | Provider 维护私有 TCP 监听服务、会话表、多卡包装与外挂互访客户端；Proxy 维护专用代理与长连接循环 | 删除整套独立包装与私有协议；Proxy 直接复用标准 `DeviceUrma`；Provider 新增 **`MultiDeviceTransportManager`** 循环标准 `DeviceUrma`（0 卡双职责，非 0 卡被动） |
+| **DataOp 层** | Provider 跳过常规 DataOp 初始化；URMA 算子强耦合 Proxy 专用类 | 全角色统一走 `HostComposeDataOp → DataOpDeviceURMA`；算子改用多态能力查询，热路径直达单卡或多卡路由 |
+| **Segment / 内存层** | 独立 Provider 逻辑拆在单独文件，与 Host SHM 段重复维护共享内存建池逻辑 | 删除独立 Provider 内存文件，收敛回连接式内存段，并抽离公共 `HostShmPool` 供两类内存段复用 |
 
 ---
+
+## 三、五大核心流程对比（Before vs After）
 
 ### 流程 1：初始化、建池与注册（融合 / 独立 Proxy / 独立 Provider 全对比）
 
-**核心变化**：重构前三种角色走三条割裂路径——融合走标准主干，Proxy 套一层 `UrmaProxyTransportManager`，Provider 直接绕开 `Compose` 与 `HostComposeDataOp`；重构后**全部汇入同一条主干**，仅在 `Compose::OpenTransport` 按 `standalone` / `allVisibleDevices` 轻量适配单卡或多卡。
+重构前三种角色各走各路：融合走标准主干，Proxy 套一层专用代理，Provider 直接绕开 Compose 和 DataOp；  
+重构后全部汇入同一条主干，仅在 Compose 层按单卡 / 多卡轻量适配：Proxy 直接复用标准单卡，Provider 挂接多卡管理器逐卡映射注册并支持失败逆序回滚。
 
 ![流程 1：初始化、建池与注册对比（融合 / 独立 Proxy / 独立 Provider）](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/02-init-register.svg)
 
-- **容易忽略的亮点**：
-  - **Proxy 初始化**：旧版走 `UrmaProxyTransportManager`；新版直接创建标准 `DeviceUrmaTransportManager`，仅在 `Compose` 缓存 `singlePhyId_`。
-  - **单卡 0 的双职责**：旧版 Provider 主动访问其他 Provider 需要额外再开一个 `providerPeerClient_`；新版直接复用可见 0 卡（非 `passive_`），一套实例身兼“接入 Proxy”和“主动访问其他 Provider”。
-- **代码切入锚点**：`InitTransManager` → `Compose::OpenTransport` → `MultiDevice::OpenDevice / RegisterMemoryRegion`。
-
 ---
 
-### 流程 2：TCP 信息交换、选卡与建链（最核心变革）
+### 流程 2：TCP 信息交换、对称选卡与建链
 
-**核心变化**：从 **“双轨 TCP（ConfigStore + 私有 4 帧握手长连接）”** 彻底收敛为 **“单轨 TCP（纯复用 SMEM ConfigStore）”**。
+这是控制面最核心的变化：从 **“ConfigStore + 私有 TCP 4 帧握手长连接”** 的双轨制，收敛为 **“纯复用 ConfigStore”** 的单轨制。
+
+- **全量导出**：Provider 入组时一次性导出所有可见卡端点列表和各卡内存 Key。
+- **对称无协商选卡**：Proxy 与 Provider 两端运行完全一致的规则（连通性过滤 → 同物理卡优先 → 否则按 Proxy rank 取模；Provider 互连固定走双方可见 0 卡），无需网络协商即可命中同一张卡，并在两阶段 `ADD` 中精准裁剪出对应卡的 Key。
 
 ![流程 2：TCP 控制面交换与建链对比图](./pr1949-walkthrough-diagrams/03-tcp-exchange.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/03-tcp-exchange.svg)
 
-**为什么不用 TCP 问一轮，两端还能选到完全同一张卡？**（`urma_card_selector` 对称规则）：
-- **Proxy ↔ Provider**：双方基于同一份可见卡顺序，先用 `CanConnectPeer` 过滤出连通候选 → 优先匹配同 `phyId` → 否则统一按 **`proxyRank % candidates.size()`** 取模。双方输入一致、顺序一致，必然命中同一张卡。
-- **Provider ↔ Provider**：固定双方可见 **0 卡**直连（`SelectMatchedCards` 识别对端也是卡列表后固定 `index = 0`），不再需要额外客户端。
-- **两阶段 `ADD` 配合**：第一阶段 `ImportPeerEntities` 先选卡并记录 `CardSelection{index, count}`，第二阶段 `ImportPeerSlices` 按该下标从多卡 Key 中精准裁出同一张卡的 MR Key，避免缓存多余卡信息。
-- **代码切入锚点**：`SmemBmEntry::OnAddToWhitelist` → `urma_card_selector.cpp` → `Compose::SelectPeerCard / SelectPeerMemoryKey` → `MultiDevice::PrepareRanks`。
-
 ---
 
 ### 流程 3：数据面读写与批量分发
 
-**核心变化**：旧版 Provider 读写在 `Entity` 入口就被 `GetUrmaProvider()` 截胡，绕到控制服务和外挂的 `providerPeerClient_`；新版 Provider 与 Proxy 全部汇入统一的 `HostComposeDataOp → DataOpDeviceURMA`，由多卡管理器按路由表透明转发给单卡。
+旧版 Provider 主动读写在 Entity 层就被提前截胡，绕到控制服务和外挂互访客户端；  
+新版所有角色统一走 `Entity → HostComposeDataOp → DataOpDeviceURMA`，由多卡管理器按路由表切卡直达对应单卡，并通过路由角色标记防止 Provider 误向零池 Proxy 发起写入。
 
 ![流程 3：数据面读写与批量分发对比图](./pr1949-walkthrough-diagrams/04-data-path.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/04-data-path.svg)
 
-- **两个精妙的细节**：
-  1. **路由权限隔离**：`MultiDevice` 的 `Route` 同时记录 `{card, provider}`。控制面 `ConnectRank` 允许承接 Proxy 路由，但数据面主动 IO 的 `Dispatch` 强制要求 `route.provider == true`，防止 Provider 误把零池 Proxy 当远端池写入。
-  2. **热路径零额外跳转**：`HostComposeDataOp` 初始化时已直接取出 `DeviceUrma` 或 `MultiDevice` 指针交给 `DataOpDeviceURMA`，单笔/批量拷贝不再经过 `ComposeTransportManager` 转发，也不再经过旧的 `UrmaProxyTransportManager` 壳层。
-- **代码切入锚点**：`MemEntityDefault::CopyData / BatchCopyData` → `DataOpDeviceURMA::Initialize / CopyGH2GH / CopyWithSwap` → `MultiDevice::Dispatch / TransferRemoteBatchAsync`。
-
 ---
 
 ### 流程 4：退组排空与资源安全销毁
 
-**核心变化**：删掉私有 TCP 长连接后，原来靠私有连接发 `DRAIN → QUIESCED` 来防止“Provider 提前释放池导致远端 RMA 踩踏”的机制没了。新版把退组排空升级为 **“Store 分布式移除屏障 + 对端单卡排空 + 本端三道引用兜底”**。
+去掉私有 TCP 长连接后，原来靠私有会话 `DRAIN / QUIESCED` 实现的退出保护，被升级为**分布式确认屏障 + 本地引用兜底**：
+
+- **远端确认**：Provider 发起带 `drain` 标志的 `LEAVE`，Store 向关联对端分发 `REMOVE` 并等待精确匹配的 `REMOVE_ACK`；对端单卡先拒绝新写、排空在途任务再拆链回执。
+- **本端防线**：未收到完整确认或本机仍存在未解除的 MR / 设备引用时，SMEM 与 HyBM 逐层保留资源不提前释放，避免设备踩踏。
 
 ![流程 4：退组排空与资源安全销毁对比图](./pr1949-walkthrough-diagrams/05-leave-drain.svg)
 
 [🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/05-leave-drain.svg)
 
-- **这一节最能体现工程深度**：
-  - **两套视角同时锁死安全边界**：远端用 Store `REMOVE_ACK` 证明“没人再访问我”，本端用 `pendingCounts_`、`RetainsRegistration` 和 `RetainUnreleasedTransport` 证明“我自己也没再持有设备引用”。
-  - **向后兼容**：`PackLeave` 仅把 `"drain"` 作为可选第二个 key 附加，旧单 key 报文仍可正常解包。
-- **代码切入锚点**：`SmemBmEntry::NeedsRemovalAck / Leave / Uninitialize` → `SmemGroupManagerServer::Checkout / OnControlAck / DrivePendingTransitions` → `DeviceUrma::BeginRankDrain / RemoveRanks` → `MemEntityDefault::UnReserveMemorySpace / ReleaseResources`。
-
 ---
 
-### 流程 5：内存段与共享池复用（顺带收口）
+### 流程 5：内存段与共享池复用
 
-**核心变化**：把被拆出去的 861 行独立文件 `hybm_conn_based_provider.cpp` 收编，抽离公共 `HostShmPool` 消除两类 Segment 的重复实现。
+删除独立的 Provider 内存文件，把角色管理与同机共享池打开/校验逻辑统一收敛回连接式内存段，同时抽离公共 `HostShmPool` 供连接式段与 Host SHM 段共用。
 
 ![流程 5：内存段与共享池复用对比图](./pr1949-walkthrough-diagrams/06-shm-unify.svg)
 
@@ -120,114 +97,13 @@
 
 ---
 
-## 三、回归代码：如何丝滑切入源码串讲？（6 站式 IDE 串讲脚本）
+## 四、讲完流程后，按层切回代码的推荐顺序
 
-> **切入铁律**：展示完上面 5 张图后，**千万不要从 `smem_bm_init()` 第一行顺着往下念**（全是参数校验和样板代码，10 分钟就会把听众讲困）。  
-> **最佳切入姿势**是：**“从架构合流的分叉点直接空降，顺着最干净的新增骨架逐站印证，每一站顺手用 `git diff` 亮一下删掉的旧代码”**。
+看完上面的图之后，建议**按层级自顶向下切入源码**，而不是按调用栈从头硬读：
 
-### 串讲路线总览
-
-![回归代码：6 站式 IDE 串讲路线图](./pr1949-walkthrough-diagrams/07-walkthrough-route.svg)
-
-[🔍 点击打开高清矢量大图（支持无损放大）](./pr1949-walkthrough-diagrams/07-walkthrough-route.svg)
-
----
-
-### 第 0 站（破冰，3 分钟）：先亮出“删代码”的战果
-
-- **衔接话术**：“前面 5 张图讲完了架构变化，现在回到代码。我们先不钻函数，先看一眼这次 PR 删了哪些文件、加了哪些文件，把刚才画的左右两半图和代码目录对上号。”
-- **终端展示命令**：
-  ```bash
-  git diff --name-status 207e0749..aab316f5 -- src/
-  ```
-- **现场指点**：指着 `D` 开头的 9 个文件（`urma_provider_*`、`urma_proxy_*`、`hybm_conn_based_provider.cpp`）和 `A` 开头的 4 个文件（`multi_device_transport_manager.*`、`urma_card_selector.*`），一句话定调：**“今天我们就看这 4 个新文件，怎么顶替掉那 9 个旧文件。”**
-
----
-
-### 第 1 站（最爽切入点，6 分钟）：架构合流分叉口 & 多卡循环单卡
-
-- **衔接话术**：“怎么证明融合、独立 Proxy、独立 Provider 真走到了同一条主干？直接看 `Entity` 创建传输管理器的那一刻。”
-- **打开顺序与精确行号**：
-  1. [hybm_entity_default.cpp#L1942](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1942) — `MemEntityDefault::InitTransManager()`
-     - **指给听众看**：旧版这里判断独立 URMA Provider 会直接拐进 `InitProviderService`；现在只留给 RDMA，URMA Provider 设置 `standalone=true` + `allVisibleDevices=true`，和融合/Proxy 一样统一创建 `ComposeTransportManager`！顺手看 [L1995](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1995) `InitDataOperator()`：因为不再设 `providerServer_`，Provider 自然初始化了 `HostComposeDataOp`。
-  2. [compose_transport_manager.cpp#L146](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L146) — `ComposeTransportManager::OpenTransport()`
-     - **指给听众看**：核心就 5 行分支——`allVisibleDevices` 为真建 `MultiDeviceTransportManager`，否则直接建普通 `DeviceUrmaTransportManager`（Proxy 额外记下 `singlePhyId_`）。原来的 `if (options.isProxy) UrmaProxyTransportManager` 已被彻底删掉。
-  3. [multi_device_transport_manager.cpp#L91](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L91) — `MultiDeviceTransportManager::OpenDevice()` & [L28](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L28) `DeviceContext`
-     - **指给听众看**：
-       - `for (uint32_t id = 0; id < count; ++id)` 循环所有可见 NPU，调用 [L61](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L61) `OpenCard`，每张卡实例化一个普通的 `DeviceUrmaTransportManager`；
-       - 顺手点开 [device_urma_transport_manager.cpp#L838](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L838) 说明非 0 卡如何自动标记 `passive_=true`；
-       - 看 [L255-L325](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L255-L325) `RegisterMemoryRegion` / `UnregisterMemoryRegion`：每卡一个 `Binding{mapped, registered}`，配合 `DeviceContext` 切卡，失败时逆序回滚且保留未释放登记。
-
----
-
-### 第 2 站（最巧设计，8 分钟）：砍掉私有 TCP 握手，两端怎么对称选卡？
-
-- **衔接话术**：“多卡对象建好了，紧接着听众肯定会问：原来靠私有 TCP 的 `HELLO/OFFER` 来协商选卡和给 MR Key，现在私有 Server 删了，怎么靠 ConfigStore 的 `ADD` 做到两端选同一张卡？直接看一个不到 200 行的纯算法文件。”
-- **打开顺序与精确行号**：
-  1. [urma_card_selector.cpp#L101](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L101) — `EncodeCards`（Provider 导出）
-     - **指给听众看**：Provider 在 [multi_device_transport_manager.cpp#L341](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L341) `GetPrivateData()` 把每张卡的 `phyId + words + payload` 打成带 `URMA_CARD_LIST_MAGIC` 的列表，经 `JOIN` 的 `baseInfo` 发给 Store。
-  2. [urma_card_selector.cpp#L49](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L49) — `SelectProviderCard` & [L119](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L119) `ProjectPeerCard`（Proxy 侧） & [L162](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L162) `SelectMatchedCards`（Provider 侧）
-     - **指给听众看**（这是整场串讲最精彩的代码对照）：
-       - Proxy 调 `ProjectPeerCard` 和 Provider 调 `SelectMatchedCards`（遇到 Proxy 时）**调用的是同一个 `SelectProviderCard`**：`CanConnectPeer` → 同 `phyId` 优先 → `initiatorRank % candidates.size()`；
-       - Provider 遇到另一个 Provider（`IsCardList(data)` 为真）直接走 [L165-L189](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L165-L189)：固定双方可见 0 卡直连（`index = 0`）并置 `selected.isProvider = true`。
-  3. **把两阶段 `ADD` 串起来**：
-     - [smem_bm_entry.cpp#L882](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L882) `OnAddToWhitelist`：先 `ImportPeerEntities`（[L909](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L909)）再 `ImportPeerSlices`（[L937](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L937)）；
-     - 落到 [compose_transport_manager.cpp#L417-L449](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L417-L449) `SelectPeerCard` / `SelectPeerMemoryKey`：第一阶段记 `selectedCards_[rank]`，第二阶段按该下标裁出对应卡的池 Key；
-     - 落到 Provider 侧 [multi_device_transport_manager.cpp#L426](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L426) `PrepareRanks`：按卡分组切上下文调单卡 `Prepare/Update`，写入 `routes_`。
-     - 顺手点一下单卡 [device_urma_transport_manager.cpp#L2038](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2038) `BuildPeerChannelDesc`（如何决定 client/server 角色）和 [L2251](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2251) `UpdateRankOptions`（第二阶段补导 Key）。
-
----
-
-### 第 3 站（数据面收口，6 分钟）：Provider 去掉截胡，怎么融入标准 `DataOp`？
-
-- **衔接话术**：“链路和路由都建好了，现在看一次读写怎么流下去——重点看原来那套 `GetUrmaProvider()` 截胡和 `providerPeerClient_` 是怎么消失的。”
-- **打开顺序与精确行号**：
-  1. [hybm_entity_default.cpp#L1226](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1226) `CopyData` & [L1408](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1408) `BatchCopyData`（搭配 [L1369](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1369) `BuildUrmaProviderBatch`）
-     - **指给听众看**：原来的 `if (auto *provider = GetUrmaProvider()) return provider->DataCopy(...)` 没了！现在只在入口检查同步 G2G 和地址范围，然后和融合/Proxy 一样落入 `dataOperator_->DataCopy / BatchDataCopy`。
-  2. [hybm_data_op_device_urma.cpp#L53](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L53) `Initialize` & [L134](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L134) `FreeSwapMemory` & [L795](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/data_operation/host/hybm_data_op_device_urma.cpp#L795) `CopyWithSwap`
-     - **指给听众看**：原来靠 `dynamic_pointer_cast<UrmaProxyTransportManager>` 判断 Proxy，现在改成了面向 `TransportManager` 基类的多态查询（`SupportsHbmSwap()`、`RetainsRegistration()`），对 `MultiDevice` 和 `DeviceUrma` 完全解耦。
-  3. [multi_device_transport_manager.cpp#L512](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L512) `Dispatch` & [L618](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L618) `TransferRemoteBatchAsync`
-     - **指给听众看**：`Dispatch` 查 `routes_[rank]` 且检查 `route.provider == true`（隔离 Proxy 与远端池权限），切换 `DeviceContext` 后直接转发到单卡 `WriteRemote/ReadRemote`；批量拷贝则由多卡校验路由后统一交给 0 卡提交。
-
----
-
-### 第 4 站（内存层收口，4 分钟）：共享池怎么合二为一？
-
-- **衔接话术**：“除了传输层，内存层也同步干掉了一个 861 行的独立文件 `hybm_conn_based_provider.cpp`，我们快速扫一眼它收到了哪里。”
-- **打开顺序与精确行号**：
-  1. [hybm_host_shm_util.h#L29](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.h#L29) / [hybm_host_shm_util.cpp#L151-L260](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/common/hybm_host_shm_util.cpp#L151-L260) — `HostShmPool`
-     - **指给听众看**：抽出了统一的 `Directory`、`OpenPeer`、`MapFile`、`TryMapMemfd`，`HybmConnBasedSegment` 和 `HybmHostShmSegment` 共用同一套底层建池与打开逻辑。
-  2. [hybm_conn_based_segment.cpp#L1365](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1365) `MapProviderShm` & [L1044](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1044) `PreOpenLocalProviderShm`
-     - **指给听众看**：锁外预打开共享池、校验文件 `dev/inode` 防止路径复用踩旧文件，角色判断与导入全收敛在 Segment 内。
-
----
-
-### 第 5 站（闭环升华，8 分钟）：退组排空与三道安全防线
-
-- **衔接话术**：“最后回答全场最硬核的质疑：删掉私有 TCP 长连接后，Provider 退出释放内存池时，怎么保证远端已经停手、不会把设备打崩？我们顺着一条 `Leave` 一竿子捅到底。”
-- **打开顺序与精确行号**：
-  1. **客户端发起带屏障的退组**：
-     - [smem_bm_entry.cpp#L495](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L495) `NeedsRemovalAck()`（独立 + Provider + Device URMA 三条件同时满足）；
-     - [smem_message_packer.cpp#L420-L438](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L420-L438) `PackLeave / UnpackLeave`（附加可选 `"drain"` key，兼容旧报文）。
-  2. **Store 服务端分布式屏障**：
-     - [smem_group_manager_server.cpp#L410-L473](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L410-L473) `Checkout` & `ReplyAfterRemoval`：把关联 peer 记进 `pendingLeaves_[rank]`，挂起回复回调；
-     - [smem_group_manager_server.cpp#L1179](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1179) `SendBatchAddRemove`：记录每个 peer 对应的真实 `REMOVE requestId`；
-     - [smem_group_manager_server.cpp#L1029](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L1029) `OnControlAck` & [L907](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L907) `DrivePendingTransitions`：精准核对 `target + sender + requestId + status`，收齐才回复成功；超时保留 `pendingLeaves_` 阻止 [L206](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L206) `AdmitJoinLocked` 重入。
-  3. **对端排空拆链**：
-     - [device_urma_transport_manager.cpp#L783](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L783) `BeginRankDrain` & [L2199](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2199) `RemoveRanks`：独立路径先标 `draining` 拒绝新写，再轮询等 `pendingCounts_` 归零后拆通道与导入视图。
-  4. **本端三道不提前释放兜底**：
-     - **防线 1（SMEM 层）**：[smem_bm_entry.cpp#L225-L260](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L225-L260) `Uninitialize()` — 只要 `removalPending_` 为真，直接返回 `false` 保留 Entry，阻止 `smem_bm_uninit` 拆底层运行时；
-     - **防线 2（HyBM 内存层）**：[hybm_entity_default.cpp#L230](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L230) `UnReserveMemorySpace()` — 若 `transportManager_->RetainsRegistration()` 为真（任一卡还持 MR 或映射），保留共享池；
-     - **防线 3（HyBM 析构层）**：[hybm_entity_default.cpp#L2171-L2195](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L2171-L2195) `ReleaseResources()` — 独立 Transport 关闭失败时交给 `RetainUnreleasedTransport`，避免对象析构释放仍被设备引用的内存。
-
----
-
-## 四、现场 Q&A 速查表（听众高频追问 → 源码秒跳）
-
-| 高频追问 | 一句话标准回答 | 现场跳转源码 |
-|---|---|---|
-| **1. `Device RDMA` / `Host RDMA` 为什么还留着 `providerServer_`？** | 本次 PR 明确将重构收敛在 Device URMA，避免一次改动波及全部协议；但 `MultiDeviceTransportManager` 放在通用 `transport/multi_device/` 下，接口层面已解耦。 | [hybm_entity_default.cpp#L1942](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/entity/hybm_entity_default.cpp#L1942) |
-| **2. Provider 有多张卡，主动写另一个 Provider 走哪张卡？需要双倍客户端吗？** | 固定走双方**可见 0 卡**，不再需要旧版外挂的 `providerPeerClient_`；非 0 卡以 `passive_=true` 仅承接 Proxy 入站，0 卡身兼两职。 | [urma_card_selector.cpp#L162](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L162)、[multi_device_transport_manager.cpp#L512](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/multi_device/multi_device_transport_manager.cpp#L512) |
-| **3. 为什么 `ADD` 必须分两次（先 Entity 后 Slice）导入？** | Provider 的池 Key 是按卡序拼接的多份 Key；Proxy 必须先读 `baseInfo` 跑完 `SelectPeerCard` 知道选了第几张卡（`index`），第二轮导入 Slice 时才能从 Key 列表里裁出同一张卡的那一份。 | [smem_bm_entry.cpp#L882](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L882)、[compose_transport_manager.cpp#L417-L449](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/protocol/compose/compose_transport_manager.cpp#L417-L449) |
-| **4. 删了私有 TCP 长连接，新旧版本能混部吗？** | 不能。旧版期望 `nic` 传私有控制 URL 并发起 4 帧握手，新版传卡列表魔数和全量池 Key；但 `PackLeave` 报文格式本身对旧单 key 保持了向后兼容解析。 | [urma_card_selector.cpp#L101](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/hybm/csrc/transport/common/urma_card_selector.cpp#L101)、[smem_message_packer.cpp#L431](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_message_packer.cpp#L431) |
-| **5. 退组时如果某个 Proxy 卡死没回 `REMOVE_ACK` 会怎样？** | Store 超时（默认 130s）回 Provider `TIMEOUT`，但保留 `pendingLeaves_` 阻止同 rank 重入；Provider 置 `removalPending_=true` 保留池不释放；等迟到的匹配 ACK 到齐后，再次 `Checkout` 可安全收尾。 | [smem_group_manager_server.cpp#L410-L435](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/config_store/tcp_store/smem_group_manager_server.cpp#L410-L435)、[smem_bm_entry.cpp#L225-L260](https://gitcode.com/Ascend/memfabric_hybrid/blob/aab316f5170e139b4aeab9059d64125ffa3abd5b/src/smem/csrc/smem_bm/smem_bm_entry.cpp#L225-L260) |
+1. **Entity 层**：先看融合 / Proxy / Provider 如何在初始化和数据入口合流，独立 URMA 专有胶水如何消失。
+2. **Compose 层**：看单卡与多卡如何分发，以及 Proxy 侧如何完成对称选卡和 Key 裁剪。
+3. **Transport 层（核心）**：重点看 `MultiDeviceTransportManager` 如何循环封装普通 `DeviceUrmaTransportManager`、管理切卡上下文与路由隔离，以及两端共用的对称选卡算法。
+4. **DataOp 层**：看 URMA 算子如何脱离对 Proxy 专用类的强耦合，统一服务所有角色。
+5. **Segment 层**：快速对照共享池工具的抽离与复用。
+6. **SMEM / ConfigStore 层**：最后收尾看退组 `drain` 屏障与对端排空、本端资源保留如何形成安全闭环。

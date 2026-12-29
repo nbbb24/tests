@@ -118,5 +118,5 @@
 <rect x="709.0" y="651" width="104" height="22" rx="6" fill="#F0FDFA" stroke="#0284C7" stroke-opacity="0.25" stroke-width="1"/>
 <text x="761" y="666" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0284C7">Provider</text>
 <rect x="24" y="778" width="1392" height="28" rx="8" fill="#F1F5F9"/>
-<text x="38" y="797" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">切入代码锚点：MemEntityDefault::CopyData (L1226) / BatchCopyData (L1408) -&gt; DataOpDeviceURMA (L53 / L134 / L795) -&gt; MultiDevice::Dispatch (L512) / Batch (L618)</text>
+<text x="38" y="797" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#334155">涉及层级：Entity 层（去截胡，仅做入口校验） -&gt; DataOp 层（统一调度，去 RTTI 耦合） -&gt; Transport 层（直达单卡或经 MultiDevice 按路由转发）</text>
 </svg>
