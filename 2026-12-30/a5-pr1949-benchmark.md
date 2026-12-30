@@ -1,95 +1,82 @@
-# A5 · PR #1949 同机 Provider 与 Proxy 建链复测
+# A5 · PR #1949 同机 Provider 与 Proxy 建链验证
 
-2026-12-30 北京时间 · [PR #1949](https://gitcode.com/Ascend/memfabric_hybrid/pull/1949) · [c3aaac95](https://gitcode.com/Ascend/memfabric_hybrid/commit/c3aaac950b34419dd2c4602e9c895c2a07ad863c)
+2026-12-30 北京时间 · [PR #1949](https://gitcode.com/Ascend/memfabric_hybrid/pull/1949) · [7661a5bd](https://gitcode.com/Ascend/memfabric_hybrid/commit/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30) · [前次报告及历史数据](https://github.com/nbbb24/tests/blob/0770ff45875786d12bff5f2b038e874a015f006b/2026-12-30/a5-pr1949-benchmark.md)
 
-**同机双卡确认走 Device URMA 建链和读写，没有走 HOST_SHM 拷贝。** 在本机绕过大页不足后，物理 4、5 号卡上 D2rH 和 rH2D 共 38/38 个测点校验通过。单卡同机仍尝试建链，但选不到可以连接本卡的端点，无法进入拷贝。默认建池也仍受大页限制。整体未全通过。
+**同机双卡建链和读写通过。** Proxy 3 → Provider 4、Proxy 4 → Provider 3 使用 Device URMA。两侧已完成通道握手，两个 Proxy 均通过传输层导入 Provider 内存，未通过 HOST_SHM 映射拷贝。这里的 3 和 4 是物理卡号。
 
-## 同机双卡的直接证据
+独立部署按每端双卡验收。同机与双端模拟合计，独立部署 76/76，融合部署 342/342，共 418/418 个拷贝测点通过。单卡不在验收范围，本轮未运行，也不作为失败项。主机没有预留大页，默认建池的环境检查失败。下列独立部署的拷贝结果使用 `MF_HOST_SHM_USE_MEMFD=0`。Provider 退出时仍有设备引用未归还。双端均在单机内模拟，未验证真实跨机网络。
 
-`stfilelink.log` 中三个进程的节点身份相同，均为 127.0.0.1，未设置双端模拟的节点分组变量。A5 自动选择 `device_urma`，三方数据操作类型均为 256，协议为 UBC_CTP。每一方均有传输层成功记录。
+## 拷贝校验结果
 
-| 角色 | PID | 物理卡 | 11:29:31 建链和内存导入 | 同一秒进程的池文件映射 |
-|---|---:|---|---|---|
-| Provider rank 0 | 2083845 | 4、5 | 向 peer 2、1 各创建 1 个通道，均 Prepare 成功 | 映射了 4 GiB |
-| Proxy rank 1 | 2083846 | 4 | peer 0 创建 1 个通道，Prepare 成功，导入 4 GiB 并更新成功 | 无 |
-| Proxy rank 2 | 2083847 | 5 | peer 0 创建 1 个通道，Prepare 成功，导入 4 GiB 并更新成功 | 无 |
-
-摘录按 PID 对齐，省略地址和线程号。
-
-```text
-11:29:31.036795  2083847  device_urma created channels, peer=0 channels=1
-11:29:31.037145  2083847  ImportRemoteMemKeysLocked imported mem, peer: 0 ... size: 4294967296
-11:29:31.038857  2083845  device_urma created channels, peer=2 channels=1
-11:29:31.039818  2083846  device_urma created channels, peer=0 channels=1
-11:29:31.040354  2083846  ImportRemoteMemKeysLocked imported mem, peer: 0 ... size: 4294967296
-11:29:31.045540  2083845  device_urma created channels, peer=1 channels=1
-```
-
-**如何解释日志里的 shm**　[ReserveMemorySpace](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L174) 在 Provider 侧仍调用 MapProviderShm 建池。运行中读取本轮三个进程的 `/proc/<pid>/maps`，结果保存为 `pool-maps.log`。仅 Provider 映射了 `/dev/shm/memfabric_hybrid_provider_*`。两个 Proxy 都没有映射这个文件，日志也没有出现上轮的 `proxy mapped local provider shm` 和 `local copy degrades to acl`。用文件分配内存池和 Proxy 通过共享映射访问该池是两个独立步骤。
-
-### HCCL 和实际拷贝路径
-
-另用 `tracepair.log` 在相同 4、5 号卡上重跑 2 MiB，打开 `--log 0` 和 `ASCEND_GLOBAL_LOG_LEVEL=1`。11:30:22 的 `plog/tracepair/debug/plog/` 记录了 HcommChannelCreate 的 AICPU 引擎以及 `AicpuTsUrmaChannel::ParseInputParam` 的物理卡对。
-
-| 进程 | 本端物理卡 → 对端物理卡 | HcommChannelCreate 完成次数 |
-|---|---|---:|
-| Provider 2091082 | 4 → 5、5 → 4 | 2 |
-| Proxy 2091083 | 4 → 5 | 1 |
-| Proxy 2091084 | 5 → 4 | 1 |
-
-例如 11:30:25.447644，Proxy 2091084 的 `ub_mem_transport.cc:711` 完成 Finish 消息接收，`rank[5], rmtRank[4]`，协议 UB_CTP。这里是物理卡号。应用层对应 Proxy rank 2 与 Provider rank 0。
-
-两个 Proxy 的 `BatchCopyData` 在两个方向各记录 10 批，每批 64 块。40 条记录全部为 `localGroups=0, remoteGroups=1`。写入及读取校验通过，结果为 27.631 和 20.642 GB/s。此诊断不重复计入完整扫描。
-
-## 同一提交的验证结果
-
-| 场景 | 完整扫描 | 64 MiB 写 / 读（GB/s） |
+| 场景 | 通过测点 | 64 MiB 写入 / 读取（GB/s） |
 |---|---:|---:|
-| 同机独立，双卡 | 38/38 | 43.192 / 27.952 |
-| 双端独立，每端双卡 | 38/38 | 44.660 / 27.871 |
-| 同机融合 | 152/152 | 46.629 / 36.501 |
-| 模拟双端融合 | 152/152 | 46.441 / 36.987 |
-| 融合本地读写 | 38/38 | 49.873 / 49.871 |
-| 同机独立，双卡默认建池 | 分配大页失败 | 未开始 |
-| 同机独立，单卡文件建池 | 不能连接本卡 | 未开始 |
-| 双端独立，每端单卡文件建池 | 本端选卡失败 | 未开始 |
+| 同机独立，双卡 | 38/38 | 39.037 / 24.282 |
+| 模拟双端独立，每端双卡 | 38/38 | 41.461 / 26.413 |
+| 同机融合 | 152/152 | 45.560 / 35.885 |
+| 模拟双端融合 | 152/152 | 46.593 / 34.987 |
+| 融合本地读写 | 38/38 | 49.810 / 49.854 |
 
-独立部署成功项均设置了 `MF_HOST_SHM_USE_MEMFD=0`。完整扫描按方向和块大小计数，要求所有端正常退出并核验结果矩阵。融合 `all` 有 8 个对端方向，独立 `all` 有 D2rH 和 rH2D 两个方向，另补测融合本地的 LD2LH、LH2LD。上表写入和读取分别采用 D2rH、rH2D，本地组采用 LD2LH、LH2LD。
+统计以方向和块大小为单位。每组要求所有参与端返回 0，汇总 JSON 与本次提交、协议、部署模式、预热和拷贝次数一致，19 档数据无重复、无缺失，带宽为正且有限。独立部署的 all 提供 D2rH 和 rH2D，融合的 all 提供 8 个对端方向。本地补测 LD2LH、LH2LD。写入和读取分别采用 D2rH、rH2D，本地组采用 LD2LH、LH2LD。默认建池检查和 2 MiB 单独诊断不计入测点。
 
-### 双端模拟的对照
+两组独立部署在双端模拟中各使用一个 Provider、两个 Proxy。日志 `cfile4link0.log` 和 `cfile4link1.log` 显示，四个 Proxy（rank 1、2、4、5）均各自导入了本端和对端 Provider（rank 0、3）的两份内存。两个 Provider 在 12:00:54 退出时各剩 2 个设备引用。
 
-- 每端双卡时，`cfile4link0.log` 的 Proxy rank 1、2 和 `cfile4link1.log` 的 Proxy rank 4、5 均分别向 Provider rank 0、3 创建通道并导入各自的 4 GiB 内存。两组都返回 0，两个 Provider 退出时各有 2 个设备引用未归还。
-- 每端单卡时，`cfilelink1.log` 11:36:09.880999 的 rank 3 确实为另一组的 Provider rank 0 创建了通道。然而 11:36:09.873484 和 11:36:10.669600 两组各自的本端选卡均失败，分别为 rank 1 的物理卡 4 和 rank 3 的物理卡 5。两组均在入组失败后返回 1。只看一条跨组通道创建日志会误判同机结果。
+## 同机传输路径
 
-### 源码如何选择路径
+### 通道和内存导入
 
-1. [SmemBmValidateDataOp](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/smem/csrc/smem_bm/smem_bm.cpp#L455) 不再自动为独立部署的 Device URMA 增加 HOST_SHM 位。[ShouldSkipSameNodeShm](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/mm/hybm_conn_based_segment.h#L157) 对本轮未显式指定 HOST_SHM 的同机 Device URMA 返回 true。同机对端因此也进入了传输准备流程。
-2. [PreparePeerChannelsLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1948) 选择可连接的 Provider 端点，再由 [CreatePeerChannelsLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2052) 创建 Hcomm 通道。准备通道和导入内存是两个阶段，首次 Prepare 打印的 `imports: 0` 后还有内存导入和更新记录。
-3. [BatchCopyData](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/entity/hybm_entity_default.cpp#L1398) 将远端组的策略设为 `HostShmPolicy::EXCLUDE`。[GetPrioritedDataOperators](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L484) 按该策略删除 HOST_SHM 操作。分组名 remote 在这里表示传输路径，不代表使用了两台物理机。
+`stfilelink.log` 中，三个进程的节点身份均为 127.0.0.1，未设置模拟分组变量。协议为 UBC_CTP。11:58:08 三方分别记录了 [通道创建](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L2061) 和 Prepare 成功，两个 Proxy 均在 [导入内存](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1893) 后完成 UpdateRankOptions。
 
-### 为什么单卡建不起来
+| 角色 | PID | 物理卡 | 传输对象 | 11:58:09 池文件映射 |
+|---|---:|---|---|---|
+| Provider rank 0 | 2303953 | 3、4 | 为 peer 1、2 分别创建通道 | 4 GiB |
+| Proxy rank 1 | 2303954 | 3 | peer 0，导入 4294967296 B | 无 |
+| Proxy rank 2 | 2303955 | 4 | peer 0，导入 4294967296 B | 无 |
 
-本机使用 UBC_CTP。单卡时，Provider 只有一张候选卡，Proxy 也用同一卡。对端发布的端点中没有匹配本卡的自环端点。[ParsePrivateDataToEndpointDesc](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L285) 在严格匹配下要求恰有一个 `remoteId == localId` 或通配端点。[CanConnectPeerLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L805) 拒绝不匹配的候选，[SelectProviderCard](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/transport/common/card_selector.cpp#L48) 先检查可连接性，之后才考虑同物理 ID 优先。候选为空时返回 `BM_NOT_CONNECTED`。后续 join 失败由此触发，延长等待时间无法增加端点。
+`pool-maps.log` 记录了运行期间从这三个进程的 `/proc/<pid>/maps` 读取的结果。只有 Provider 映射了 `/dev/shm/memfabric_hybrid_provider_*`。这是 [Provider 的建池步骤](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L174)。两个 Proxy 均未映射池文件，也没有打印 `proxy mapped local provider shm` 或 `local copy degrades to acl`。
 
-若要求同机一定走 Device URMA，本机应为每组提供至少两张相互可达的卡。单卡建议在入组前明确提示缺少可用的自环端点。若产品还要求支持同卡，需单独确定自环支持或显式启用 SHM 的策略。
+### 物理卡和拷贝分组
 
-### 默认建池、单卡和退出清理
+相同布局加 `--log 0` 和 `ASCEND_GLOBAL_LOG_LEVEL=1` 单独验证 2 MiB。下表由 `plog/tracepair/debug/plog/` 中的 HCCL `AicpuTsUrmaChannel::ParseInputParam` 和 `ub_mem_transport.cc:711` 的 `end recv Finish Msg` 配对得到。
 
-- `defaultlink.log` 11:29:10.413361，Provider 在 [CreateProviderMemfd](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1606) 首先出现 4 GiB mmap 失败，errno 12。主机 2 MiB 大页总数和空闲数均为 0，建池需要 2048 页。没有修改系统大页池。其余独立部署测试改用文件建池，设置 `MF_HOST_SHM_USE_MEMFD=0` 并使用私有 tmpfs。
-- `solofilelink.log` 的 Provider 2094779 与 Proxy 2094780 均用物理 4 号卡。11:30:49.693809 起两侧先后记录 `match count=0 localId=4`、`no compatible provider card, initiatorRank=1 phyId=4` 及 `prepare transport failed ... ret=-101`。单卡已能建池，随后在选卡阶段失败，无读写测点。
-- `stfilelink.log` 11:30:02.895980 与 `tracepair.log` 11:30:30.715450 都在 Provider 退出时报告剩余设备引用 2。后者主线程 2091082 在 CANN plog 中成功绑定逻辑设备 0、0、1，退出阶段只归还一次设备 0，日志为 `remain: 1`。[引用计数](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/under_api/vendor/ascend/ascend_api_impl.cpp#L253) 随成功绑定增加，[hybm_uninit](https://gitcode.com/Ascend/memfabric_hybrid/blob/c3aaac950b34419dd2c4602e9c895c2a07ad863c/src/hybm/csrc/hybm_entry.cpp#L138) 只调用一次 ResetDevice。需按成功绑定次数和设备配对归还。该错误未改变拷贝校验及进程返回码。
+| 角色 | PID | 本端 → 对端物理卡 | 收到 Finish 的时间 |
+|---|---:|---|---|
+| Proxy rank 1 | 2311975 | 3 → 4 | 11:59:04.196002 |
+| Proxy rank 2 | 2311976 | 4 → 3 | 11:59:05.525667 |
+| Provider rank 0 | 2311974 | 4 → 3 | 11:59:04.308649 |
+| Provider rank 0 | 2311974 | 3 → 4 | 11:59:05.728211 |
 
-## 复现方式
+`tracepair.log` 中两个 Proxy 在两个方向各有 10 批，每批 64 块。40 条 `BatchDataCopy` 全部为 `localGroups=0, remoteGroups=1`。[BatchCopyData](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/entity/hybm_entity_default.cpp#L1398) 为 remote 组设置 `HostShmPolicy::EXCLUDE`，[GetPrioritedDataOperators](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L484) 据此移除 HOST_SHM。这里的 remote 表示传输分组，进程仍在同一台主机上。
 
-环境为单台 Ascend 950DT，驱动 26.3.0.b050、CANN 9.3.0.P253、MemFabric Hybrid 1.6.0。使用新目录 `/home/sxy/pr1949-c3aaac9-link1230`。11:27:32 切到新分支，11:27:52–11:28:25 构建，11:28:29 完成 run 包安装，11:28:55 完成 kernel 安装和检查。VERSION 和结果 JSON 中的版本均核对到本次提交。11:37:07 复查物理卡 4–7 全部为 OK，均无运行进程。测试前逐组检查 `npu-smi info` 的健康状态及进程。每个运行环境只映射所选物理卡。
+## 新增的同卡过滤是否生效
 
-以下命令在与下方历史记录相同的私有 Python、CANN 和 tmpfs 环境中执行，安装目录和算子为本次独立副本。
+实机结果和新增分支覆盖需要分开判断。[CanConnectPeerLocked](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L806) 先解析对端端点，解析成功后才检查独立部署的节点和物理卡号。在节点身份有效且匹配时，新逻辑拒绝相同的物理卡。
+
+- **实机**　11:59:02.763945–.764099，Provider 和两个 Proxy 的端点解析共出现 4 次 `match count=0`，涉及 localId 3、4。该拓扑没有可匹配的同卡自环端点。双卡最终选中交叉端点，调试日志没有出现新增的 `Skip Device URMA connection` 告警。因此实机确认了交叉建链，但不能单凭这次选卡证明新增条件触发。
+- **定向单测**　使用 [StandaloneSkipsSamePhysicalDeviceOnSameNode](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/test/ut/testcase/hybm/transport/protocol/device/urma/device_urma_transport_manager_test.cpp#L5545) 的原始用例和两个数据构造辅助函数，在独立目录用项目锁定的 GoogleTest 和本次 RELEASE 静态库编译。仅运行这一个用例。输入包含可以解析的端点，因此可以直接命中新条件。旧库和新库使用相同的用例与头文件。
+
+| 链接的 libmf_hybm_core.a | 同节点、同卡、独立部署 | 结果 |
+|---|---|---|
+| c3aaac95 | 返回 true，期望 false | 旧版对照失败，见 `unit/control.log` |
+| 7661a5bd | 返回 false，命中第 819 行跳过告警 | 1/1 通过，见 `unit/test.log` |
+
+其余断言覆盖融合模式、同节点不同卡、不同服务器、不同超节点和无效节点标识。均保持可连接。
+
+## 建池环境和退出清理
+
+**默认建池缺少大页。** `defaultlink.log` 11:57:48.153403 的首错来自 [CreateProviderMemfd](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1606)。映射 4294967296 字节失败，errno 12。主机 `HugePages_Total=0`、`HugePages_Free=0`、`Hugepagesize=2048 kB`。默认每个 Provider 的 4 GiB 池需要 2048 个这种大页，失败发生在建链之前。未调整系统大页。对照将 `MF_HOST_SHM_USE_MEMFD` 设为 0，使用工作目录内的私有 tmpfs 建池，保留自动的 Device URMA 协议选择。
+
+**Provider 退出时有 2 个未归还的设备引用。** 同机完整扫描在 11:58:42.488811 记录该错误。2 MiB 对照的 CANN plog 显示，主线程 2311974 成功绑定设备 0、0、1。11:59:10.830721 归还一次设备 0，记录 `remain: 1`，随后 `hybm_uninit` 报告仍有 2 个引用。[TrackDeviceRef](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/under_api/vendor/ascend/ascend_api_impl.cpp#L253) 随实际绑定递增，[hybm_uninit](https://gitcode.com/Ascend/memfabric_hybrid/blob/7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30/src/hybm/csrc/hybm_entry.cpp#L138) 在清理时只调用一次 ResetDevice。需要核对每次绑定的归属并逐一归还。此错误不改变 benchmark 的校验结果和退出码。
+
+## 复现步骤
+
+单台 Ascend 950DT，驱动 26.3.0.b050、CANN 9.3.0.P253、Python 3.12.13、GCC 12.3.1、MemFabric Hybrid 1.6.0。采用新源码副本和独立安装目录。11:56:25 切分支，11:56:26–11:57:00 构建，11:57:03 完成 run 安装，11:57:29 完成 kernel 安装和检查。VERSION 与汇总 JSON 的提交号均与 PR 一致。下列命令使用工作目录内的私有 CANN 配置和算子目录。
 
 ```bash
-W=/home/sxy/pr1949-c3aaac9-link1230
+W=/home/sxy/pr1949-7661a5b-link1230
 P="$W/install"
 cd "$W/src"
-git switch -c codex/pr1949-link-1230 c3aaac950b34419dd2c4602e9c895c2a07ad863c
+git switch -c codex/pr1949-link-1230 7661a5bdbc2d1ae191a935a931a8d8c1a0cf9d30
+source /usr/local/Ascend/cann/set_env.sh
 export MF_BUILD_JOBS=24
 bash script/build_and_pack_run.sh
 python3 -m venv --system-site-packages "$P/venv"
@@ -103,490 +90,59 @@ TORCH_DEVICE_BACKEND_AUTOLOAD=0 mfcli kernel install --soc-version A5
 TORCH_DEVICE_BACKEND_AUTOLOAD=0 mfcli kernel info
 ```
 
-同机双卡实验将私有 vendors 只读映射到 CANN 的 OPP 目录，物理 4、5 映射为环境内的 0、1。
+每次启动前用 `npu-smi info` 核对物理卡为 OK 且无运行进程。每组只映射选中的物理设备，在独立挂载命名空间中只读挂载本次安装的 vendors，使用独立的 12 GiB tmpfs。以下同机独立部署命令中的 0、1 对应物理 3、4。
 
 ```bash
 export ASCEND_OPP_PATH=/usr/local/Ascend/cann/opp
-export ASCEND_RT_VISIBLE_DEVICES=0,1 MEMFABRIC_PROVIDER_PORT=39810
+export ASCEND_RT_VISIBLE_DEVICES=0,1 MEMFABRIC_PROVIDER_PORT=39910
 export MF_HOST_SHM_USE_MEMFD=0 MF_GROUP_JOIN_MAX_TIMEOUT=45
 mfcli benchmark --device 0,1 --deployment-mode standalone --direction all \
   --block-size 256B:64M --warmup-count 5 --copy-count 5 --log 1 \
-  --ip tcp://127.0.0.1:39808 --result "$W/stfilelink.json"
+  --ip tcp://127.0.0.1:39908 --result "$W/stfilelink.json"
 ```
 
-默认组不设置上述两个 MF 变量。模拟双端沿用历史记录的分组参数和不同进程组，独立部署每端以 `TEST_MF_STANDALONE_NODE_GROUP` 划分节点身份。所有端都在同一台 A5 上，未覆盖真实跨机网络。独立部署和融合部署使用不同卡组，部分时段并行。带宽仅用于复查。
-
-| 日志前缀 | 端口 | 物理卡分组 | 说明 |
+| 日志前缀 | 端口 | 物理卡 | 场景 |
 |---|---:|---|---|
-| defaultlink | 39804 | 4、5 | 同机独立，默认建池 |
-| stfilelink | 39808 | 4、5 | 同机独立，文件建池 |
-| tracepair | 39812 | 4、5 | 同机独立，2 MiB 调试 |
-| solofilelink | 39816 | 4 | 同机独立，单卡 |
-| cfile4link | 39820 | 4、5 与 6、7 | 双端独立，每端双卡 |
-| cfilelink | 39824 | 4 与 5 | 双端独立，每端单卡 |
-| ip67 | 39850 | 6、7 | 同机融合 |
-| cip67 | 39854 | 6 与 7 | 双端融合 |
-| local67 | 39858 | 6、7 | 融合本地读写 |
+| defaultlink | 39904 | 3、4 | 独立，默认建池，不设置两个 MF 变量 |
+| stfilelink | 39908 | 3、4 | 同机独立，文件建池 |
+| tracepair | 39912 | 3、4 | 同机独立，2 MiB 调试 |
+| cfile4link | 39920 | 3、4 与 6、7 | 双端独立，文件建池 |
+| ip67 | 39950 | 6、7 | 同机融合 |
+| cip67 | 39954 | 6 与 7 | 双端融合 |
+| local34 | 39958 | 3、4 | 融合本地，direction local |
 
-同日先取得的 `0b41bd61` 与本次 `c3aaac95` 的 Git tree 都为 `7ef2e26facff73cc96b6858dc2036d6c6016cbd0`。前者也在 6、7 号卡上验证了同机双卡通过、只暴露 6 号卡时选卡失败。上表及下方数据只统计重新构建后的 `c3aaac95`。
+双端分别传入 `--group 0` 和 `--group 1`。独立部署双端另设置 `TEST_MF_STANDALONE_NODE_GROUP` 为相应组号。双端日志和 JSON 名称后加组号，组 0 的汇总结果用于统计。融合采用 `--deployment-mode in_process`。部分不重叠卡组并行执行，带宽仅供复查。
 
-## 本次完整扫描的带宽
+12:03:15 复查 `npu-smi info`，物理 3、4、6、7 号卡均为 OK 且无运行进程。
+
+## 完整扫描带宽
 
 <details>
 <summary>同机独立，双卡 · 38 个测点（GB/s）</summary>
 
 | 块大小 | D2rH | rH2D |
 |---|---:|---:|
-| 256 B | 0.287 | 0.287 |
-| 512 B | 0.573 | 0.573 |
-| 1 KiB | 1.135 | 1.136 |
-| 2 KiB | 2.287 | 2.280 |
-| 4 KiB | 4.585 | 4.572 |
-| 8 KiB | 9.082 | 9.019 |
-| 16 KiB | 17.908 | 17.871 |
-| 32 KiB | 32.362 | 23.291 |
-| 64 KiB | 36.564 | 25.109 |
-| 128 KiB | 38.906 | 26.200 |
-| 256 KiB | 40.540 | 26.802 |
-| 512 KiB | 41.228 | 27.242 |
-| 1 MiB | 41.663 | 27.381 |
-| 2 MiB | 42.397 | 27.710 |
-| 4 MiB | 42.552 | 27.820 |
-| 8 MiB | 42.826 | 27.955 |
-| 16 MiB | 43.168 | 27.993 |
-| 32 MiB | 42.939 | 28.004 |
-| 64 MiB | 43.192 | 27.952 |
-
-`stfilelink.json` 的 SHA-256 为 `6fd1b268d42e8fd48d19c1e1552327e152a37f0588b5eaa9f12594e4c573e11f`。
-
-</details>
-
-<details>
-<summary>双端独立，每端双卡 · 38 个测点（GB/s）</summary>
-
-| 块大小 | D2rH | rH2D |
-|---|---:|---:|
-| 256 B | 0.287 | 0.285 |
-| 512 B | 0.574 | 0.572 |
-| 1 KiB | 1.142 | 1.140 |
-| 2 KiB | 2.282 | 2.270 |
-| 4 KiB | 4.566 | 4.528 |
-| 8 KiB | 9.042 | 8.974 |
-| 16 KiB | 17.948 | 17.835 |
-| 32 KiB | 34.561 | 23.845 |
-| 64 KiB | 38.673 | 25.457 |
-| 128 KiB | 40.968 | 26.347 |
-| 256 KiB | 42.027 | 26.852 |
-| 512 KiB | 42.726 | 27.082 |
-| 1 MiB | 43.067 | 27.217 |
-| 2 MiB | 43.838 | 27.538 |
-| 4 MiB | 44.251 | 27.677 |
-| 8 MiB | 44.431 | 27.802 |
-| 16 MiB | 44.491 | 27.823 |
-| 32 MiB | 44.668 | 27.840 |
-| 64 MiB | 44.660 | 27.871 |
-
-`cfile4link0.json` 的 SHA-256 为 `cd90089d63780e22a37702a63c2b6d109e798bca7bb9c2c065af61cae831e8c7`。
-
-</details>
-
-<details>
-<summary>同机融合 · 152 个测点（GB/s）</summary>
-
-| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 B | 0.285 | 0.287 | 0.287 | 0.286 | 0.286 | 0.283 | 0.286 | 0.284 |
-| 512 B | 0.577 | 0.573 | 0.575 | 0.573 | 0.574 | 0.570 | 0.571 | 0.570 |
-| 1 KiB | 1.154 | 1.141 | 1.151 | 1.145 | 1.149 | 1.141 | 1.146 | 1.142 |
-| 2 KiB | 2.302 | 2.295 | 2.302 | 2.287 | 2.296 | 2.280 | 2.284 | 2.271 |
-| 4 KiB | 4.594 | 4.573 | 4.574 | 4.560 | 4.580 | 4.523 | 4.569 | 4.536 |
-| 8 KiB | 9.144 | 9.123 | 9.109 | 9.054 | 9.108 | 9.055 | 9.108 | 9.031 |
-| 16 KiB | 18.139 | 18.009 | 17.945 | 17.840 | 18.081 | 17.826 | 17.963 | 17.833 |
-| 32 KiB | 35.625 | 35.339 | 21.540 | 21.012 | 35.238 | 30.032 | 35.354 | 29.159 |
-| 64 KiB | 44.372 | 40.238 | 22.635 | 22.486 | 44.173 | 32.509 | 40.000 | 32.190 |
-| 128 KiB | 46.965 | 42.574 | 23.451 | 23.230 | 46.001 | 34.037 | 42.461 | 33.780 |
-| 256 KiB | 48.403 | 43.783 | 23.829 | 23.803 | 48.459 | 34.766 | 43.766 | 34.630 |
-| 512 KiB | 49.231 | 44.455 | 24.076 | 23.876 | 49.177 | 35.229 | 44.419 | 35.121 |
-| 1 MiB | 49.552 | 44.773 | 24.140 | 23.957 | 49.527 | 35.443 | 44.746 | 35.404 |
-| 2 MiB | 50.622 | 45.630 | 24.460 | 24.184 | 50.547 | 35.881 | 45.568 | 35.859 |
-| 4 MiB | 51.115 | 46.076 | 24.499 | 24.300 | 51.118 | 36.185 | 46.045 | 36.055 |
-| 8 MiB | 51.473 | 46.343 | 24.598 | 24.376 | 51.470 | 36.383 | 46.242 | 36.339 |
-| 16 MiB | 51.665 | 46.501 | 24.655 | 24.478 | 51.624 | 36.411 | 46.372 | 36.462 |
-| 32 MiB | 51.757 | 46.583 | 24.785 | 24.517 | 51.461 | 36.411 | 46.493 | 36.424 |
-| 64 MiB | 51.715 | 46.629 | 24.646 | 24.499 | 51.719 | 36.501 | 46.579 | 36.448 |
-
-`ip67.json` 的 SHA-256 为 `ac3aff2cdf720224ee2c62102dfeb7a90b3dd8e9e603818ced24cf9ce689d567`。
-
-</details>
-
-<details>
-<summary>模拟双端融合 · 152 个测点（GB/s）</summary>
-
-| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 B | 0.289 | 0.287 | 0.289 | 0.286 | 0.285 | 0.282 | 0.285 | 0.284 |
-| 512 B | 0.576 | 0.575 | 0.577 | 0.573 | 0.574 | 0.571 | 0.571 | 0.571 |
-| 1 KiB | 1.154 | 1.143 | 1.154 | 1.142 | 1.151 | 1.140 | 1.147 | 1.138 |
-| 2 KiB | 2.278 | 2.260 | 2.295 | 2.276 | 2.297 | 2.281 | 2.283 | 2.281 |
-| 4 KiB | 4.586 | 4.499 | 4.471 | 4.562 | 4.584 | 4.564 | 4.573 | 4.559 |
-| 8 KiB | 9.154 | 8.957 | 9.127 | 9.049 | 9.119 | 9.076 | 9.117 | 9.054 |
-| 16 KiB | 18.062 | 17.976 | 17.923 | 17.465 | 17.989 | 17.807 | 18.048 | 17.912 |
-| 32 KiB | 35.417 | 35.056 | 24.238 | 22.847 | 35.345 | 30.386 | 35.052 | 29.556 |
-| 64 KiB | 44.376 | 40.085 | 25.876 | 25.617 | 44.115 | 32.865 | 39.797 | 32.146 |
-| 128 KiB | 46.894 | 42.444 | 26.739 | 26.582 | 46.979 | 34.419 | 42.329 | 33.723 |
-| 256 KiB | 48.303 | 43.642 | 27.236 | 27.088 | 48.413 | 35.231 | 43.639 | 34.565 |
-| 512 KiB | 49.082 | 44.413 | 27.519 | 27.385 | 49.170 | 35.593 | 43.533 | 34.968 |
-| 1 MiB | 49.514 | 44.737 | 27.620 | 27.430 | 49.547 | 35.786 | 44.731 | 35.218 |
-| 2 MiB | 50.548 | 45.622 | 27.890 | 27.800 | 50.675 | 36.385 | 45.620 | 35.772 |
-| 4 MiB | 51.155 | 46.074 | 28.030 | 27.928 | 51.127 | 36.633 | 45.971 | 35.974 |
-| 8 MiB | 51.236 | 46.328 | 28.003 | 28.097 | 51.359 | 36.883 | 46.275 | 36.286 |
-| 16 MiB | 50.992 | 46.432 | 28.120 | 28.131 | 51.552 | 36.889 | 46.434 | 36.394 |
-| 32 MiB | 51.267 | 46.042 | 28.211 | 27.965 | 51.557 | 36.914 | 46.523 | 36.311 |
-| 64 MiB | 51.323 | 46.441 | 28.218 | 28.201 | 51.757 | 36.987 | 46.450 | 36.464 |
-
-`cip670.json` 的 SHA-256 为 `6c0ea3502a0bea172170f61003b84cd2f3e8899695bd5b7452636b270f949d64`。
-
-</details>
-
-<details>
-<summary>融合本地读写 · 38 个测点（GB/s）</summary>
-
-| 块大小 | LD2LH | LH2LD |
-|---|---:|---:|
-| 256 B | 0.072 | 0.082 |
-| 512 B | 0.161 | 0.151 |
-| 1 KiB | 0.291 | 0.299 |
-| 2 KiB | 0.618 | 0.593 |
-| 4 KiB | 1.414 | 1.188 |
-| 8 KiB | 2.824 | 2.368 |
-| 16 KiB | 4.602 | 4.721 |
-| 32 KiB | 9.770 | 9.410 |
-| 64 KiB | 17.082 | 18.466 |
-| 128 KiB | 26.266 | 26.817 |
-| 256 KiB | 33.929 | 34.341 |
-| 512 KiB | 40.074 | 40.303 |
-| 1 MiB | 43.876 | 44.049 |
-| 2 MiB | 46.808 | 47.041 |
-| 4 MiB | 47.343 | 47.861 |
-| 8 MiB | 48.746 | 47.974 |
-| 16 MiB | 48.588 | 48.615 |
-| 32 MiB | 49.785 | 49.752 |
-| 64 MiB | 49.873 | 49.871 |
-
-`local67.json` 的 SHA-256 为 `d4ff416de7ed371e856c26927b030774f1947ed6959569d2def5556186eb7716`。
-
-</details>
-
----
-
-<details>
-
-<summary>历史对照 · 2db3ab57 · 以下结果仅适用于本次改动之前的版本</summary>
-
-## 旧版 2db3ab57 验证记录
-
-2026-12-30 · [PR #1949](https://gitcode.com/Ascend/memfabric_hybrid/pull/1949) · [2db3ab57](https://gitcode.com/Ascend/memfabric_hybrid/commit/2db3ab5797f2ba27ae21e81d50d090f73b0c0562) · [上轮 aab316f5](../2026-12-28/a5-pr1949-benchmark.md)
-
-**按本机默认配置验收，整体未通过。** 融合部署全部通过。独立部署在同机双卡和模拟双端各一卡时均无法创建 Provider 内存池，未进入拷贝。设置 `MF_HOST_SHM_USE_MEMFD=0` 并使用私有 tmpfs 后，独立部署四种布局的读写校验全部通过。
-
-**旧版 2db3ab57 当时通过共享映射避开了单卡选卡问题。** 该提交比 aab316f5 多 23 个提交。同机单卡和模拟双端各一卡从入组失败变为各通过 38 个测点。以下两点仍需处理。
-
-- 同机独立的本地 URMA 加速因 EID 查询失败回退到 ACL。
-- 独立部署的 Provider 退出时仍有未归还的设备引用。单卡剩 1，双卡剩 2。进程退出后复查 4、5、6、7 号卡均为 OK 且无运行进程。
-
-## 完成的扫描
-
-| 场景 | 配置 | 拷贝校验 | 64 MiB 写 / 读（GB/s） | 退出时设备引用 |
-|---|---|---:|---:|---|
-| 同机融合 | 默认 | 152/152 | 46.567 / 36.365 | 未见报错 |
-| 模拟双端融合 | 默认 | 152/152 | 46.564 / 37.164 | 未见报错 |
-| 融合本地读写 | 默认 | 38/38 | 49.819 / 49.611 | 未见报错 |
-| 同机单卡独立 | 文件映射 | 38/38 | 48.917 / 33.826 | 剩 1 |
-| 同机双卡独立 | 文件映射 | 38/38 | 39.274 / 33.188 | 剩 2 |
-| 模拟双端独立，每端单卡 | 文件映射 | 38/38 | 46.064 / 26.870 | 各剩 1 |
-| 模拟双端独立，每端双卡 | 文件映射 | 38/38 | 38.027 / 24.054 | 各剩 2 |
-
-共 494 个方向与块大小组合，其中默认融合 342 个、调整配置后的独立部署 152 个。**两次默认独立部署失败单列，不计入 494 个测点。** 所有完成扫描的参与进程均返回 0。表中写、读为 D2rH、rH2D，融合本地为 LD2LH、LH2LD。融合 `all` 覆盖 8 个对端方向，独立 `all` 只提供 D2rH 和 rH2D。融合的本地两方向通过 `--direction local` 单独补测。
-
-本轮只使用一台 A5。双端使用不同的物理卡和进程组模拟跨机。未测试真实跨机链路。
-
-## 失败原因与上轮对照
-
-### 默认独立部署在建池时失败
-
-本机 `HugePages_Total=0`、`HugePages_Free=0`、`Hugepagesize=2048 kB`。普通可用内存约 1.36 TiB。单个 Provider 创建 4 GiB DRAM 池需要 2048 个这种大页。未调整系统大页池。
-
-| 日志 | 北京时间 | Provider | 最先失败的调用 |
-|---|---|---|---|
-| `st.log` | 11:04:33 | rank 0 | `CreateProviderMemfd` 映射 4294967296 B，errno 12 |
-| `cdef0.log` | 11:04:50 | rank 0 | 同上 |
-| `cdef1.log` | 11:04:51 | rank 2 | 同上 |
-
-[MapProviderShm](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1626) 默认读取 `MF_HOST_SHM_USE_MEMFD=1`，调用 [CreateHugeMemfd](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/common/hybm_host_shm_util.cpp#L105) 创建 `MFD_HUGETLB` 文件，随后 [CreateProviderMemfd](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1593) 在第 1606 行记录 mmap 返回的 ENOMEM。创建失败后直接退出，没有自动改用普通页。其后的 `bm.create2` 和 Proxy 的 `peer failed` 由此触发。各参与端退出码均为 1，尚未执行方向校验。
-
-对照将独立部署各端的 `MF_HOST_SHM_USE_MEMFD` 设为 0，保留同样的私有 tmpfs。此时走文件共享内存分支，使用 `/dev/shm`。建议在启动前核算每个 Provider 的大页需求，缺页时明确给出配置提示。
-
-### 同机共享内存对端已跳过 URMA 选卡
-
-上轮关闭 memfd 以后，单卡同机及双端各一卡都在入组时出现 `no compatible provider card`。本轮以同样的 4、5 号卡复测，双端中两组 Provider/Proxy 各共用一张物理卡，节点身份分别为 127.0.0.1 和 127.0.0.2，日志 `cfile0.log`、`cfile1.log` 显示两端均完成入组并正常退出。
-
-[455d7fe5](https://gitcode.com/Ascend/memfabric_hybrid/commit/455d7fe529434ca40465836beee6a2bf08b7c036) 调整了同机对端处理。当前 [ImportEntityExchangeInfo](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/entity/hybm_entity_default.cpp#L973) 按节点身份标记 `localShmPeer`，[CanPrepareTransportPeer](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/entity/hybm_entity_default.cpp#L932) 跳过这些对端，导入内存时 [第 1696 行](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/entity/hybm_entity_default.cpp#L1696) 也跳过同机传输密钥。这样本地 Proxy 可以直接使用共享内存，无需通过没有自环的 UBC_CTP 拓扑向本卡建链。最新提交还将远端的 [Proxy 选卡](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L1957) 移入 Device URMA。
-
-单卡对照 `solofile.log` 中，11:06:17–18 的 Provider 和 Proxy 均为物理 4，11:06:22 Proxy 已映射本地 Provider 共享内存。故本轮可以把上次的选卡故障与大页不足分别判断。
-
-### 同机独立拷贝触发 ACL 回退
-
-`solofile.log` 11:07:00，物理卡 4 的 Proxy 进程 1892858 在 `dcmi_eid_list` 阶段收到 −8005，随后打印 `local copy degrades to acl`。因为项目允许回退，拷贝校验通过不能证明同机 URMA 加速已经可用。
-
-[TryLocalUrmaBatch](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/mm/hybm_conn_based_segment.cpp#L1056) 在每批 64–65536 块时尝试本地 URMA，按本轮 128 MiB 一批，对应 2 KiB 至 2 MiB。[GetDevices](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/transport/hybm_urma_eid_query.cpp#L293) 在任一设备索引的 EID 列表查询失败时返回错误。`eid_count=32` 是输入容量，不能据此认定取到了 32 个 EID。[HybmLocalCopyWrapper::Init](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/common/hybm_local_copy_wrapper.cpp#L38) 记录告警并保留回退路径，随后 [HostComposeDataOp](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/data_operation/host/hybm_compose_data_op.cpp#L320) 走 HOST_SHM 的 [BatchCopyRegisteredAsync](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/data_operation/host/hybm_data_op_host_shm.cpp#L201)。
-
-在物理 4、5 上单独加载 `libdcmi.so`，不加载 MemFabric。两卡的 `dcmiv2_get_urma_device_cnt` 均返回 4。逐个调用 `dcmiv2_get_eid_list_by_urma_dev_index`，索引 0、1、2 各自返回 1、1、8 个 EID，索引 3 均返回 −8005。复现记录在 `dcmi.log`。这将错误定位到 DCMI 接口，驱动内部的具体失败原因尚未确认。
-
-`trace64.log` 是单独的 2 MiB 对照（端口 39542，每批 64 块，预热及计时各 5 次）。11:10:06 两个 Proxy 的 plog 均记录 DSMI opcode 0x63f、错误码 7，随后两侧均记录回退 ACL。D2rH、rH2D 带宽分别为 35.265、29.388 GB/s。此诊断不计入全量扫描。建议先确认该 HDK 上索引 3 的 EID 是否可查，再验证实际加速路径。
-
-### 独立部署退出时仍有设备引用残留
-
-双卡诊断的 Provider 主线程 1923457 在 CANN plog 中三次成功绑定设备，依次为 0、0、1。对应 [GVA 初始化](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/driver/hybm_gva.cpp#L84)、[内存段强制绑定](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/mm/hybm_mem_segment.cpp#L410) 及 [URMA 打开设备](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/transport/protocol/device/urma/device_urma_transport_manager.cpp#L854)。工作线程 1924326 的调用未计入主线程。
-
-`trace64.log` 于 11:10:08 记录 `SmemBmEntry::Uninitialize complete`。11:10:10 主线程归还一次设备 0，`remain: 1`，随即记录全局剩 2。[TrackDeviceRef](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/under_api/vendor/ascend/ascend_api_impl.cpp#L253) 对实际成功的绑定逐次增加引用，但 [hybm_uninit](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/hybm/csrc/hybm_entry.cpp#L138) 在清理动态库之前只执行一次 `ResetDevice(initedDeviceId)`。函数返回 void，日志中的 ERROR 不改变 benchmark 退出码。
-
-建议在卸载动态库前由持有引用的线程配对归还本库取得的每个设备引用。回归时同时检查拷贝校验、每次 reset 的返回值和最终引用数。
-
-## 环境与复现方法
-
-- 2026-12-30（北京时间），单机 Ascend 950DT，ACL 识别为 `Ascend950DT_9572`。openEuler 24.03 LTS-SP4 aarch64，驱动 26.3.0.b050，CANN 9.3.0.P253，GCC 12.3.1，Python 3.12.13，pybind11 3.1.0，MemFabric Hybrid 1.6.0。
-- 新目录 `/home/sxy/pr1949-2db3ab5-1230`。只读复用上轮的 Python 和 CANN 基础环境，新建源码副本、安装目录和虚拟环境。日志、临时目录和私有算子都在 `/home/sxy` 下。每次运行用独立挂载命名空间，`/dev/shm` 映射到工作目录内上限 12 GiB 的私有 tmpfs。
-- 11:02:30 已切分支。构建从 11:02:51 到 11:03:24，run 包安装于 11:03:28 完成，11:03:55 完成 kernel 安装和检查。安装包 VERSION 的 Git 字段和 PR 提交号一致。AICPU 状态为 installed，AccOffload 和 Copy Extend 均已安装。
-- 每次启动前通过 `npu-smi info` 检查目标卡为 OK 且无其他进程。融合部署使用物理 6、7，独立部署先使用 4、5，四卡用例等两组都结束后再运行。两组曾并行运行，带宽供复查，不作性能回归判断。双端模拟在同一台机器内运行两个独立的 mfcli 进程组，使用不同的物理卡和共享内存目录。未验证两台 A5 的网络或交换机。
-
-### 构建和安装
-
-以下命令在隔离环境内执行。私有 CANN 根目录复用只读基础组件，`conf`、`var` 和 `opp/vendors` 使用本次工作目录的私有副本。
-
-```bash
-W=/home/sxy/pr1949-2db3ab5-1230
-cd "$W/src"
-git switch -c codex/pr1949-a5-validation-1230 2db3ab5797f2ba27ae21e81d50d090f73b0c0562
-source /usr/local/Ascend/cann/set_env.sh
-export MF_BUILD_JOBS=24
-bash script/build_and_pack_run.sh
-P="$W/install"
-python3 -m venv --system-site-packages "$P/venv"
-source "$P/venv/bin/activate"
-export PIP_NO_INDEX=1 PIP_NO_DEPS=1
-bash output/memfabric_hybrid-1.6.0_linux_aarch64.run --install-path="$P"
-source "$P/memfabric_hybrid/set_env.sh"
-export ASCEND_HOME_PATH="$P/cann" ASCEND_TOOLKIT_HOME="$P/cann"
-export ASCEND_AICPU_PATH="$P/cann" ASCEND_OPP_PATH="$P/cann/opp"
-TORCH_DEVICE_BACKEND_AUTOLOAD=0 mfcli kernel install --soc-version A5
-TORCH_DEVICE_BACKEND_AUTOLOAD=0 mfcli kernel info
-```
-
-### 扫描参数
-
-实验时将私有 vendors 只读映射到 CANN 的 OPP 目录。每组设备视图中只映射选定的物理卡。双卡组的 `DEV=0,1`，单卡组的 `DEV=0`。以下逻辑卡号依赖此隔离映射。
-
-```bash
-export ASCEND_OPP_PATH=/usr/local/Ascend/cann/opp
-export ASCEND_RT_VISIBLE_DEVICES="$DEV"
-export MEMFABRIC_PROVIDER_PORT=$((PORT+2+GROUP_ID))
-mfcli benchmark --device "$DEV" --direction "$DIR" --block-size 256B:64M \
-  --warmup-count 5 --copy-count 5 --deployment-mode "$MODE" \
-  --ip "tcp://127.0.0.1:$PORT" "${GROUP_ARGS[@]}" "${LOG_ARGS[@]}" \
-  --result "$W/$LABEL.json"
-```
-
-- 单机 `GROUP_ID=0` 且 `GROUP_ARGS=()`。双端同时执行，两端分别用 `GROUP_ID=0` 和 `1`、`GROUP_ARGS=(--group "$GROUP_ID")`。独立双端还设置 `TEST_MF_STANDALONE_NODE_GROUP=$GROUP_ID`，让 [SmemBmFillNodeIdentity](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/smem/csrc/smem_bm/smem_bm.cpp#L444) 分出两个节点身份。数据仍在单台 A5 内传输。
-- 默认组不设 `MF_HOST_SHM_USE_MEMFD`，`LOG_ARGS=()`。文件映射组设置 `MF_HOST_SHM_USE_MEMFD=0`、`MF_GROUP_JOIN_MAX_TIMEOUT=45` 和 `LOG_ARGS=(--log 1)`。诊断另用 `--log 0`。
-- 沿用前轮 `--copy-count 5`。每档预热 5 批、计时 5 批，每批目标 128 MiB，块大小逐次翻倍共 19 档。按场景、方向和块大小统计，要求所有参与端退出码为 0。核验汇总 JSON 的提交、机型、协议、参数和测点集合，排除重复、缺失及非正或非有限带宽。数据正确性由 [BM benchmark](https://gitcode.com/Ascend/memfabric_hybrid/blob/2db3ab5797f2ba27ae21e81d50d090f73b0c0562/src/smem/python/memfabric_hybrid/memfabric_hybrid/benchmark/bm/pairwise.py) 在预热后覆写测试缓冲区、写后回读并检查错误字节。
-
-| 日志标签 | 端口 | 布局 | 模式 | 方向 | 共享内存 |
-|---|---:|---|---|---|---|
-| ip67 | 39510 | 同机 6、7 | in_process | all | 默认 |
-| cip67 | 39514 | 组 0 用 6，组 1 用 7 | in_process | all | 默认 |
-| local67 | 39518 | 同机 6、7 | in_process | local | 默认 |
-| st | 39522 | 同机 4、5 | standalone | all | 默认 |
-| cdef | 39526 | 组 0 用 4，组 1 用 5 | standalone | all | 默认 |
-| cfile | 39530 | 组 0 用 4，组 1 用 5 | standalone | all | 文件 |
-| solofile | 39534 | 同机 4 | standalone | all | 文件 |
-| stfile | 39538 | 同机 4、5 | standalone | all | 文件 |
-| cfile4 | 39546 | 组 0 用 4、5，组 1 用 6、7 | standalone | all | 文件 |
-
-双端日志标签末尾另加组号。组 0 汇总所有 rank，组 1 本地结果不重复计数。独立部署每组一个提供主机内存的 Provider，每张卡一个 Proxy。每组单卡时，Provider 和 Proxy 均使用该卡。
-
-## 全量带宽与结果摘要
-
-<details>
-<summary>同机融合 · 152 个测点（GB/s）</summary>
-
-| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 B | 0.284 | 0.285 | 0.286 | 0.284 | 0.287 | 0.285 | 0.287 | 0.284 |
-| 512 B | 0.567 | 0.566 | 0.568 | 0.564 | 0.574 | 0.571 | 0.573 | 0.570 |
-| 1 KiB | 1.140 | 1.143 | 1.147 | 1.137 | 1.147 | 1.140 | 1.146 | 1.139 |
-| 2 KiB | 2.275 | 2.281 | 2.294 | 2.278 | 2.262 | 2.244 | 2.259 | 2.255 |
-| 4 KiB | 4.540 | 4.547 | 4.567 | 4.527 | 4.519 | 4.462 | 4.501 | 4.493 |
-| 8 KiB | 9.081 | 9.056 | 9.076 | 8.977 | 9.090 | 9.045 | 9.097 | 9.044 |
-| 16 KiB | 18.024 | 17.891 | 17.961 | 17.655 | 18.016 | 17.895 | 17.978 | 17.893 |
-| 32 KiB | 35.054 | 35.035 | 24.293 | 21.201 | 35.500 | 30.014 | 35.019 | 29.591 |
-| 64 KiB | 44.043 | 40.178 | 25.882 | 22.665 | 44.163 | 32.489 | 38.777 | 32.168 |
-| 128 KiB | 46.634 | 42.474 | 26.791 | 23.838 | 43.911 | 33.776 | 41.152 | 33.715 |
-| 256 KiB | 48.207 | 43.645 | 27.299 | 24.145 | 48.446 | 34.645 | 42.473 | 34.530 |
-| 512 KiB | 48.880 | 44.378 | 27.435 | 24.977 | 48.744 | 35.049 | 43.062 | 34.930 |
-| 1 MiB | 49.130 | 44.589 | 27.690 | 24.590 | 49.222 | 35.366 | 43.488 | 35.279 |
-| 2 MiB | 50.401 | 45.536 | 27.973 | 24.748 | 50.413 | 35.790 | 43.994 | 35.831 |
-| 4 MiB | 50.945 | 46.042 | 28.203 | 24.883 | 50.872 | 36.082 | 44.396 | 36.022 |
-| 8 MiB | 51.290 | 46.193 | 28.259 | 24.936 | 51.128 | 36.253 | 44.898 | 36.259 |
-| 16 MiB | 51.485 | 46.429 | 28.318 | 24.613 | 51.348 | 36.408 | 44.854 | 36.336 |
-| 32 MiB | 51.542 | 46.460 | 24.842 | 24.906 | 51.415 | 36.327 | 45.091 | 36.379 |
-| 64 MiB | 51.613 | 46.567 | 25.648 | 24.967 | 51.205 | 36.365 | 45.128 | 36.383 |
-
-`ip67.json` 的 SHA-256 为 `6feda26a8eda1cbce89c7125e881df49fa4b50a0b92a771c428a57b920129888`。
-
-</details>
-
-<details>
-<summary>模拟双端融合 · 152 个测点（GB/s）</summary>
-
-| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 B | 0.284 | 0.284 | 0.287 | 0.285 | 0.279 | 0.277 | 0.281 | 0.279 |
-| 512 B | 0.571 | 0.573 | 0.574 | 0.569 | 0.558 | 0.555 | 0.563 | 0.561 |
-| 1 KiB | 1.144 | 1.145 | 1.146 | 1.136 | 1.117 | 1.107 | 1.123 | 1.119 |
-| 2 KiB | 2.288 | 2.271 | 2.285 | 2.277 | 2.223 | 2.208 | 2.251 | 2.241 |
-| 4 KiB | 4.528 | 4.570 | 4.564 | 4.512 | 4.447 | 4.377 | 4.473 | 4.459 |
-| 8 KiB | 9.051 | 9.021 | 9.032 | 8.936 | 8.797 | 8.789 | 8.916 | 8.895 |
-| 16 KiB | 18.076 | 17.955 | 17.856 | 17.606 | 17.490 | 17.478 | 17.773 | 17.747 |
-| 32 KiB | 35.379 | 34.973 | 24.585 | 23.716 | 34.166 | 30.244 | 33.655 | 29.336 |
-| 64 KiB | 44.193 | 40.284 | 26.339 | 25.323 | 44.062 | 32.847 | 39.110 | 31.925 |
-| 128 KiB | 46.723 | 42.502 | 27.234 | 26.351 | 46.685 | 34.346 | 41.615 | 33.469 |
-| 256 KiB | 48.203 | 43.779 | 27.750 | 26.828 | 48.225 | 35.093 | 42.986 | 34.290 |
-| 512 KiB | 48.798 | 44.407 | 27.997 | 27.105 | 48.971 | 35.714 | 43.527 | 34.807 |
-| 1 MiB | 49.330 | 44.764 | 28.132 | 27.209 | 49.315 | 35.940 | 43.961 | 34.955 |
-| 2 MiB | 50.514 | 45.628 | 28.447 | 27.536 | 50.499 | 36.547 | 44.223 | 35.349 |
-| 4 MiB | 51.054 | 46.060 | 28.625 | 28.566 | 51.086 | 36.954 | 44.979 | 35.654 |
-| 8 MiB | 51.391 | 46.373 | 28.704 | 27.789 | 51.470 | 37.096 | 45.232 | 35.862 |
-| 16 MiB | 51.559 | 46.492 | 28.808 | 27.819 | 51.567 | 37.158 | 45.374 | 35.905 |
-| 32 MiB | 51.602 | 46.494 | 28.830 | 28.732 | 51.549 | 37.097 | 45.445 | 36.060 |
-| 64 MiB | 51.631 | 46.564 | 28.868 | 27.810 | 51.741 | 37.164 | 45.776 | 36.066 |
-
-`cip670.json` 的 SHA-256 为 `267b14f59896f17a31badedd96863ed5d3a3ff19f742353fef365dab5b9c5045`。
-
-</details>
-
-<details>
-<summary>融合本地读写 · 38 个测点（GB/s）</summary>
-
-| 块大小 | LD2LH | LH2LD |
-|---|---:|---:|
-| 256 B | 0.071 | 0.074 |
-| 512 B | 0.129 | 0.156 |
-| 1 KiB | 0.274 | 0.315 |
-| 2 KiB | 0.660 | 0.632 |
-| 4 KiB | 1.170 | 1.266 |
-| 8 KiB | 2.455 | 2.544 |
-| 16 KiB | 4.792 | 5.109 |
-| 32 KiB | 8.883 | 10.150 |
-| 64 KiB | 16.000 | 18.462 |
-| 128 KiB | 26.060 | 26.837 |
-| 256 KiB | 33.058 | 34.476 |
-| 512 KiB | 40.189 | 39.712 |
-| 1 MiB | 43.686 | 44.166 |
-| 2 MiB | 46.616 | 46.922 |
-| 4 MiB | 47.683 | 47.806 |
-| 8 MiB | 48.185 | 47.649 |
-| 16 MiB | 48.583 | 48.498 |
-| 32 MiB | 49.623 | 49.771 |
-| 64 MiB | 49.819 | 49.611 |
-
-`local67.json` 的 SHA-256 为 `a5dc6a9d8563f89d7a756e9cabd4cb9c0e01173767c706b661139e0caa37fcdb`。
-
-</details>
-
-<details>
-<summary>同机单卡独立 · 38 个测点（GB/s）</summary>
-
-| 块大小 | D2rH | rH2D |
-|---|---:|---:|
-| 256 B | 0.061 | 0.067 |
-| 512 B | 0.134 | 0.134 |
-| 1 KiB | 0.270 | 0.269 |
-| 2 KiB | 0.539 | 0.537 |
-| 4 KiB | 1.077 | 1.069 |
-| 8 KiB | 2.151 | 2.134 |
-| 16 KiB | 4.295 | 4.279 |
-| 32 KiB | 8.454 | 8.501 |
-| 64 KiB | 14.970 | 14.541 |
-| 128 KiB | 23.918 | 20.189 |
-| 256 KiB | 32.273 | 25.196 |
-| 512 KiB | 38.601 | 28.821 |
-| 1 MiB | 43.303 | 31.067 |
-| 2 MiB | 44.763 | 32.040 |
-| 4 MiB | 47.353 | 33.034 |
-| 8 MiB | 48.227 | 33.369 |
-| 16 MiB | 48.954 | 33.626 |
-| 32 MiB | 49.695 | 33.987 |
-| 64 MiB | 48.917 | 33.826 |
-
-`solofile.json` 的 SHA-256 为 `c6f6bca6432f3362f15e4f6fb6f54b1ef2a24c6de2ddaa28f6a17af8cc6b37b1`。
-
-</details>
-
-<details>
-<summary>同机双卡独立 · 38 个测点（GB/s）</summary>
-
-| 块大小 | D2rH | rH2D |
-|---|---:|---:|
-| 256 B | 0.063 | 0.065 |
-| 512 B | 0.133 | 0.125 |
-| 1 KiB | 0.255 | 0.247 |
-| 2 KiB | 0.511 | 0.514 |
-| 4 KiB | 1.011 | 1.012 |
-| 8 KiB | 2.023 | 2.014 |
-| 16 KiB | 4.037 | 4.010 |
-| 32 KiB | 7.604 | 8.005 |
-| 64 KiB | 14.666 | 14.045 |
-| 128 KiB | 23.050 | 19.622 |
-| 256 KiB | 28.251 | 24.257 |
-| 512 KiB | 32.983 | 28.009 |
-| 1 MiB | 36.783 | 30.251 |
-| 2 MiB | 37.905 | 31.577 |
-| 4 MiB | 38.416 | 32.169 |
-| 8 MiB | 38.805 | 32.287 |
-| 16 MiB | 38.783 | 32.250 |
-| 32 MiB | 39.251 | 32.941 |
-| 64 MiB | 39.274 | 33.188 |
-
-`stfile.json` 的 SHA-256 为 `040a9bcfba3002e0c6be96d9c8636eeddade76a5b866958d81a13006b1dbe3e6`。
-
-</details>
-
-<details>
-<summary>模拟双端独立，每端单卡 · 38 个测点（GB/s）</summary>
-
-| 块大小 | D2rH | rH2D |
-|---|---:|---:|
-| 256 B | 0.286 | 0.285 |
-| 512 B | 0.575 | 0.573 |
-| 1 KiB | 1.143 | 1.137 |
-| 2 KiB | 2.288 | 2.278 |
-| 4 KiB | 4.561 | 4.561 |
-| 8 KiB | 9.058 | 9.013 |
-| 16 KiB | 17.965 | 17.825 |
-| 32 KiB | 35.168 | 22.928 |
-| 64 KiB | 39.426 | 24.542 |
-| 128 KiB | 42.016 | 25.407 |
-| 256 KiB | 43.206 | 25.841 |
-| 512 KiB | 43.920 | 26.149 |
-| 1 MiB | 44.318 | 26.153 |
-| 2 MiB | 45.131 | 26.390 |
-| 4 MiB | 45.543 | 26.638 |
-| 8 MiB | 45.682 | 26.742 |
-| 16 MiB | 45.999 | 26.642 |
-| 32 MiB | 46.037 | 26.747 |
-| 64 MiB | 46.064 | 26.870 |
-
-`cfile0.json` 的 SHA-256 为 `c47921f97ec83ac7d02a7f9f8afa360ce6b4847902cf28b20ab1b7dcc98693f9`。
+| 256 B | 0.285 | 0.285 |
+| 512 B | 0.563 | 0.573 |
+| 1 KiB | 1.139 | 1.144 |
+| 2 KiB | 2.292 | 2.286 |
+| 4 KiB | 4.569 | 4.560 |
+| 8 KiB | 9.087 | 9.055 |
+| 16 KiB | 17.930 | 17.252 |
+| 32 KiB | 29.790 | 20.583 |
+| 64 KiB | 33.162 | 22.131 |
+| 128 KiB | 35.529 | 22.902 |
+| 256 KiB | 36.813 | 23.559 |
+| 512 KiB | 37.453 | 23.780 |
+| 1 MiB | 37.731 | 23.972 |
+| 2 MiB | 38.402 | 24.316 |
+| 4 MiB | 38.691 | 24.249 |
+| 8 MiB | 38.794 | 24.422 |
+| 16 MiB | 38.968 | 24.288 |
+| 32 MiB | 38.953 | 24.119 |
+| 64 MiB | 39.037 | 24.282 |
+
+`stfilelink.json` 的 SHA-256 为 `d358f5ba116c21908982f0525879e9a7418f7588c1e4a67791fe951367cc0c63`。
 
 </details>
 
@@ -595,28 +151,113 @@ mfcli benchmark --device "$DEV" --direction "$DIR" --block-size 256B:64M \
 
 | 块大小 | D2rH | rH2D |
 |---|---:|---:|
-| 256 B | 0.286 | 0.286 |
-| 512 B | 0.569 | 0.570 |
-| 1 KiB | 1.142 | 1.142 |
-| 2 KiB | 2.282 | 2.276 |
-| 4 KiB | 4.509 | 4.532 |
-| 8 KiB | 9.085 | 9.047 |
-| 16 KiB | 18.030 | 17.860 |
-| 32 KiB | 31.686 | 21.006 |
-| 64 KiB | 34.422 | 22.254 |
-| 128 KiB | 35.383 | 22.961 |
-| 256 KiB | 36.304 | 23.345 |
-| 512 KiB | 36.784 | 23.518 |
-| 1 MiB | 36.808 | 23.573 |
-| 2 MiB | 37.515 | 23.787 |
-| 4 MiB | 37.628 | 23.941 |
-| 8 MiB | 37.701 | 24.020 |
-| 16 MiB | 37.940 | 24.098 |
-| 32 MiB | 37.891 | 24.024 |
-| 64 MiB | 38.027 | 24.054 |
+| 256 B | 0.286 | 0.287 |
+| 512 B | 0.571 | 0.571 |
+| 1 KiB | 1.144 | 1.146 |
+| 2 KiB | 2.288 | 2.290 |
+| 4 KiB | 4.561 | 4.537 |
+| 8 KiB | 9.095 | 9.021 |
+| 16 KiB | 18.078 | 17.782 |
+| 32 KiB | 33.027 | 22.728 |
+| 64 KiB | 36.465 | 24.226 |
+| 128 KiB | 38.381 | 25.049 |
+| 256 KiB | 39.427 | 25.481 |
+| 512 KiB | 39.899 | 25.707 |
+| 1 MiB | 40.241 | 25.833 |
+| 2 MiB | 40.920 | 26.089 |
+| 4 MiB | 41.174 | 26.238 |
+| 8 MiB | 41.441 | 26.329 |
+| 16 MiB | 41.537 | 26.394 |
+| 32 MiB | 41.569 | 26.392 |
+| 64 MiB | 41.461 | 26.413 |
 
-`cfile40.json` 的 SHA-256 为 `bfb1e51e768ef209db1fabf6f302349925ebf76d48e96e0653adf0aa1d65ef67`。
+`cfile4link0.json` 的 SHA-256 为 `74e19a5f5a6fc1d4c93c787d4851b3c871c5426acc454dee47c357dafbfb5b53`。
 
 </details>
+
+<details>
+<summary>同机融合 · 152 个测点（GB/s）</summary>
+
+| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256 B | 0.288 | 0.285 | 0.288 | 0.287 | 0.286 | 0.284 | 0.285 | 0.284 |
+| 512 B | 0.577 | 0.569 | 0.577 | 0.574 | 0.566 | 0.564 | 0.564 | 0.562 |
+| 1 KiB | 1.153 | 1.133 | 1.153 | 1.148 | 1.145 | 1.142 | 1.145 | 1.140 |
+| 2 KiB | 2.306 | 2.293 | 2.304 | 2.289 | 2.267 | 2.260 | 2.267 | 2.254 |
+| 4 KiB | 4.585 | 4.542 | 4.578 | 4.555 | 4.531 | 4.510 | 4.533 | 4.496 |
+| 8 KiB | 9.167 | 9.107 | 9.131 | 9.089 | 9.126 | 9.049 | 9.099 | 8.999 |
+| 16 KiB | 18.187 | 18.025 | 18.070 | 17.949 | 18.101 | 17.790 | 18.011 | 17.791 |
+| 32 KiB | 35.568 | 34.949 | 24.236 | 23.536 | 35.315 | 29.812 | 35.339 | 28.781 |
+| 64 KiB | 44.353 | 39.392 | 25.913 | 25.429 | 44.422 | 32.285 | 40.035 | 31.400 |
+| 128 KiB | 46.973 | 41.641 | 26.811 | 26.392 | 47.029 | 33.678 | 42.399 | 32.832 |
+| 256 KiB | 48.317 | 42.518 | 27.315 | 26.360 | 48.453 | 34.165 | 43.667 | 33.575 |
+| 512 KiB | 49.247 | 43.501 | 27.620 | 27.024 | 49.124 | 34.446 | 44.327 | 34.054 |
+| 1 MiB | 49.598 | 43.890 | 27.689 | 26.775 | 49.563 | 34.914 | 44.653 | 34.264 |
+| 2 MiB | 50.713 | 44.647 | 27.868 | 27.616 | 50.648 | 35.811 | 45.350 | 34.741 |
+| 4 MiB | 51.211 | 45.037 | 28.066 | 27.212 | 51.186 | 35.759 | 45.935 | 35.015 |
+| 8 MiB | 50.849 | 45.440 | 28.199 | 27.928 | 51.543 | 36.299 | 46.228 | 35.130 |
+| 16 MiB | 51.287 | 45.432 | 28.260 | 27.364 | 51.284 | 36.388 | 46.449 | 35.216 |
+| 32 MiB | 51.435 | 45.585 | 28.160 | 28.005 | 51.649 | 36.222 | 46.421 | 35.258 |
+| 64 MiB | 51.606 | 45.560 | 28.197 | 27.933 | 51.568 | 35.885 | 46.365 | 35.274 |
+
+`ip67.json` 的 SHA-256 为 `54f2c26845ccc6848a15f6f84a4a979fcd5b6dc11a68067a5812f046934a723f`。
+
+</details>
+
+<details>
+<summary>模拟双端融合 · 152 个测点（GB/s）</summary>
+
+| 块大小 | D2rD | D2rH | H2rD | H2rH | rD2D | rH2D | rD2H | rH2H |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256 B | 0.286 | 0.287 | 0.289 | 0.285 | 0.286 | 0.286 | 0.287 | 0.286 |
+| 512 B | 0.569 | 0.565 | 0.572 | 0.567 | 0.575 | 0.572 | 0.575 | 0.572 |
+| 1 KiB | 1.154 | 1.144 | 1.152 | 1.146 | 1.150 | 1.146 | 1.147 | 1.144 |
+| 2 KiB | 2.308 | 2.293 | 2.310 | 2.278 | 2.297 | 2.288 | 2.292 | 2.283 |
+| 4 KiB | 4.601 | 4.572 | 4.590 | 4.568 | 4.582 | 4.567 | 4.586 | 4.555 |
+| 8 KiB | 9.163 | 9.112 | 9.114 | 9.068 | 9.132 | 9.079 | 9.099 | 9.042 |
+| 16 KiB | 17.972 | 17.739 | 17.746 | 17.588 | 18.117 | 17.887 | 18.080 | 17.896 |
+| 32 KiB | 35.785 | 35.367 | 24.300 | 23.354 | 35.592 | 28.933 | 35.383 | 28.295 |
+| 64 KiB | 44.456 | 40.300 | 25.936 | 25.628 | 44.518 | 31.371 | 40.235 | 30.854 |
+| 128 KiB | 47.145 | 42.637 | 26.864 | 26.495 | 47.025 | 32.772 | 42.594 | 32.343 |
+| 256 KiB | 48.571 | 43.857 | 27.288 | 27.066 | 48.545 | 33.429 | 43.884 | 33.048 |
+| 512 KiB | 49.340 | 44.511 | 27.581 | 27.366 | 49.229 | 33.766 | 44.444 | 33.460 |
+| 1 MiB | 49.535 | 44.774 | 27.714 | 27.545 | 49.592 | 33.920 | 44.835 | 33.676 |
+| 2 MiB | 50.665 | 45.706 | 28.018 | 27.840 | 50.748 | 34.423 | 45.674 | 34.172 |
+| 4 MiB | 51.174 | 46.155 | 28.154 | 27.957 | 51.276 | 34.726 | 46.110 | 34.424 |
+| 8 MiB | 51.568 | 46.454 | 28.267 | 28.150 | 51.560 | 34.875 | 46.362 | 34.547 |
+| 16 MiB | 51.774 | 46.497 | 28.340 | 28.063 | 51.769 | 34.938 | 46.437 | 34.585 |
+| 32 MiB | 51.651 | 46.538 | 28.215 | 28.219 | 51.775 | 35.000 | 46.452 | 34.649 |
+| 64 MiB | 51.867 | 46.593 | 28.367 | 28.217 | 51.850 | 34.987 | 46.529 | 34.685 |
+
+`cip670.json` 的 SHA-256 为 `7080d6c57e31c96098038b68eaf18c3f5046840ba8ddd0f899aa79160d759ad8`。
+
+</details>
+
+<details>
+<summary>融合本地读写 · 38 个测点（GB/s）</summary>
+
+| 块大小 | LD2LH | LH2LD |
+|---|---:|---:|
+| 256 B | 0.076 | 0.081 |
+| 512 B | 0.162 | 0.155 |
+| 1 KiB | 0.270 | 0.289 |
+| 2 KiB | 0.472 | 0.657 |
+| 4 KiB | 0.929 | 1.317 |
+| 8 KiB | 1.853 | 2.642 |
+| 16 KiB | 3.737 | 4.608 |
+| 32 KiB | 7.459 | 9.486 |
+| 64 KiB | 14.274 | 18.140 |
+| 128 KiB | 25.698 | 26.409 |
+| 256 KiB | 33.006 | 34.286 |
+| 512 KiB | 39.451 | 40.028 |
+| 1 MiB | 44.075 | 44.087 |
+| 2 MiB | 46.755 | 46.651 |
+| 4 MiB | 47.372 | 47.507 |
+| 8 MiB | 48.001 | 48.195 |
+| 16 MiB | 48.609 | 48.233 |
+| 32 MiB | 49.718 | 49.614 |
+| 64 MiB | 49.810 | 49.854 |
+
+`local34.json` 的 SHA-256 为 `e34dc2d317884bef52ea7e7d054006f93a6674dd880019dae7db4fb19a9ac40b`。
 
 </details>
